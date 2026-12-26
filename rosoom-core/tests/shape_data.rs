@@ -645,3 +645,91 @@ fn a_compressed_page_saves_its_new_values() {
     let again = open(&write_drawio(&s).unwrap());
     assert_eq!(again.cell_data(0, c), Some(data(false, &[("rack", "4")])));
 }
+
+#[test]
+fn threads_follow_their_target_through_history_and_drawio() {
+    use rosoom_core::edit::comments::Action::*;
+    let mut s = open(FILE);
+    let id = s.pages()[0].nodes[0].id;
+    let old = s.cell_data(0, id).unwrap();
+    let msg = |text: &str| {
+        (
+            "سارة".to_owned(),
+            "2026-12-26T08:00:00Z".to_owned(),
+            text.to_owned(),
+        )
+    };
+    let shape = Some(id);
+    s.comment(0, None, Add(msg("page"))).unwrap();
+    s.comment(0, shape, Add(msg("متى؟"))).unwrap();
+    s.comment(0, shape, Reply(0, msg("soon"))).unwrap();
+    s.comment(0, shape, Edit(0, 1, "<غدًا> & \"yes\"\nline".into()))
+        .unwrap();
+    assert_eq!(s.pages()[0].nodes[0].open_comments(), 1);
+    s.comment(0, shape, Toggle(0)).unwrap();
+    assert_eq!(s.pages()[0].nodes[0].open_comments(), 0);
+    assert!(s.undo());
+    assert_eq!(s.pages()[0].nodes[0].open_comments(), 1);
+    assert!(s.redo());
+    let xml = write_drawio(&s).unwrap();
+    let mut saved = open(&xml);
+    let saved_id = saved.pages()[0].nodes[0].id;
+    let target = Some(saved_id);
+    assert_eq!(
+        saved.comments(0, None).unwrap(),
+        vec![(false, vec![msg("page")])]
+    );
+    assert_eq!(
+        saved.comments(0, target).unwrap(),
+        vec![(true, vec![msg("متى؟"), msg("<غدًا> & \"yes\"\nline")])]
+    );
+    saved.comment(0, target, Reply(0, msg("new"))).unwrap();
+    assert_eq!(saved.pages()[0].nodes[0].open_comments(), 1);
+    saved.comment(0, target, Delete(0, 1)).unwrap();
+    assert_eq!(saved.comments(0, target).unwrap()[0].1.len(), 2);
+    saved.comment(0, target, Delete(0, 0)).unwrap();
+    assert_eq!(saved.cell_data(0, saved_id).unwrap(), old);
+    assert!(saved.undo());
+    assert_eq!(saved.comments(0, target).unwrap()[0].1.len(), 2);
+    assert!(saved.redo());
+    assert!(saved.comments(0, target).unwrap().is_empty());
+}
+
+#[test]
+fn comments_preserve_foreign_notes_and_reject_invalid_changes_atomically() {
+    use rosoom_core::edit::comments::Action::*;
+    let mut s = open(FILE);
+    let id = s.pages()[0].nodes[0].id;
+    let msg = |body: &str| ("private".into(), "time".into(), body.into());
+    let mut d = data(
+        false,
+        &[
+            ("note", "external"),
+            ("comment", "kept"),
+            ("rosoomCommentsV1", "private invalid"),
+        ],
+    );
+    s.set_data(0, cell(id, d.clone())).unwrap();
+    let rev = s.revision();
+    let err = s.comment(0, Some(id), Add(msg("secret"))).unwrap_err();
+    assert!(!format!("{err:?}").contains("private"));
+    assert_eq!(s.revision(), rev);
+    assert_eq!(s.cell_data(0, id).unwrap(), d);
+    d.entries.pop();
+    s.set_data(0, cell(id, d.clone())).unwrap();
+    let rev = s.revision();
+    for bad in [
+        Add(msg(" ")),
+        Add(msg(&"x".repeat(17000))),
+        Delete(0, 0),
+        Edit(3, 0, "other".into()),
+        Toggle(0),
+        Reply(1, msg("no")),
+    ] {
+        assert!(s.comment(0, Some(id), bad).is_err());
+        assert_eq!(s.revision(), rev);
+    }
+    s.comment(0, Some(id), Add(msg("ok"))).unwrap();
+    s.comment(0, Some(id), Delete(0, 0)).unwrap();
+    assert_eq!(s.cell_data(0, id).unwrap(), d);
+}

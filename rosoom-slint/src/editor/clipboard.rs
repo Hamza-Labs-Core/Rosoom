@@ -264,6 +264,10 @@ impl Editor {
             | Command::ResetDefault
             | Command::ClearStyle
             | Command::EditStyle => return self.style_command(ui, cmd),
+            Command::Comments => {
+                self.open_comments(ui);
+                return Ok(());
+            }
             Command::EditData => {
                 self.open_data(ui);
                 return Ok(());

@@ -19,6 +19,8 @@ export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListE
 export { CaretKeys, MaktabSettings, SettingsWindow, PageView, PageSample, MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
 
 /// A name and its value, of a shape, the page or the file.
+export struct CommentMark { left:float, top:float, count:int, name:string }
+export struct CommentRow { thread:int, part:int, heading:string, body:string, done:bool }
 export struct DataRow { name:string, value:string }
 /// Something that was found: what stands for it, its label, the data with the
 /// words, and its page if there are several.
@@ -28,7 +30,7 @@ export struct ShapeTile { key:string, label:string, art:image, top:int, col:int 
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, select-kind, select-connected, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, row-sort, uml-association, uml-directed, uml-aggregation, uml-composition, uml-generalization, uml-realization, uml-dependency, uml-call, uml-async, uml-reply, uml-transition, uml-flow, uml-link, uml-containment, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, paint-style, keep-painting, give-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find }
+export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, select-kind, select-connected, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, row-sort, uml-association, uml-directed, uml-aggregation, uml-composition, uml-generalization, uml-realization, uml-dependency, uml-call, uml-async, uml-reply, uml-transition, uml-flow, uml-link, uml-containment, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, paint-style, keep-painting, give-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find, comments }
 /// Where a shape is dragged from, and which one it is there.
 export enum DragFrom { preset, shape, cloud }
 export struct DragItem { from:DragFrom, key:string, index:int }
@@ -242,6 +244,8 @@ component Inspector inherits Rectangle {
             height: 28px;
             IconButton { x: Tokens.rtl ? parent.width - 28px : 0px; size: 28px; enabled: !root.waiting; icon: DiagramIcons.data;
                 text: Tokens.rtl ? "تحرير البيانات" : "Edit data"; shortcut: "Ctrl+M"; clicked => { root.command(Command.edit-data); } }
+            Tool { x: Tokens.rtl ? 0px : 64px; ghost:true; enabled:!root.waiting;
+                label: Tokens.rtl ? "التعليقات" : "Comments"; clicked => { root.command(Command.comments); } }
             IconButton { x: Tokens.rtl ? parent.width - 60px : 32px; size: 28px; enabled: !root.waiting; icon: DiagramIcons.find;
                 text: Tokens.rtl ? "بحث" : "Find"; shortcut: "Ctrl+F"; clicked => { root.command(Command.find); } }
         }
@@ -1072,6 +1076,39 @@ export component EditorWindow inherits Window {
     /// Data was copied and can be pasted.
     in property <bool> data-copied;
     /// Search in the labels and the data of all pages.
+    in property <[CommentMark]> comment-marks;
+    in property <[CommentRow]> comment-rows;
+    in-out property <bool> comments-open;
+    in property <bool> comment-shape;
+    in-out property <bool> comment-page;
+    in-out property <int> comment-filter;
+    in-out property <int> comment-mode;
+    in-out property <string> comment-author;
+    in-out property <string> comment-body;
+    in property <string> comment-error;
+    private property <int> comment-index;
+    private property <CommentRow> current-comment: root.comment-index < root.comment-rows.length ? root.comment-rows[root.comment-index] : {thread:0,part:0,heading:"",body:"",done:false};
+    callback comment-action(int,int,int);
+    function close-comments() {
+        root.comments-open = false;
+        root.comment-body = "";
+        root.comment-index = 0;
+        root.focus-editor();
+    }
+    function reload-comments() {
+        root.comment-index = 0;
+        root.comment-mode = 0;
+        root.comment-body = "";
+        root.comment-action(0,0,0);
+    }
+    function post-comment() {
+        if root.view-only || root.update-installing { return; }
+        root.finish-composing();
+        let adding = root.comment-mode == 0;
+        root.comment-action(root.comment-mode == 0 ? 1 : root.comment-mode,root.current-comment.thread,root.current-comment.part);
+        if adding && root.comment-error == "" { root.comment-index = max(0,root.comment-rows.length - 1); }
+        root.comment-index = max(0,min(root.comment-index,root.comment-rows.length - 1));
+    }
     in-out property <bool> find-open;
     in-out property <string> find-query;
     in property <[FoundRow]> found;
@@ -1134,7 +1171,7 @@ export component EditorWindow inherits Window {
         if !root.update-installing && root.apply-data() { root.close-data(); }
     }
     /// A question or a text is open over the drawing.
-    out property <bool> asking: recovered.open || root.link-prompt != "" || root.unlocking || root.style-open || root.data-open || root.find-open;
+    out property <bool> asking: recovered.open || root.link-prompt != "" || root.unlocking || root.style-open || root.data-open || root.comments-open || root.find-open;
     /// The session ends: have a copy of the unsaved work when this returns, after no longer
     /// than this. False when something is missing in it.
     callback keep-now(duration) -> bool;
@@ -1168,7 +1205,7 @@ export component EditorWindow inherits Window {
     public function open-dropped(path:string) { root.ask-open(path); }
     /// Nothing is in front of the drawing that a dropped file would change.
     public pure function takes-files() -> bool {
-        return !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && !recovered.open && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.data-open && !root.find-open && root.save-warning == "";
+        return !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && !recovered.open && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.data-open && !root.comments-open && !root.find-open && root.save-warning == "";
     }
     // Pictures to insert, by their files.
     callback pick-picture();
@@ -1216,7 +1253,7 @@ export component EditorWindow inherits Window {
         root.renaming = -1; root.more-tools = false; root.file-menu = false; root.heads-open = 0; root.fonts-open = false;
         root.templates-open = false; root.template-pending = -1; root.design-open = false;
         root.dialog-open = false; root.dialog-path = "";
-        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false; root.style-open = false; root.style-problem = ""; root.data-open = false; root.data-problem = ""; root.find-open = false; root.find-query = ""; root.writing = 0; root.then-do = 0;
+        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false; root.style-open = false; root.style-problem = ""; root.data-open = false; root.data-problem = ""; root.comments-open = false; root.find-open = false; root.find-query = ""; root.writing = 0; root.then-do = 0;
         actions-menu.close(); root.duplicate-drag = false;
         root.paste-x = root.doc-width / 2; root.paste-y = root.doc-height / 2;
         root.fit();
@@ -1267,6 +1304,7 @@ export component EditorWindow inherits Window {
         root.style-problem = "";
         root.data-open = false;
         root.data-problem = "";
+        root.comments-open = false;
         root.find-open = false;
         root.save-warning = "";
         root.recovery = false;
@@ -2082,6 +2120,7 @@ export component EditorWindow inherits Window {
         { id: 95, ar: "تحرير البيانات", en: "Edit data", keys: "Ctrl+M" },
         { id: 96, ar: "نسخ البيانات", en: "Copy data", keys: "" },
         { id: 97, ar: "لصق البيانات", en: "Paste data", keys: "" },
+        { id: 99, ar: "التعليقات", en: "Comments", keys: "F8" },
         { id: 98, ar: root.view-only ? "بحث في نصوص الرسم" : "بحث في التسميات والبيانات", en: root.view-only ? "Find text" : "Find in labels and data", keys: "Ctrl+F" },
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
         { id: 48, ar: root.page-white ? "صفحة داكنة" : "صفحة بيضاء", en: root.page-white ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
@@ -2188,6 +2227,7 @@ export component EditorWindow inherits Window {
         else if id == 95 { root.command(Command.edit-data); }
         else if id == 96 { if root.selection.can-copy-data { root.command(Command.copy-data); } }
         else if id == 97 { if root.data-copied && (root.selection.node || root.selection.edge) { root.command(Command.paste-data); } }
+        else if id == 99 { root.command(Command.comments); }
         else if id == 98 { root.command(Command.find); }
         else if id >= 50 && id <= 55 {
             if root.selection.edge { root.command([Command.route-straight,Command.route-angled,Command.route-curved,Command.route-rounded,Command.route-jumps,Command.route-reset][id - 50]); }
@@ -2340,6 +2380,11 @@ export component EditorWindow inherits Window {
                         root.use-data();
                         return accept;
                     }
+                    return reject;
+                }
+                if root.comments-open {
+                    if e.text == Key.Escape { root.close-comments(); return accept; }
+                    if e.text == Key.Return && e.modifiers.control { root.post-comment(); return accept; }
                     return reject;
                 }
                 if root.find-open {
@@ -2636,6 +2681,7 @@ export component EditorWindow inherits Window {
                     }
                     if e.text == Key.Escape { root.renaming = -1; root.confirm-close = false; root.dialog-open = false; root.command(Command.cancel); self.focus(); return accept; }
                     if root.confirm-close || root.dialog-open { return reject; }
+                    if e.text == Key.F8 { root.palette-run(99); return accept; }
                     if e.text == Key.F12 && !root.view-only { root.save-as(); return accept; }
                     if !e.modifiers.control { return reject; }
                     if e.text == "0" { root.actual-size(); return accept; }
@@ -3333,6 +3379,14 @@ export component EditorWindow inherits Window {
                                 Icon { x: 3px; y: 3px; width: 16px; height: 16px; icon: DiagramIcons.style-paint; color: Tokens.accent-ink; }
                             }
                             // Only on the screen: the file, a print and an export do not have them.
+                            for note in root.comment-marks: Rectangle {
+                                x:sheet.x + note.left * root.scale * 1px - 9px;
+                                y:sheet.y + note.top * root.scale * 1px - 9px;
+                                width:max(18px,badge.preferred-width + 8px); height:18px; border-radius:9px;
+                                background:#006b72; border-color:white; border-width:1px;
+                                accessible-role:AccessibleRole.text; accessible-label:note.name + (root.rtl ? "، تعليقات مفتوحة " : ", open comments ") + note.count;
+                                badge := Text { text:"" + note.count; font-size:11px; color:white; horizontal-alignment:center; vertical-alignment:center; }
+                            }
                             for mark[i] in root.fold-signs: Rectangle {
                                 property <length> unit: root.scale * 1px;
                                 property <length> stroke: max(1px,1.25 * self.unit);
@@ -3782,6 +3836,95 @@ export component EditorWindow inherits Window {
                         }
                     }
                 }
+            }
+            if root.comments-open: Rectangle {
+                background:Tokens.scrim;
+                init => { root.comment-index = 0; first-note.take-focus(); }
+                TouchArea {}
+                FocusScope { width:1px; height:1px; focus-on-click:false; changed has-focus => { if self.has-focus { close-notes.take-focus(); } } }
+                Rectangle {
+                    width:min(640px,parent.width - 24px); height:min(620px,parent.height - 24px);
+                    x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+                    accessible-role:groupbox; accessible-label:root.rtl ? "التعليقات" : "Comments";
+                    background:Tokens.popover; border-radius:10px; border-width:1px; border-color:Tokens.border-control;
+                    VerticalLayout {
+                        padding:16px; spacing:8px;
+                        Text { text:root.rtl ? "التعليقات" : "Comments"; font-size:16px; font-weight:600; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; }
+                        HorizontalLayout {
+                            spacing:6px;
+                            first-note := Tool { label:root.rtl ? "الصفحة" : "Page"; active:root.comment-page;
+                                clicked => { root.comment-page = true; root.reload-comments(); } }
+                            if root.comment-shape: Tool { label:root.rtl ? "الشكل" : "Shape"; active:!root.comment-page;
+                                clicked => { root.comment-page = false; root.reload-comments(); } }
+                            Rectangle { horizontal-stretch:1; }
+                            for title[i] in root.view-only ? [""] : root.rtl ? ["الكل","مفتوح","محلول"] : ["All","Open","Resolved"]: Tool {
+                                visible:!root.view-only; label:title; active:root.comment-filter == i;
+                                clicked => { root.comment-filter = i; root.reload-comments(); }
+                            }
+                        }
+                        Flickable {
+                            height:min(3,root.comment-rows.length) * 26px; content-width:self.width; content-height:root.comment-rows.length * 26px;
+                            accessible-role:list; accessible-label:root.rtl ? "التعليقات" : "Comments";
+                            property <int> marked:root.comment-index;
+                            changed marked => { self.content-y = min(-max(0px,(self.marked + 1) * 26px - self.height),max(-self.marked * 26px,self.content-y)); }
+                            for row[i] in root.comment-rows: Rectangle {
+                                y:i * 26px; width:parent.width; height:26px; border-radius:4px;
+                                background:i == root.comment-index ? Tokens.accent-soft : transparent;
+                                accessible-role:list-item; accessible-label:row.heading + " " + row.body;
+                                accessible-item-selectable:true; accessible-item-selected:i == root.comment-index; accessible-item-index:i;
+                                accessible-action-default => { if root.comment-mode == 0 { root.comment-index = i; } }
+                                Text { x:6px; width:parent.width - 12px; color:Tokens.ink; overflow:elide; vertical-alignment:center;
+                                    horizontal-alignment:root.data-rtl(row.body) ? right : left; text:row.body; accessible-role:none; }
+                                TouchArea { enabled:root.comment-mode == 0; clicked => { root.comment-index = i; } }
+                            }
+                        }
+                        Text { color:Tokens.ink; horizontal-alignment:root.rtl ? right : left;
+                            text:root.comment-rows.length == 0 ? (root.rtl ? "لا توجد تعليقات" : "No comments") : root.current-comment.heading;
+                            accessible-role:AccessibleRole.text; accessible-label:self.text; accessible-live-region:AccessibleLiveness.polite; wrap:char-wrap; }
+                        Rectangle {
+                            vertical-stretch:1; clip:true;
+                            Flickable {
+                                content-width:self.width; content-height:max(self.height,read-note.needed);
+                                read-note := DataField { width:parent.width; height:self.needed; read-only:true;
+                                    name:root.current-comment.heading; value:root.current-comment.body; rtl:root.data-rtl(self.value); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing:6px;
+                            Tool { label:root.rtl ? "السابق" : "Previous"; enabled:root.comment-index > 0 && root.comment-mode == 0;
+                                clicked => { root.comment-index -= 1; } }
+                            Text { color:Tokens.ink; vertical-alignment:center; text:(root.comment-rows.length == 0 ? 0 : root.comment-index + 1) + " / " + root.comment-rows.length; }
+                            Tool { label:root.rtl ? "التالي" : "Next"; enabled:root.comment-index + 1 < root.comment-rows.length && root.comment-mode == 0;
+                                clicked => { root.comment-index += 1; } }
+                            Rectangle { horizontal-stretch:1; }
+                        }
+                        HorizontalLayout {
+                            spacing:6px; visible:!root.view-only && root.comment-rows.length > 0 && root.comment-mode == 0;
+                            Tool { label:root.rtl ? "رد" : "Reply"; clicked => { root.comment-mode = 2; draft-note.take-focus(); } }
+                            Tool { label:root.rtl ? "تعديل" : "Edit"; clicked => { root.comment-mode = 3; root.comment-body = root.current-comment.body; draft-note.take-focus(); } }
+                            Tool { label:root.current-comment.done ? (root.rtl ? "إعادة فتح" : "Reopen") : (root.rtl ? "حل" : "Resolve");
+                                clicked => { root.comment-action(4,root.current-comment.thread,0); root.comment-index = 0; } }
+                            Tool { label:root.current-comment.part == 0 ? (root.rtl ? "حذف النقاش" : "Delete thread") : (root.rtl ? "حذف الرد" : "Delete reply");
+                                clicked => { root.comment-action(5,root.current-comment.thread,root.current-comment.part); root.comment-index = 0; } }
+                        }
+                        Caption { visible:!root.view-only; text:root.rtl ? "الاسم" : "Name"; }
+                        DataField { visible:!root.view-only; height:32px; name:root.rtl ? "الاسم" : "Name"; value:root.comment-author;
+                            read-only:root.comment-mode == 3; rtl:root.data-rtl(self.value); edited(t) => { root.comment-author = t; } entered => { draft-note.take-focus(); } }
+                        Caption { visible:!root.view-only; text:root.rtl ? "التعليق" : "Comment"; }
+                        draft-note := DataField { visible:!root.view-only; height:64px; name:root.rtl ? "التعليق" : "Comment"; value:root.comment-body;
+                            rtl:root.data-rtl(self.value); edited(t) => { root.comment-body = t; } entered => { root.post-comment(); } }
+                        Text { color:Tokens.ink; text:root.comment-error; accessible-role:AccessibleRole.text; accessible-label:self.text; accessible-live-region:AccessibleLiveness.assertive; wrap:word-wrap; }
+                        HorizontalLayout {
+                            spacing:8px;
+                            Tool { visible:root.comment-mode != 0; label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.comment-mode = 0; root.comment-body = "";} }
+                            Tool { visible:!root.view-only; primary:true; label:root.comment-mode == 3 ? (root.rtl ? "حفظ التعديلات" : "Save edit") : root.comment-mode == 2 ? (root.rtl ? "إرسال الرد" : "Send reply") : (root.rtl ? "إضافة تعليق" : "Add comment");
+                                clicked => {root.post-comment();} }
+                            Rectangle { horizontal-stretch:1; }
+                            close-notes := Tool { label:root.rtl ? "إغلاق" : "Close"; clicked => {root.close-comments();} }
+                        }
+                    }
+                }
+                FocusScope { width:1px; height:1px; focus-on-click:false; changed has-focus => { if self.has-focus { first-note.take-focus(); } } }
             }
             if root.data-open: Rectangle {
                 init => {

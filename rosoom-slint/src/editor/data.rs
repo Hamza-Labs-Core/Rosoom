@@ -161,7 +161,10 @@ impl Editor {
     /// The names and values of what is selected, if it has any.
     fn copyable(&self) -> Option<Entries> {
         let (id, _) = self.data_cell()?;
-        let data = self.session.cell_data(self.page, id)?;
+        let mut data = self.session.cell_data(self.page, id)?;
+        // Pasting properties must never replace a discussion on the destination.
+        data.entries
+            .retain(|(name, _)| name != rosoom_core::edit::comments::KEY);
         Some(data.entries).filter(|entries| !entries.is_empty())
     }
 
