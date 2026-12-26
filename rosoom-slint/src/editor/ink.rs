@@ -435,8 +435,11 @@ mod tests {
             }
             let id = s.cursor.edge.unwrap();
             let points = s.session.outline_points(0, id).unwrap();
-            assert_eq!(points.first(), points.last());
-            assert_eq!(points.len(), 4);
+            // The third point bisects the closing side, then moves down ten.
+            let a = (400., 300.);
+            let b = (420., 300.);
+            let c = (410., 310.);
+            assert_eq!(points, [a, b, c, a]);
             for action in [Edit, Next, Add, Right, Previous, Remove] {
                 s.try_ink(&ui, action, false).unwrap();
             }
@@ -447,7 +450,8 @@ mod tests {
             assert_eq!(s.session.outline_points(0, id).unwrap(), points);
             s.try_ink(&ui, Finish, false).unwrap();
             let changed = s.session.outline_points(0, id).unwrap();
-            assert_eq!(changed[1], (431., 305.));
+            // Insert halfway from B to C, move right one, then delete B.
+            assert_eq!(changed, [a, (416., 305.), c, a]);
             assert!(s.session.undo());
             assert_eq!(s.session.outline_points(0, id).unwrap(), points);
             assert!(s.session.redo());
