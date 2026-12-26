@@ -2264,6 +2264,16 @@ export component EditorWindow inherits Window {
     }
     // Ctrl+K opens the command field from anywhere in the window.
     WindowKeys {
+        select-kind => {
+            if !keys.has-focus || root.view-only || root.update-installing || root.carrying
+                || root.provider >= 0 || root.has-cloud-focus
+                || root.asking || root.confirm-close || root.dialog-open || PrintState.open
+                || root.file-menu || root.templates-open || root.design-open || root.cloud-open
+                || root.fonts-open || root.heads-open > 0 || root.renaming >= 0
+                || root.has-inline-focus || root.has-composition { return false; }
+            root.palette-run(105);
+            return true;
+        }
         open-palette => {
             // Words that are selected in a label become a link instead.
             if root.text-open && root.selection.can-link && !root.confirm-close && !root.dialog-open && !root.asking && !root.update-installing {
@@ -2347,7 +2357,7 @@ export component EditorWindow inherits Window {
                     }
                     return reject;
                 }
-                if e.modifiers.control && (e.text == "n" || e.text == "N") {root.open-templates();return accept;}
+                if e.modifiers.control && !e.modifiers.shift && (e.text == "n" || e.text == "N") {root.open-templates();return accept;}
                 if e.modifiers.control && (e.text == "o" || e.text == "O") {root.open-document();return accept;}
                 if e.modifiers.control && !e.modifiers.shift && (e.text == "p" || e.text == "P" || e.text == "ح") {root.request-print();return accept;}
 
@@ -2567,7 +2577,6 @@ export component EditorWindow inherits Window {
                             if e.modifiers.control && !e.modifiers.alt && e.modifiers.shift && (e.text == "l" || e.text == "L" || e.text == "م" || e.text == "/") { root.palette-run(84); return accept; }
                             if (e.modifiers.control || e.modifiers.meta) && !e.modifiers.alt && e.modifiers.shift {
                                 if e.text == "j" || e.text == "J" || e.text == "ت" || e.text == "ـ" { root.palette-run(104); return accept; }
-                                if e.text == "k" || e.text == "K" || e.text == "ن" || e.text == "،" { root.palette-run(105); return accept; }
                                 if e.text == "n" || e.text == "N" || e.text == "ى" || e.text == "آ" { root.palette-run(106); return accept; }
                             }
                             if e.modifiers.control && !e.modifiers.alt && e.modifiers.shift {

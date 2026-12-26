@@ -2154,22 +2154,47 @@ fn a_shape_dragged_back_to_its_start_is_shown_there() {
 }
 
 #[test]
+fn ctrl_n_without_shift_still_opens_templates() {
+    let h = Hand::with_two();
+    h.click(220., 290.);
+    h.down(Key::Control);
+    h.key("n");
+    h.up(Key::Control);
+    assert!(h.0.get_templates_open());
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (2, 0));
+}
+
+#[test]
 fn next_follows_reading_order_and_connected_includes_the_line() {
-    for rtl in [false, true] {
+    // Backends can report either the base key or the shifted character.
+    for (rtl, next, kind, connected) in [
+        (false, "n", "k", "j"),
+        (false, "N", "K", "J"),
+        (true, "ى", "ن", "ت"),
+        (true, "آ", "،", "ـ"),
+    ] {
         let h = Hand::with_two();
         h.0.set_rtl(rtl);
         h.click(if rtl { 670. } else { 220. }, 290.);
         let x = h.0.get_selection().left;
         h.down(Key::Control);
         h.down(Key::Shift);
-        h.key(if rtl { "ى" } else { "n" });
+        h.key(next);
         h.up(Key::Shift);
         h.up(Key::Control);
-        assert_eq!((h.0.get_nodes(), h.0.get_edges()), (3, 1));
+        assert!(
+            !h.0.get_templates_open(),
+            "Ctrl+Shift+{next} opened templates"
+        );
+        assert_eq!(
+            (h.0.get_nodes(), h.0.get_edges()),
+            (3, 1),
+            "Ctrl+Shift+{next}"
+        );
         assert_eq!(h.0.get_selection().left < x, rtl);
         h.down(Key::Control);
         h.down(Key::Shift);
-        h.key(if rtl { "ن" } else { "k" });
+        h.key(kind);
         h.up(Key::Shift);
         h.up(Key::Control);
         assert_eq!(
@@ -2184,7 +2209,7 @@ fn next_follows_reading_order_and_connected_includes_the_line() {
         assert!(h.0.get_selection().edge);
         h.down(Key::Control);
         h.down(Key::Shift);
-        h.key(if rtl { "ت" } else { "j" });
+        h.key(connected);
         h.up(Key::Shift);
         h.up(Key::Control);
         assert_eq!(
