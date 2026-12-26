@@ -27,7 +27,7 @@ pub(super) struct Link {
 }
 
 /// Lines of the page as one path for the stage.
-fn page_line(lines: &[&[Point]]) -> LineView {
+pub(super) fn page_line(lines: &[&[Point]]) -> LineView {
     use std::fmt::Write;
     let mut commands = String::new();
     let (mut a, mut b) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
@@ -57,7 +57,7 @@ fn page_line(lines: &[&[Point]]) -> LineView {
 }
 
 /// The same line with fewer points, nowhere further than `off` from it.
-fn with_fewer_points(line: &[Point], off: f32) -> Vec<Point> {
+pub(super) fn with_fewer_points(line: &[Point], off: f32) -> Vec<Point> {
     let gap = |p: Point, a: Point, b: Point| {
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
         let along = (p.0 - a.0) * dx + (p.1 - a.1) * dy;

@@ -161,6 +161,19 @@ Select a shape or a line and press <kbd>Delete</kbd>, or choose **Delete** on th
 
 When a number cannot be used, Rosoom shows **Invalid value** and the shape stays as it was.
 
+## Draw and change an outline
+
+Press <kbd>Ctrl+K</kbd> (on Mac, <kbd>Cmd+K</kbd>) and search for a command.
+
+- Choose **Draw polyline**, **Draw polygon** or **Draw curve**. Click to place points. For a curve, the inner points pull the line toward them. A polygon needs at least three points and closes automatically. Choose **Finish** or press <kbd>Enter</kbd>.
+- Choose **Freehand pen** and drag. Release to keep the stroke. Long strokes use fewer points.
+- For keyboard drawing, start at the page center. Move with the arrow keys and press <kbd>Space</kbd> to place the first point. Press it again to add a point after the current one, then move it with the arrows. Hold <kbd>Shift</kbd> for steps of ten. The screen reader announces point numbers and coordinates.
+- Select an outline by clicking it or pressing <kbd>Tab</kbd>. Choose **Edit path points**. Click a point or use <kbd>Page Up</kbd> and <kbd>Page Down</kbd>. Drag it or use the arrows. Click elsewhere to insert a point after it, or press <kbd>Space</kbd> for a midpoint. Press <kbd>Delete</kbd> to remove it. Press <kbd>Enter</kbd> to apply the edits together or <kbd>Esc</kbd> to discard them.
+- In point editing, **Close outline** joins the ends. **Cut at point** opens a polygon by removing the side just before the point, or splits an open line at an interior point.
+- To join two open lines on one layer, select one and <kbd>Shift</kbd>+click the other, or repeat **Select next outline to join** until the second line is selected. Choose **Join outlines**. The nearest ends meet and the first style stays.
+
+Join and cut work on straight segments, including pen strokes. Use plain lines without labels or custom data. Finish before saving. Each finished change takes one undo step. In draw.io these are unfilled lines with editable points.
+
 ## Diagram from text
 
 Press <kbd>Ctrl+K</kbd> (<kbd>Cmd+K</kbd> on Mac), search for **Diagram from text** or **SQL**, then press Enter. Paste a script and choose **Generate** with <kbd>Ctrl+Enter</kbd>. Escape cancels. Try these two tables in either order.

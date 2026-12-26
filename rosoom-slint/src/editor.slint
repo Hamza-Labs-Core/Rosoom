@@ -10,7 +10,7 @@ import {
     MaktabSettings, SettingsWindow, PageView, PageSample,
     MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit, Tooltip, SettingsSwitch, CaretKeys, Field as TextField,
 } from "@maktab-kit/kit.slint";
-import { AboutSlint, Palette, Slider, TextEdit } from "std-widgets.slint";
+import { AboutSlint, Button, Palette, Slider, TextEdit } from "std-widgets.slint";
 import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, DataField, Preset, DragSource, DragStep, HeadButton, PickButton, BrushButton, TextOps, ListEdit, Part } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
@@ -34,6 +34,7 @@ export enum Command { undo, redo, select, connect, add-page, delete-page, remove
 /// Where a shape is dragged from, and which one it is there.
 export enum DragFrom { preset, shape, cloud }
 export struct DragItem { from:DragFrom, key:string, index:int }
+export enum InkAction { polyline, polygon, curve, pen, edit, join, cut, finish, add, remove, previous, next, left, right, up, down, close-path, pair }
 export enum Gesture { down, drag, up, cancel, hover, leave, double }
 export enum Nav { left, right, up, down, next, previous, accept, later, earlier }
 export enum Field { outline, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink, opacity, start-size, end-size, font, text-size, text-align, text-anchor }
@@ -1648,6 +1649,10 @@ export component EditorWindow inherits Window {
     }
     in property <[PointView]> ports;
     in property <[PointView]> route;
+    callback ink(InkAction, bool);
+    in property <string> ink-status;
+    in property <LineView> ink-line;
+    in property <[PointView]> ink-points;
     in property <LineView> route-line;
     in property <bool> route-shaded;
     // The point a connector would be fixed to, or -1.
@@ -2100,6 +2105,7 @@ export component EditorWindow inherits Window {
     public function fit() { root.zoom-preview = (root.view-only && root.zoom-preview) || root.scale != root.fit-scale; root.zoom = 0; root.pan-x = 0px; root.pan-y = 0px; }
     // Every entry runs a command the editor already offers elsewhere.
     private property <[PaletteItem]> palette: [
+
         { id: 40, ar: "فتح ملف", en: "Open file", keys: "Ctrl+O" },
         { id: 102, ar: "تحرير الملف المقفل", en: "Edit the locked file", keys: "" },
         { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S" },
@@ -2217,6 +2223,18 @@ export component EditorWindow inherits Window {
         { id: 105, ar: "تحديد النوع نفسه", en: "Select same kind", keys: "Ctrl+Shift+K" },
         { id: 106, ar: "إضافة الشكل التالي", en: "Add next shape", keys: "Ctrl+Shift+N" },
         { id: 62, ar: "تحديد كل الموصلات", en: "Select all connectors", keys: "Ctrl+Shift+E" },
+        { id: 130, ar: "رسم خط متعدد المقاطع", en: "Draw polyline", keys: "" },
+        { id: 131, ar: "رسم مضلع", en: "Draw polygon", keys: "" },
+        { id: 132, ar: "رسم منحنى", en: "Draw curve", keys: "" },
+        { id: 133, ar: "قلم الرسم الحر", en: "Freehand pen", keys: "" },
+        { id: 134, ar: "تحرير نقاط المسار", en: "Edit path points", keys: "" },
+        { id: 135, ar: "وصل المسارات", en: "Join outlines", keys: "" },
+        { id: 136, ar: "قطع عند النقطة", en: "Cut at point", keys: "" },
+        { id: 137, ar: "إنهاء المسار", en: "Finish path", keys: "" },
+        { id: 138, ar: "إضافة نقطة", en: "Add point", keys: "" },
+        { id: 139, ar: "حذف نقطة", en: "Delete point", keys: "" },
+        { id: 141, ar: "تحديد المسار التالي للوصل", en: "Select next outline to join", keys: "" },
+        { id: 140, ar: "إغلاق المسار", en: "Close outline", keys: "" },
         { id: 34, ar: "التحقق من وجود تحديثات", en: "Check for updates", keys: "" },
         { id: 39, ar: "حول رسوم", en: "About Rosoom", keys: "" },
     ];
@@ -2244,6 +2262,19 @@ export component EditorWindow inherits Window {
         else if id == 3 { if root.can-redo { root.command(Command.redo); } }
         else if id == 4 { root.command(Command.select); }
         else if id == 5 { root.command(Command.connect); }
+        else if id == 130 { root.ink(InkAction.polyline,false); }
+        else if id == 131 { root.ink(InkAction.polygon,false); }
+        else if id == 132 { root.ink(InkAction.curve,false); }
+        else if id == 133 { root.ink(InkAction.pen,false); }
+        else if id == 134 { root.ink(InkAction.edit,false); }
+        else if id == 135 { root.ink(InkAction.join,false); }
+        else if id == 136 { root.ink(InkAction.cut,false); }
+        else if id == 137 { root.ink(InkAction.finish,false); }
+        else if id == 138 { root.ink(InkAction.add,false); }
+        else if id == 139 { root.ink(InkAction.remove,false); }
+        else if id == 141 { root.ink(InkAction.pair,false); }
+        else if id == 140 { root.ink(InkAction.close-path,false); }
+
         else if id == 6 { if root.selection.node || root.selection.edge { root.command(Command.remove); } }
         else if id == 7 { if root.selection.node && !root.selection.placed { root.command(Command.front); } }
         else if id == 8 { if root.selection.node && !root.selection.placed { root.command(Command.back); } }
@@ -2660,7 +2691,7 @@ export component EditorWindow inherits Window {
                 enabled: !root.update-installing;
                 accessible-role: groupbox;
                 accessible-description: root.page-context;
-                accessible-label: root.offer-open && root.offer-row >= 0 ? root.offer-names[root.offer-row] : root.selection-text;
+                accessible-label: root.ink-status != "" ? root.ink-status : root.offer-open && root.offer-row >= 0 ? root.offer-names[root.offer-row] : root.selection-text;
                 // A click on an empty part of a panel ends up here. While a label
                 // is written, the keys are still for its words.
                 // The same goes for the label in the inspector: its next letter would
@@ -2743,6 +2774,17 @@ export component EditorWindow inherits Window {
                             }
                         }
                         if root.renaming < 0 && !root.view-only {
+                            if root.ink-status != "" && self.has-focus && !e.modifiers.control && !e.modifiers.meta && !e.modifiers.alt {
+                                if e.text == Key.Return { root.ink(InkAction.finish,false); return accept; }
+                                if e.text == " " { root.ink(InkAction.add,false); return accept; }
+                                if e.text == Key.Delete || e.text == Key.Backspace { root.ink(InkAction.remove,false); return accept; }
+                                if e.text == Key.PageUp { root.ink(InkAction.previous,false); return accept; }
+                                if e.text == Key.PageDown { root.ink(InkAction.next,false); return accept; }
+                                if e.text == Key.LeftArrow { root.ink(InkAction.left,e.modifiers.shift); return accept; }
+                                if e.text == Key.RightArrow { root.ink(InkAction.right,e.modifiers.shift); return accept; }
+                                if e.text == Key.UpArrow { root.ink(InkAction.up,e.modifiers.shift); return accept; }
+                                if e.text == Key.DownArrow { root.ink(InkAction.down,e.modifiers.shift); return accept; }
+                            }
                             if e.modifiers.shift && e.text == Key.F10 { root.show-actions(stage.width/2,stage.height/2); return accept; }
                             if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && root.selection.letters {
                                 if e.text == "b" || e.text == "B" || e.text == "لا" { root.command(Command.bold);return accept; }
@@ -3291,6 +3333,17 @@ export component EditorWindow inherits Window {
                                     width: 10px; height: 10px; border-radius: 2px; border-width: 1.5px; border-color: Tokens.accent; background: white;
                                 }
                             }
+                            if root.ink-line.commands != "": PageLine {
+                                line: root.ink-line; zoom: root.scale; page-x: sheet.x; page-y: sheet.y;
+                                room-width: stage.width; room-height: stage.height; stroke: Tokens.accent; stroke-width: 2px;
+                            }
+                            for point in root.ink-points: Rectangle {
+                                width: 10px; height: 10px; border-radius: 5px;
+                                x: sheet.x + point.x * root.scale * 1px - 5px;
+                                y: sheet.y + point.y * root.scale * 1px - 5px;
+                                border-width: 2px; border-color: Tokens.accent;
+                                background: point.length > 0 ? Tokens.accent : white;
+                            }
                             // Where the connector being drawn would attach.
                             if root.link-target.w > 0 && root.link-target.angle == 0: Rectangle {
                                 x: sheet.x + root.link-target.left * root.scale * 1px - 4px;
@@ -3684,6 +3737,19 @@ export component EditorWindow inherits Window {
                                     x: 5px + (root.rtl ? 5 - i : i) * 34px + 2px; y: 6px; size: 30px;
                                     icon: root.offer-icons[i]; text: name; checked: i == root.offer-row;
                                     clicked => { root.choose-offer(i); keys.focus(); }
+                                }
+                            }
+                            if root.ink-status != "" && root.error == "": Rectangle {
+                                x: 12px; y: 8px; width: parent.width - 24px; height: 32px;
+                                border-radius: 6px; background: Tokens.accent-soft;
+                                Text {
+                                    x: root.rtl ? 96px : 8px; width: parent.width - 104px; height: 100%;
+                                    color: Tokens.accent-ink; font-size: 12px; vertical-alignment: center; overflow: elide;
+                                    text: root.ink-status;
+                                    accessible-role: AccessibleRole.text; accessible-label: self.text; accessible-live-region: AccessibleLiveness.polite;
+                                }
+                                Button { x: root.rtl ? 4px : parent.width - 92px; width: 88px; height: 30px;
+                                    text: root.rtl ? "إنهاء" : "Finish"; clicked => { keys.focus(); root.ink(InkAction.finish,false); }
                                 }
                             }
                             if root.map-open: Rectangle {
