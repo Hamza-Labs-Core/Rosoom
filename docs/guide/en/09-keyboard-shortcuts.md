@@ -1,11 +1,16 @@
 # Keyboard shortcuts
 
-On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawing, only <kbd>F1</kbd>, <kbd>Ctrl+,</kbd>, <kbd>Ctrl+K</kbd>, <kbd>Ctrl+F</kbd>, <kbd>Ctrl+N</kbd>, <kbd>Ctrl+O</kbd>, <kbd>Ctrl+P</kbd>, <kbd>Ctrl+0</kbd> and <kbd>Ctrl+Shift+9</kbd> work.
+On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawing, the map and full-screen shortcuts below also work alongside <kbd>F1</kbd>, <kbd>Ctrl+,</kbd>, <kbd>Ctrl+K</kbd>, <kbd>Ctrl+F</kbd>, <kbd>Ctrl+N</kbd>, <kbd>Ctrl+O</kbd>, <kbd>Ctrl+P</kbd>, <kbd>Ctrl+0</kbd> and <kbd>Ctrl+Shift+9</kbd>.
 
 ## Anywhere in the window
 
 | Keys | What it does |
 | --- | --- |
+| <kbd>F8</kbd> | Show or hide the overview map |
+| <kbd>Alt+Arrow</kbd> | Pan with the map open |
+| <kbd>F9</kbd> | Search the shape outline in an editable diagram |
+| <kbd>F11</kbd> | Toggle full screen. Esc exits |
+| <kbd>Page Up</kbd> / <kbd>Page Down</kbd> | Previous or next page in full screen |
 | <kbd>Ctrl+K</kbd> | Open the command field |
 | <kbd>F1</kbd> | Open help |
 | <kbd>Ctrl+,</kbd> | Open Settings |

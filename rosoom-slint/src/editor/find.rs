@@ -95,9 +95,83 @@ fn search(pages: &[Viewed], query: &str, from: usize) -> Vec<FoundRow> {
         .collect()
 }
 
+// Walk each container before its children, without changing document z-order.
+// Only the outline dialog pays for indexing or sorting.
+fn outline_rows(session: &DiagramSession, query: &str, rtl: bool) -> Vec<FoundRow> {
+    use std::collections::HashMap;
+    let query = fold(query);
+    let mut rows = Vec::new();
+    for index in 0..session.pages().len() {
+        let page = session.shown_page(index);
+        let mut children: HashMap<_, Vec<_>> = HashMap::new();
+        for node in page.visible_nodes() {
+            children
+                .entry((node.layer, node.group_id))
+                .or_default()
+                .push(node);
+        }
+        // Reverse each sibling list so the stack pops in reading order.
+        for siblings in children.values_mut() {
+            siblings.sort_by(|a, b| {
+                let horizontal = a.bounds.x.total_cmp(&b.bounds.x);
+                b.bounds
+                    .y
+                    .total_cmp(&a.bounds.y)
+                    .then(if rtl {
+                        horizontal
+                    } else {
+                        horizontal.reverse()
+                    })
+                    .then(b.id.cmp(&a.id))
+            });
+        }
+        for (layer, info) in page.layers.iter().enumerate() {
+            let mut stack = Vec::new();
+            let name = if !info.name.trim().is_empty() {
+                line(&info.name)
+            } else if rtl {
+                format!("طبقة {}", layer + 1)
+            } else {
+                format!("Layer {}", layer + 1)
+            };
+            for node in children.remove(&(layer, None)).unwrap_or_default() {
+                stack.push((node, name.clone()));
+            }
+            while let Some((node, path)) = stack.pop() {
+                let title = if !node.label.trim().is_empty() {
+                    line(&node.label)
+                } else {
+                    let kind = match (node.group, rtl) {
+                        (true, true) => "مجموعة",
+                        (true, false) => "Group",
+                        (false, true) => "شكل",
+                        (false, false) => "Shape",
+                    };
+                    format!("{kind} {}", node.id)
+                };
+                let text = fold(&format!("{} {} {} {}", page.name, path, title, node.label));
+                if query.split_whitespace().all(|word| text.contains(word)) {
+                    rows.push(FoundRow {
+                        key: format!("{index} {}", node.id).into(),
+                        title: title.as_str().into(),
+                        detail: path.as_str().into(),
+                        page: line(&page.name).into(),
+                    });
+                }
+                if let Some(nested) = children.remove(&(layer, Some(node.id))) {
+                    let path = format!("{path} / {title}");
+                    stack.extend(nested.into_iter().map(|child| (child, path.clone())));
+                }
+            }
+        }
+    }
+    rows
+}
+
 impl Editor {
     /// Open the search with what was asked for last.
     pub(super) fn open_find(&self, ui: &EditorWindow) {
+        ui.set_outline_open(false);
         let old = usize::try_from(ui.get_found_row());
         let old = old.ok().and_then(|row| ui.get_found().row_data(row));
         self.show_found(ui, &ui.get_find_query());
@@ -110,6 +184,20 @@ impl Editor {
 
     pub(super) fn show_found(&self, ui: &EditorWindow, query: &str) {
         let rtl = ui.get_rtl();
+        if ui.get_outline_open() && self.view.is_none() {
+            let rows = outline_rows(&self.session, query, rtl);
+            let n = rows.len();
+            let count = if rtl {
+                format!("الأشكال: {n}")
+            } else {
+                format!("Shapes: {n}")
+            };
+            tracing::debug!(filtered = !query.trim().is_empty(), "shape outline");
+            ui.set_found_count(count.into());
+            ui.set_found(model(rows.into_iter()));
+            ui.set_found_row(0);
+            return;
+        }
         let mut rows: Vec<_> = match &self.view {
             Some(pages) => search(pages, query, self.page),
             None => {
@@ -215,7 +303,7 @@ impl Editor {
         }
         // Another page is shown whole.
         if index == before.0
-            && ui.get_zoom() > 0.
+            && (ui.get_zoom() > 0. || ui.get_pan_x() != 0. || ui.get_pan_y() != 0.)
             && let Some(bounds) = place
         {
             let raster = ui.get_raster_scale();

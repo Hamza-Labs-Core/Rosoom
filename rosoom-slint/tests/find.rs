@@ -236,6 +236,14 @@ fn what_is_locked_in_a_group_or_with_its_layer_is_told_apart() {
     );
     let hand = Hand::with_file(false, &file);
     let ui = &hand.0;
+    hand.key(Key::F9);
+    let rows: Vec<_> = ui.get_found().iter().collect();
+    assert_eq!(rows.len(), 5);
+    assert!(plain(&rows[1].detail).contains(&plain(&rows[0].title)));
+    assert_eq!(plain(&rows[3].detail), "Closed");
+    ui.invoke_find("Closed door".into());
+    assert_eq!(ui.get_found().row_count(), 1);
+    hand.key(Key::Escape);
     // A click on this one means the group, and so does the search.
     assert_eq!(hand.find("f", "safe").len(), 1);
     hand.key(Key::Return);
@@ -267,6 +275,14 @@ fn a_search_in_a_large_drawing_keeps_up_with_typing() {
     }
     let hand = Hand::with_file(false, &(file + "</root></mxGraphModel></diagram></mxfile>"));
     let ui = &hand.0;
+    hand.key(Key::F9);
+    assert_eq!(ui.get_found().row_count(), 2000);
+    for _ in 0..30 {
+        hand.key(Key::PageDown);
+    }
+    assert_eq!(ui.get_found_row(), 210);
+    hand.key(Key::Return);
+    assert!(ui.get_selection().node);
     hand.control("f");
     let mut worst = Duration::ZERO;
     for words in ["s", "sa", "sar", "sara", "sara 1", "sara nobody"] {
@@ -367,4 +383,95 @@ fn data_is_copied_to_all_that_is_selected() {
     ui.invoke_command(Command::PasteData);
     let all = pairs(&[("speed", "1 Gb/s"), ("owner", "منى"), ("rack", "4")]);
     assert_eq!(hand.data(), all);
+}
+
+#[test]
+fn outline_reads_across_each_row_and_navigates_without_editing() {
+    for rtl in [false, true] {
+        let hand = Hand::new(rtl);
+        let ui = &hand.0;
+        let before = hand.saved();
+        hand.key(Key::F9);
+        assert!(ui.get_outline_open() && ui.get_find_open());
+        let rows: Vec<_> = ui.get_found().iter().collect();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(plain(&rows[0].title), if rtl { "Switch" } else { "Server" });
+        assert_eq!(plain(&rows[4].page), "First floor");
+        for ch in "first printer".chars() {
+            hand.key(ch);
+        }
+        assert_eq!(ui.get_found().row_count(), 1);
+        hand.key(Key::Return);
+        assert_eq!(ui.get_page(), 1);
+        assert!(ui.get_selection().node);
+        assert!(!ui.get_dirty());
+        assert_eq!(before.pages(), hand.saved().pages());
+    }
+}
+
+#[test]
+fn fullscreen_restores_panels_and_respects_modal_escape_and_page_limits() {
+    let hand = Hand::new(false);
+    let ui = &hand.0;
+    let panels = (ui.get_rail_shown(), ui.get_inspector_shown());
+    hand.key(Key::F11);
+    assert!(ui.get_presenting());
+    assert!(!ui.get_rail_shown() && !ui.get_inspector_shown());
+    hand.key(Key::PageUp);
+    assert_eq!(ui.get_page(), 0);
+    hand.key(Key::PageDown);
+    hand.key(Key::PageDown);
+    assert_eq!(ui.get_page(), 1);
+    hand.key(Key::PageUp);
+    assert_eq!(ui.get_page(), 0);
+    hand.key(Key::F9);
+    hand.key(Key::Escape);
+    assert!(ui.get_presenting() && !ui.get_find_open());
+    hand.key(Key::Escape);
+    assert!(!ui.get_presenting());
+    assert_eq!((ui.get_rail_shown(), ui.get_inspector_shown()), panels);
+    assert!(!ui.get_dirty());
+}
+
+#[test]
+fn map_click_drag_and_outline_pan_keep_zoom_and_history() {
+    let hand = Hand::new(false);
+    let ui = &hand.0;
+    ui.set_zoom(4.);
+    hand.key(Key::F8);
+    assert!(ui.get_map_open());
+    let map =
+        ElementHandle::find_by_accessible_label(ui, "Overview map, use Alt and arrows to pan")
+            .next()
+            .unwrap();
+    let origin = map.absolute_position();
+    let size = map.size();
+    let at =
+        |u: f32| LogicalPosition::new(origin.x + size.width * u, origin.y + size.height * 0.75);
+    let button = PointerEventButton::Left;
+    let position = at(0.8);
+    hand.send(WindowEvent::PointerMoved { position });
+    hand.send(WindowEvent::PointerPressed { position, button });
+    let first = ui.get_pan_x();
+    assert!(first < 0. && ui.get_pan_y() < 0.);
+    let position = at(0.6);
+    hand.send(WindowEvent::PointerMoved { position });
+    hand.send(WindowEvent::PointerReleased { position, button });
+    assert!(ui.get_pan_x() > first);
+    let previous = ui.get_pan_x();
+    hand.send(WindowEvent::KeyPressed {
+        text: Key::Alt.into(),
+    });
+    hand.key(Key::LeftArrow);
+    hand.send(WindowEvent::KeyReleased {
+        text: Key::Alt.into(),
+    });
+    assert!(ui.get_pan_x() > previous);
+    hand.key(Key::F8);
+    assert!(!ui.get_map_open());
+    hand.key(Key::F9);
+    hand.key(Key::Return);
+    assert!(ui.get_selection().node && ui.get_pan_x() > 0.);
+    assert_eq!(ui.get_zoom(), 4.);
+    assert!(!ui.get_dirty() && !ui.get_can_undo());
 }

@@ -299,6 +299,24 @@ fn images(tiles: Vec<Pixels>) -> ModelRc<RasterTile> {
     }))
 }
 
+// One bounded thumbnail per lowered page. Panning, zooming and selection
+// reuse the same Arc, even when a new set of viewport tiles is needed.
+fn overview(ui: &EditorWindow, page: &rosoom_core::Page) {
+    let scale = 320. / page.width.max(page.height).max(1.);
+    let crop = Crop {
+        left: 0,
+        top: 0,
+        w: (page.width * scale).ceil().max(1.) as i32,
+        h: (page.height * scale).ceil().max(1.) as i32,
+    };
+    let image = raster_tiles(page, scale, &crop, true, &|| false)
+        .ok()
+        .and_then(|(mut tiles, _)| tiles.pop())
+        .map(|tile| Image::from_rgba8_premultiplied(tile.buffer));
+    tracing::debug!(ready = image.is_some(), "overview map");
+    ui.set_overview_image(image.unwrap_or_default());
+}
+
 fn raster_tiles(
     page: &rosoom_core::Page,
     scale: f32,
@@ -849,6 +867,7 @@ impl Editor {
         let crop = ui.invoke_page_crop(page.width, page.height, raster_scale);
         let key = self.paint_key(ui, target_page);
         let cached = self.rendered.as_ref().filter(|r| r.key == key);
+        let changed_page = cached.is_none();
         let new_frame = if cached.is_some_and(|r| r.covers(raster_scale, &crop)) {
             None
         } else {
@@ -1038,6 +1057,9 @@ impl Editor {
             ui.set_zoom_preview(false);
             ui.set_painted_scale(raster_scale);
             ui.set_tiles(frame);
+            if changed_page && ui.get_map_open() {
+                overview(ui, &rendered.page);
+            }
             self.rendered = Some(rendered);
         }
         if was_live {
@@ -1141,6 +1163,14 @@ impl Editor {
                 ui.set_partial_preview(partial);
                 ui.set_painted_scale(paint.scale);
                 ui.set_tiles(images(tiles));
+                if ui.get_map_open()
+                    && self
+                        .rendered
+                        .as_ref()
+                        .is_none_or(|old| !Arc::ptr_eq(&old.page, &paint.page))
+                {
+                    overview(ui, &paint.page);
+                }
                 self.rendered = Some(paint);
             }
             Err(error) if self.rendered.is_some() => return Err(error),
@@ -3061,6 +3091,17 @@ fn editor_internal(
         });
     }
     data::wire(&ui);
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_load_overview(move || {
+            if let Some(w) = weak.upgrade()
+                && let Some(frame) = state.borrow().rendered.as_ref()
+            {
+                overview(&w, &frame.page);
+            }
+        });
+    }
     {
         let weak = ui.as_weak();
         let state = state.clone();
