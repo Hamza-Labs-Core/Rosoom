@@ -517,6 +517,10 @@ pub static LIBRARY: &[Entry] = &[
         ar: "جدول",
         preset: "rect",
     },
+    drawn("mxgraph.er.entity", "Chen", "Entity", "كيان"),
+    drawn("mxgraph.er.weak_entity", "Chen", "Weak entity", "كيان ضعيف"),
+    drawn("mxgraph.er.attribute", "Chen", "Attribute", "صفة"),
+    drawn("mxgraph.er.relationship", "Chen", "Relationship", "علاقة"),
 ];
 // Snapshots share both the original style and its last local outline. Translation,
 // paint and text changes do not invalidate guides. A resize replaces one entry.
@@ -750,6 +754,7 @@ pub fn key(raw: &str) -> &str {
         "mxgraph.er.entity" | "mxgraph.basic.rect" | "mxgraph.basic.patternFillRect" => "rectangle",
         // A row draws the sides it has. The table draws the lines between them.
         "tableRow" => "partialRectangle",
+        "mxgraph.er.weak_entity" => "ext",
         "mxgraph.er.attribute" => "ellipse",
         "mxgraph.er.relationship" | "mxgraph.flowchart.decision" => "rhombus",
         s if s.contains('=') || crate::formats::drawio::only_look(s) => "rectangle",
@@ -767,6 +772,17 @@ pub fn unknown(raw: &str) -> Option<&str> {
 /// The shape of the library that a saved style shows. draw.io has several
 /// names for some of them.
 pub fn entry(raw: &str) -> Option<&'static Entry> {
+    // Native draw.io primitives carry an optional Chen role. Ignore it if
+    // another editor has since replaced the outline.
+    if let Some(role) = crate::formats::drawio::said(raw, "rosoomChen")
+        .or_else(|| crate::formats::drawio::said(raw, "shape"))
+        .or_else(|| raw.split(';').next())
+        .filter(|role| role.starts_with("mxgraph.er."))
+        && let Some(e) = LIBRARY.iter().find(|e| e.key == role)
+        && key(role) == key(raw)
+    {
+        return Some(e);
+    }
     let k = match key(raw) {
         "delay" => "mxgraph.flowchart.delay",
         "manualInput" => "mxgraph.flowchart.manual_input",

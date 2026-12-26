@@ -261,6 +261,7 @@ impl Editor {
                 None
             }
         };
+        tracing::debug!(operation = ?cmd, "edited table row");
         if let Some(row) = chosen {
             let cell = column.and_then(|i| self.active().table_cells(row).get(i).copied());
             self.cursor = Cursor {

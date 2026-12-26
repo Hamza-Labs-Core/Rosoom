@@ -497,6 +497,72 @@ fn rows_and_columns_follow_a_new_size() {
 }
 
 #[test]
+fn cardinalities_and_field_names_survive_between_ltr_and_rtl_rows() {
+    use rosoom_core::{
+        Arrow,
+        edit::{Port, Restyle},
+    };
+    let (mut s, customer) = with_table(false);
+    let city = s
+        .insert_table(
+            0,
+            0,
+            (460., 80.),
+            &TableText {
+                title: "مدينة",
+                rows: &ROWS[..2],
+                rtl: true,
+            },
+        )
+        .unwrap();
+    let end = |id| Terminal::Node(id, Port::Floating);
+    let fk = s.pages()[0].table_rows(customer)[2];
+    let pk = s.pages()[0].table_rows(city)[0];
+    let edge = s
+        .connect(0, 0, end(fk), end(pk), RouteKind::RightAngled, "")
+        .unwrap();
+    s.move_table_row(0, fk, 0).unwrap();
+    for (kind, xml) in [
+        (Arrow::ErOne, "ERone"),
+        (Arrow::ErMany, "ERmany"),
+        (Arrow::ErOneToMany, "ERoneToMany"),
+        (Arrow::ErZeroToOne, "ERzeroToOne"),
+        (Arrow::ErZeroToMany, "ERzeroToMany"),
+        (Arrow::ErMandOne, "ERmandOne"),
+    ] {
+        let head = |start| Restyle::Head {
+            start,
+            kind: Some((kind, false)),
+        };
+        let before = write_drawio(&s).unwrap();
+        s.restyle(0, &[edge], &[head(true), head(false)]).unwrap();
+        let saved = write_drawio(&s).unwrap();
+        for side in ["start", "end"] {
+            assert!(saved.contains(&format!("{side}Arrow={xml};")));
+        }
+        assert!(s.undo());
+        assert_eq!(write_drawio(&s).unwrap(), before);
+        assert!(s.redo());
+        let again = reopened(&s);
+        let page = &again.pages()[0];
+        let line = &page.edges[0];
+        assert_eq!((line.stroke.start_kind, line.stroke.end_kind), (kind, kind));
+        for (endpoint, fields) in [
+            (line.from_node, ["FK", "city_id", "integer"]),
+            (line.to_node, ["integer", "id", "PK"]),
+        ] {
+            let row = endpoint.unwrap().0;
+            let actual: Vec<_> = page
+                .table_cells(row)
+                .into_iter()
+                .map(|id| node(page, id).label.as_str())
+                .collect();
+            assert_eq!(actual, fields);
+        }
+    }
+}
+
+#[test]
 fn lines_between_rows_leave_at_the_sides_and_stay_on_their_rows() {
     let (mut s, a) = with_table(false);
     let text = TableText {

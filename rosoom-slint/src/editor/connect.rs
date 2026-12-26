@@ -1393,6 +1393,16 @@ impl Editor {
         let name = |id: u64| {
             self.shape(id).map_or_else(String::new, |n| {
                 let label = n.label.split_whitespace().collect::<Vec<_>>().join(" ");
+                if let Some(role) =
+                    rosoom_core::shapes::entry(&n.source_style).filter(|e| e.group == "Chen")
+                {
+                    let kind = if rtl { role.ar } else { role.en };
+                    return if label.is_empty() {
+                        kind.to_owned()
+                    } else {
+                        format!("{kind} «\u{2068}{label}\u{2069}»")
+                    };
+                }
                 if !label.is_empty() {
                     return format!("«\u{2068}{label}\u{2069}»");
                 }
@@ -1457,7 +1467,15 @@ impl Editor {
                     |(id, _)| name(id),
                 )
             };
-            let (from, to) = (end(edge.from_node), end(edge.to_node));
+            let describe_end = |terminal, start| {
+                let mut words = end(terminal);
+                if let Some(count) = super::look::cardinality(&edge.stroke, start, rtl) {
+                    words.push_str(&format!(" ({count})"));
+                }
+                words
+            };
+            let from = describe_end(edge.from_node, true);
+            let to = describe_end(edge.to_node, false);
             return if rtl {
                 format!("موصل من {from} إلى {to}")
             } else {

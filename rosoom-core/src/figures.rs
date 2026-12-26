@@ -582,7 +582,7 @@ pub(crate) fn draw<'a>(
                 if bend > 0. { corner(w, h, 15.) } else { 0. }
             };
             p.round_rect(0., 0., w, h, round(w, h)).fill();
-            if on("double") {
+            if on("double") || get("shape") == Some("mxgraph.er.weak_entity") {
                 let m = (line_width + 1.).max(2.) + num("margin", 0.);
                 let (u, v) = (w - 2. * m, h - 2. * m);
                 if m >= 0. && u > 0. && v > 0. {

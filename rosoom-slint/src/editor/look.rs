@@ -132,6 +132,23 @@ fn head_index(stroke: &Stroke, start: bool) -> usize {
     same(true).or_else(|| same(false)).unwrap_or(1)
 }
 
+/// Read the same cardinality as the arrowhead picker, including for imported lines.
+pub(super) fn cardinality(stroke: &Stroke, start: bool, rtl: bool) -> Option<&'static str> {
+    let (kind, _) = head_of(stroke, start)?;
+    match kind {
+        Arrow::ErOne
+        | Arrow::ErMandOne
+        | Arrow::ErMany
+        | Arrow::ErOneToMany
+        | Arrow::ErZeroToOne
+        | Arrow::ErZeroToMany => {
+            let (_, en, ar) = HEADS[head_index(stroke, start)];
+            Some(if rtl { ar } else { en })
+        }
+        _ => None,
+    }
+}
+
 /// The pattern of a dash button for a line of this width: whole, dashed,
 /// dotted, long dashes, dash and dot.
 fn dash(index: usize, width: f32) -> Result<Vec<f32>> {

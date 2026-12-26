@@ -247,6 +247,13 @@ impl Editor {
                 "",
             )?
         };
+        if key == "table" || entry.group == "Chen" {
+            tracing::debug!(
+                shape = entry.key,
+                rtl = ui.get_rtl(),
+                "inserted database shape"
+            );
+        }
         self.select_new(id);
         Ok(())
     }
