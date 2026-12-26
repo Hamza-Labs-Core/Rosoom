@@ -162,6 +162,32 @@ fn bounds(n: Node) -> Result<Box2> {
     Ok(b)
 }
 type Style<'a> = HashMap<&'a str, &'a str>;
+/// mxShape multiplies the canvas alpha by the fill or stroke alpha.
+/// mxText paints on a separate canvas with its own opacity.
+pub(crate) fn paint_percent(whole: Option<&str>, part: Option<&str>) -> Option<f32> {
+    let percent = |v: &str| num(v).ok().map(|n| n.clamp(0., 100.));
+    match (whole.and_then(percent), part.and_then(percent)) {
+        (Some(a), Some(b)) => Some(a * b / 100.),
+        (a, b) => a.or(b),
+    }
+}
+
+fn opacity(st: &Style, key: &str) -> Option<f32> {
+    let whole = if key == "textOpacity" {
+        None
+    } else {
+        st.get("opacity").copied()
+    };
+    paint_percent(whole, st.get(key).copied())
+}
+
+fn painted(mut color: Color, st: &Style, key: &str) -> Color {
+    if let Some(pct) = opacity(st, key) {
+        color[3] = (pct / 100. * 255.).round() as u8;
+    }
+    color
+}
+
 fn style(s: &str) -> Style<'_> {
     s.split(';')
         .filter_map(|pair| pair.split_once('='))
@@ -637,9 +663,7 @@ pub(crate) fn edit_style(t: &mut TextBox, source: &str) -> f32 {
         keep_words(t);
         return 0.;
     }
-    let mut st = shape_style(source);
-    // The editor's text_color already reflects textOpacity or its fallback.
-    st.remove("opacity");
+    let st = shape_style(source);
     apply_style(t, &st)
 }
 /// Marks, in memory only, a label that already stands where it belongs.
@@ -666,13 +690,7 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
         .get("fontColor")
         .and_then(|s| color(s))
         .unwrap_or(t.color);
-    if let Some(pct) = st
-        .get("textOpacity")
-        .or_else(|| st.get("opacity"))
-        .and_then(|v| num(v).ok())
-    {
-        t.color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
-    }
+    t.color = painted(t.color, st, "textOpacity");
 
     let n = |k: &str| {
         st.get(k)
@@ -938,11 +956,7 @@ fn edge_label(
         .get("fontSize")
         .and_then(|s| num(s).ok())
         .unwrap_or(default_fs);
-    let label_visible = st
-        .get("textOpacity")
-        .or_else(|| st.get("opacity"))
-        .and_then(|v| num(v).ok())
-        .is_none_or(|pct| pct > 0.0);
+    let label_visible = opacity(&st, "textOpacity").is_none_or(|pct| pct > 0.);
     let centered_on_line = x.abs() < 0.01 && y.abs() < 0.01 && ox.abs() < 0.01 && oy.abs() < 0.01;
     let mut cuts = false;
     let (a, b) = if centered_on_line {
@@ -1333,17 +1347,7 @@ fn model(
         {
             poses.insert(id, pose);
         }
-        let apply_opacity = |mut col: Color, key: &str| -> Color {
-            if let Some(pct) = st
-                .get(key)
-                .or_else(|| st.get("opacity"))
-                .and_then(|v| num(v).ok())
-            {
-                let a = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
-                col[3] = a;
-            }
-            col
-        };
+        let apply_opacity = |col, key: &str| painted(col, &st, key);
         let mut label_bounds = b;
         let mut fallback = None;
         let item_start = p.items.len();
@@ -1590,14 +1594,7 @@ fn model(
                 continue;
             }
             let ink = st.get("strokeColor").and_then(|v| color(v));
-            let mut ink = ink.unwrap_or(sheet::INK);
-            if let Some(part) = st
-                .get("strokeOpacity")
-                .or_else(|| st.get("opacity"))
-                .and_then(|v| num(v).ok())
-            {
-                ink[3] = (part.clamp(0., 100.) / 100. * 255.).round() as u8;
-            }
+            let ink = painted(ink.unwrap_or(sheet::INK), &st, "strokeOpacity");
             if let Some(path) = lines_between(&rows, across, down) {
                 p.items.push(Item::Shape(painted_lines(path, ink, width)));
             }
@@ -2191,16 +2188,12 @@ fn edge_stroke(st: &Style) -> Stroke {
     }
     .and_then(|s| color(s))
     .unwrap_or(sheet::INK);
-    let opacity_pct = if hidden_stroke {
-        st.get("textOpacity")
+    let key = if hidden_stroke {
+        "textOpacity"
     } else {
-        st.get("strokeOpacity")
-    }
-    .or_else(|| st.get("opacity"))
-    .and_then(|v| num(v).ok());
-    if let Some(pct) = opacity_pct {
-        edge_color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
-    }
+        "strokeOpacity"
+    };
+    edge_color = painted(edge_color, st, key);
     let width = if hidden_stroke {
         0.
     } else {
@@ -2711,15 +2704,8 @@ fn editable_groups(
             );
             ids.insert(cell_id(c).context("missing id")?, (next_id, b));
             let paint = |key: &str, opacity: &str, default: Color| {
-                let mut rgba = st.get(key).and_then(|v| color(v)).unwrap_or(default);
-                if let Some(pct) = st
-                    .get(opacity)
-                    .or_else(|| st.get("opacity"))
-                    .and_then(|v| num(v).ok())
-                {
-                    rgba[3] = (pct.clamp(0., 100.) * 2.55).round() as u8;
-                }
-                rgba
+                let rgba = st.get(key).and_then(|v| color(v)).unwrap_or(default);
+                painted(rgba, st, opacity)
             };
             let number = |key: &str, default: f32| {
                 st.get(key).map_or(Ok(default), |v| {
@@ -2903,18 +2889,8 @@ fn editable_groups(
             let (edge_label_text, runs) = content(cell_label(c), st.get("html") == Some(&"1"));
             if !edge_label_text.trim().is_empty() {
                 let hidden_stroke = st.get("strokeColor") == Some(&"none");
-                let eff_text_op = st
-                    .get("textOpacity")
-                    .or_else(|| st.get("opacity"))
-                    .and_then(|v| num(v).ok())
-                    .unwrap_or(100.0)
-                    .clamp(0.0, 100.0);
-                let eff_stroke_op = st
-                    .get("strokeOpacity")
-                    .or_else(|| st.get("opacity"))
-                    .and_then(|v| num(v).ok())
-                    .unwrap_or(100.0)
-                    .clamp(0.0, 100.0);
+                let eff_text_op = opacity(&st, "textOpacity").unwrap_or(100.);
+                let eff_stroke_op = opacity(&st, "strokeOpacity").unwrap_or(100.);
                 let has_label_overrides = [
                     "labelPosition",
                     "verticalLabelPosition",
@@ -3028,14 +3004,7 @@ fn editable_groups(
                 }
             }
             let named = st.get("fontColor").and_then(|v| color(v));
-            let mut label_color = named.unwrap_or(sheet::INK);
-            if let Some(pct) = st
-                .get("textOpacity")
-                .or_else(|| st.get("opacity"))
-                .and_then(|v| num(v).ok())
-            {
-                label_color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
-            }
+            let label_color = painted(named.unwrap_or(sheet::INK), &st, "textOpacity");
             let font_size = st
                 .get("fontSize")
                 .and_then(|v| num(v).ok())

@@ -298,11 +298,15 @@ fn the_next_connector_takes_over_the_look() {
 #[test]
 fn an_opacity_from_a_file_can_be_changed() {
     let look = "endArrow=ERmany;startArrow=ERone;html=1;custom=1;";
-    for (label, text) in [("", None), ("fontColor=#203040;", Some("textOpacity=50"))] {
-        let file = FILE.replace(look, &format!("{look}opacity=50;{label}"));
+    for (label, text) in [
+        ("", None),
+        ("fontColor=#203040;textOpacity=50;", Some("textOpacity=50")),
+    ] {
+        let file = FILE.replace(look, &format!("{look}opacity=50;strokeOpacity=40;{label}"));
         for (part, key) in [(1., None), (0.8, Some("strokeOpacity=80"))] {
             let mut s = DiagramSession::from_drawio(file.as_bytes()).unwrap();
             let e = s.pages()[0].edges[0].id;
+            assert_eq!(s.pages()[0].edges[0].stroke.color[3], 51);
             s.restyle(0, &[e], &[Restyle::Opacity(part)]).unwrap();
             let saved = write_drawio(&s).unwrap();
             let line = cell(&saved, "e");

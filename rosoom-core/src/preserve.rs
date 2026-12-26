@@ -423,15 +423,11 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node, mark: Mar
     // One opacity for the whole connector would still count for its line, and
     // draw.io multiplies the two.
     let source = style_parts(input);
-    if cell.attribute("edge") == Some("1") && source.contains_key("opacity") {
-        if delta.contains_key("strokeOpacity") {
-            delta.insert("opacity", None);
-            if let Some(v) = b.get("textOpacity") {
-                delta.insert("textOpacity", Some(v));
-            }
-        } else if delta.get("textOpacity") == Some(&None) {
-            delta.insert("textOpacity", Some("100"));
-        }
+    if cell.attribute("edge") == Some("1")
+        && source.contains_key("opacity")
+        && delta.contains_key("strokeOpacity")
+    {
+        delta.insert("opacity", None);
     }
     // The same for a shape: once one part has its own, all of them do.
     if cell.attribute("vertex") == Some("1")
@@ -442,7 +438,7 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node, mark: Mar
         for key in SHARES {
             if let Some(&v) = b.get(key) {
                 delta.insert(key, Some(v));
-            } else if !a.contains_key(key) && !source.contains_key(key) {
+            } else if key != "textOpacity" && !a.contains_key(key) && !source.contains_key(key) {
                 delta.insert(key, Some(whole));
             }
         }
