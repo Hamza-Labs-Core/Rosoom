@@ -90,6 +90,19 @@ fn large_drawing() {
     if only.is_none() {
         folded_speed();
     }
+    // CI also runs this file against the previous reader, which may refuse the page.
+    if wanted("LARGE ") && rosoom_core::edit::MAX_CELLS_PER_PAGE >= 20_000 {
+        let xml = make_flat_xml(20_000);
+        let (mut session, open) = timed("LARGE open", || {
+            DiagramSession::from_drawio(xml.as_bytes()).unwrap()
+        });
+        let id = session.pages()[0].nodes.last().unwrap().id;
+        let (_, typing) = timed("LARGE type", || {
+            session.set_node_label(0, id, "Updated", None).unwrap()
+        });
+        let (_, moving) = timed("LARGE move", || session.move_node(0, id, 5., 0.).unwrap());
+        println!("SPEED LARGE 20000 open={open:.2}ms type={typing:.2}ms move={moving:.2}ms");
+    }
     if wanted("PR42 ") {
         flat_speed();
     }

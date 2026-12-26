@@ -267,22 +267,36 @@ fn rich_text_survives_unusual_markup() {
 }
 #[test]
 fn markup_and_visible_text_have_separate_limits() {
-    let mut xml = String::from("<mxGraphModel><root>");
-    for id in 0..40 {
-        xml.push_str(&format!(r#"<mxCell id="v{id}" vertex="1" style="html=1;" value="&lt;span title='{}'&gt;&lt;/span&gt;"><mxGeometry width="90" height="70"/></mxCell>"#,"x".repeat(14000)));
-    }
-    xml.push_str("</root></mxGraphModel>");
-    // The original source fits the XML budget and contains no visible text.
-    let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
-    assert_eq!(session.pages()[0].nodes.len(), 40);
-    let visible = xml
-        .replace(
-            "&gt;&lt;/span&gt;",
-            &format!("&gt;{}&lt;/span&gt;", "y".repeat(3500)),
-        )
-        .replace(&"x".repeat(14000), "x");
-    assert!(DiagramSession::from_drawio(visible.as_bytes()).is_err());
-    let oversized = xml.replace(&"x".repeat(14000), &"x".repeat(60000));
+    use rosoom_core::{edit::MAX_SESSION_TEXT_BYTES, refusal::Refusal};
+
+    const LABEL: usize = 3500;
+    let count = MAX_SESSION_TEXT_BYTES / LABEL;
+    let drawing = |cells: usize, title_bytes: usize, text_bytes: usize| {
+        let title = "x".repeat(title_bytes);
+        let text = "y".repeat(text_bytes);
+        let mut xml = String::from("<mxGraphModel><root>");
+        for id in 0..cells {
+            xml.push_str(&format!(r#"<mxCell id="v{id}" vertex="1" style="html=1;" value="&lt;span title='{title}'&gt;{text}&lt;/span&gt;"><mxGeometry width="90" height="70"/></mxCell>"#));
+        }
+        xml.push_str("</root></mxGraphModel>");
+        xml
+    };
+    // Markup alone exceeds the text budget but fits the structural XML limit.
+    let markup = drawing(count, 14_000, 0);
+    let session = DiagramSession::from_drawio(markup.as_bytes()).unwrap();
+    assert_eq!(session.pages()[0].nodes.len(), count);
+    assert!(session.pages()[0].nodes.iter().all(|n| n.label.is_empty()));
+    drop(session);
+
+    // One more legal label crosses the aggregate visible text budget.
+    let below = drawing(count, 1, LABEL);
+    assert!(DiagramSession::from_drawio(below.as_bytes()).is_ok());
+    let above = drawing(count + 1, 1, LABEL);
+    let error = DiagramSession::from_drawio(above.as_bytes()).err().unwrap();
+    assert_eq!(Refusal::of(&error), Some(Refusal::Large));
+
+    // Empty labels still cannot bypass the 16 MiB XML limit.
+    let oversized = drawing(300, 60_000, 0);
     assert!(DiagramSession::from_drawio(oversized.as_bytes()).is_err());
 }
 

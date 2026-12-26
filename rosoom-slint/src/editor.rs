@@ -32,6 +32,7 @@ mod clipboard;
 mod cloud_window;
 mod ink;
 pub(crate) use cloud_window::kept;
+mod comments;
 mod connect;
 #[path = "dark.rs"]
 mod dark;
@@ -873,6 +874,9 @@ impl Editor {
                 },
             ))
         };
+        if cached.is_none() && self.cursor.drag.is_none() {
+            comments::badges(ui, page);
+        }
         self.page = target_page;
         let page = &self.session.pages()[self.page];
         page.retain_open(&mut self.cursor.nodes);
@@ -902,6 +906,8 @@ impl Editor {
         if !ui.get_layers().iter().eq(layers.clone()) {
             ui.set_layers(model(layers));
         }
+        // Signs follow paint order, so each shape is visited at most once.
+        let mut sign_nodes = page.nodes.iter();
         let signs: Vec<_> = page
             .fold_signs()
             .into_iter()
@@ -911,9 +917,7 @@ impl Editor {
                 size: sign.at.w,
                 beside: sign.room.0,
                 above: sign.room.1,
-                name: page
-                    .nodes
-                    .iter()
+                name: sign_nodes
                     .find(|n| n.id == sign.id)
                     .map(|n| n.label.as_str().into())
                     .unwrap_or_default(),
@@ -934,6 +938,17 @@ impl Editor {
         };
         ui.set_unshown(en.into());
         ui.set_unshown_ar(ar.into());
+        let title = if page.name.trim().is_empty() {
+            (self.page + 1).to_string()
+        } else {
+            page.name.clone()
+        };
+        let context = if ui.get_rtl() {
+            format!("الصفحة «\u{2068}{title}\u{2069}»")
+        } else {
+            format!("Page «\u{2068}{title}\u{2069}»")
+        };
+        ui.set_page_context(context.into());
         ui.set_page(self.page as i32);
         ui.set_nodes(page.nodes.len() as i32);
         ui.set_edges(page.edges.len() as i32);
@@ -1013,9 +1028,8 @@ impl Editor {
         }
         ui.set_selection(selection);
         ui.set_boxes(model(
-            page.nodes
-                .iter()
-                .filter(|n| self.cursor.nodes.contains(&n.id))
+            members
+                .into_iter()
                 .map(|n| {
                     box_view(
                         n.bounds,
@@ -1127,6 +1141,7 @@ impl Editor {
         ui.set_ports(Default::default());
         ui.set_route(Default::default());
         ui.set_label_boxes(Default::default());
+        ui.set_comment_marks(Default::default());
         ui.set_fold_signs(Default::default());
         Ok(())
     }
@@ -2075,7 +2090,7 @@ const EDIT_LOCKED: i32 = 102;
 /// The entries of the command field that do something for a view-only drawing:
 /// the pages panel, zoom, the search, appearance, language, updates, About and Open.
 fn view_command(id: i32, pages: usize) -> bool {
-    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48 | 98 | 200) || (id == 24 && pages > 1)
+    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48 | 98..=99 | 200) || (id == 24 && pages > 1)
 }
 
 fn page_error(rtl: bool) -> &'static str {
@@ -2997,6 +3012,7 @@ fn editor_internal(
                 if w.get_view_only() && !is_update_installing(&installing_cmd, &w) {
                     let s = &mut *state.borrow_mut();
                     match cmd {
+                        Command::Comments => s.open_comments(&w),
                         Command::Find => s.open_find(&w),
                         // The box around what was found goes.
                         Command::Cancel if s.cursor.found.take().is_some() => {
@@ -3098,6 +3114,18 @@ fn editor_internal(
                 };
                 w.set_error(text.into());
             }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let installing = installing.clone();
+        ui.on_comment_action(move |op, i, j| {
+            let Some(w) = weak.upgrade() else { return };
+            if is_update_installing(&installing, &w) {
+                return;
+            }
+            state.borrow_mut().comment_action(&w, op, i, j);
         });
     }
     {

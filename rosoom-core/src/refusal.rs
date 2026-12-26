@@ -8,7 +8,7 @@ use std::fmt;
 pub enum Refusal {
     /// A hidden or collapsed cell that is no shape, connector or layer.
     Hidden,
-    /// A shape in a shape that is itself on a connector.
+    /// A connector ends at a shape attached to another connector.
     OnConnector,
     /// A shape with a place that follows the size of another one.
     Relative,
@@ -78,8 +78,8 @@ impl Refusal {
                 "فيه جزء مخفي أو مطوي ليس شكلًا ولا موصلًا ولا طبقة.",
             ),
             Self::OnConnector => (
-                "A shape is inside another shape that is on a connector.",
-                "فيه شكل داخل شكل آخر موضوع على موصل.",
+                "A connector ends at a shape attached to another connector.",
+                "ينتهي موصل عند شكل مرتبط بموصل آخر.",
             ),
             Self::Relative => (
                 "The place of a shape depends on the size of another shape.",

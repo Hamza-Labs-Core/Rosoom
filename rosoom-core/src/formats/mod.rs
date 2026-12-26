@@ -41,11 +41,11 @@ pub(crate) struct Room {
 /// For a file from anywhere.
 pub(crate) const USUAL: Room = Room {
     file: crate::MAX_DOCUMENT_BYTES,
-    xml: XML_LIMIT,
-    nodes: 30_000,
+    xml: 16 * 1024 * 1024,
+    nodes: 144_000,
     cells: crate::edit::MAX_CELLS_PER_PAGE + 2,
     text: crate::edit::MAX_SESSION_TEXT_BYTES,
-    scene: SCENE_LIMIT,
+    scene: 6_000_000,
 };
 /// For a recovery copy. This app wrote it, and a save would have refused to if
 /// it holds more than a file may.
@@ -59,18 +59,23 @@ pub(crate) const WIDE: Room = Room {
 };
 fn xml(s: &str) -> Result<Xml<'_>> {
     ensure!(s.len() <= XML_LIMIT, XML_TOO_LARGE);
-    parse_xml(s, USUAL.nodes)
+    parse_xml(s, 30_000)
 }
 fn document_xml<'a>(s: &'a str, room: &Room) -> Result<Xml<'a>> {
-    if s.len() <= room.xml {
-        return parse_xml(s, room.nodes);
-    }
     ensure!(s.len() <= room.file, crate::FILE_TOO_LARGE);
+    // Only draw.io gets the larger allowance. Keep the original limits for
+    // other XML formats, including SVG and individual Office parts.
     let d = parse_xml(s, room.nodes)?;
-    ensure!(
-        matches!(tag(d.root_element()), "mxfile" | "mxGraphModel"),
-        XML_TOO_LARGE
-    );
+    if !matches!(tag(d.root_element()), "mxfile" | "mxGraphModel") {
+        ensure!(s.len() <= XML_LIMIT, XML_TOO_LARGE);
+        ensure!(
+            d.descendants().nth(30_000).is_none(),
+            roxmltree::Error::NodesLimitReached
+        );
+    }
+    if s.len() <= room.xml {
+        return Ok(d);
+    }
     // Only the encoded image bytes are exempt from the structural XML budget.
     let pictures: usize = d
         .descendants()
@@ -89,7 +94,7 @@ fn document_xml<'a>(s: &'a str, room: &Room) -> Result<Xml<'a>> {
     let compressed: usize = d
         .root_element()
         .children()
-        .filter(|n| tag(*n) == "diagram" && n.first_element_child().is_none())
+        .filter(|n| crate::preserve::is_page(*n) && n.first_element_child().is_none())
         .filter_map(|n| n.text())
         .map(str::len)
         .sum();
@@ -245,6 +250,9 @@ fn scene_cost(items: &[Item]) -> usize {
         .sum()
 }
 fn push_page(d: &mut Document, p: Page) -> Result<()> {
+    push_page_with_limit(d, p, SCENE_LIMIT)
+}
+fn push_page_with_limit(d: &mut Document, p: Page, limit: usize) -> Result<()> {
     ensure!(
         d.pages.len() < 64
             && d.pages
@@ -252,7 +260,7 @@ fn push_page(d: &mut Document, p: Page) -> Result<()> {
                 .chain([&p])
                 .map(|p| scene_cost(&p.items))
                 .sum::<usize>()
-                <= SCENE_LIMIT,
+                <= limit,
         "expanded scene limit"
     );
     d.pages.push(p);

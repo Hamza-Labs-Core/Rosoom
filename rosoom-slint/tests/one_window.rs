@@ -698,7 +698,10 @@ fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
         .collect();
     let offered = ui.invoke_filter_commands(ModelRc::new(VecModel::from(all)), "".into());
     let ids: Vec<_> = offered.iter().map(|c| c.id).collect();
-    assert_eq!(ids, [24, 27, 28, 29, 32, 33, 34, 36, 39, 40, 48, 98, 200]);
+    assert_eq!(
+        ids,
+        [24, 27, 28, 29, 32, 33, 34, 36, 39, 40, 48, 98, 99, 200]
+    );
 
     // Find (98) opens the search, which goes to a result.
     ctrl(&ui, "k");

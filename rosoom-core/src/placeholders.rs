@@ -113,7 +113,10 @@ fn quoted(text: &str) -> String {
 
 pub(crate) fn file_vars(root: Node) -> Vars {
     use serde_json::{Value, value::RawValue};
-    let Some(json) = root.attribute("vars").filter(|v| !v.trim().is_empty()) else {
+    let Some(json) = crate::preserve::unqualified(root, "vars")
+        .map(|a| a.value())
+        .filter(|v| !v.trim().is_empty())
+    else {
         return Vars::default();
     };
     let Ok(vars) = serde_json::from_str::<BTreeMap<String, &RawValue>>(json) else {
