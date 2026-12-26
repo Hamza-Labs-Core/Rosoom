@@ -397,7 +397,8 @@ impl DiagramPage {
     /// The signs at the folded containers that are seen.
     pub fn fold_signs(&self) -> Vec<FoldSign> {
         let folded = |n: &&DiagramNode| n.state.folded() || n.frame == Some(true);
-        if !self.nodes.iter().any(|n| folded(&n)) {
+        let count = self.nodes.iter().filter(folded).count();
+        if count == 0 {
             return Vec::new();
         }
         let hidden = self.hidden();
@@ -409,13 +410,26 @@ impl DiagramPage {
                 && seen(n)
                 && meets_turned(at, n.bounds, n.rotation_deg)
         };
-        let mut signs = Vec::new();
+        // Index only when enough signs share the cost of the grid.
+        let boxes: Vec<_> = if count > 8 {
+            self.nodes
+                .iter()
+                .map(|n| rotated_aabb(n.bounds, n.rotation_deg))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let index = (!boxes.is_empty()).then(|| crate::arrow::SpatialIndex::new(&boxes, &[]));
+        let mut signs = Vec::with_capacity(count);
         for (i, n) in self.nodes.iter().enumerate() {
             if !folded(&n) || !seen(n) {
                 continue;
             }
             let at = n.fold_sign();
-            if self.nodes[i + 1..].iter().any(|n| covers(n, at)) {
+            if index.as_ref().map_or_else(
+                || self.nodes[i + 1..].iter().any(|n| covers(n, at)),
+                |grid| grid.covered(at, i, |j| covers(&self.nodes[j], at)),
+            ) {
                 continue;
             }
             let b = rotated_aabb(n.bounds, n.rotation_deg);
@@ -426,7 +440,7 @@ impl DiagramPage {
                     (at.x - b.x).min(b.x + b.w - at.x - at.w).max(0.),
                     (at.y - b.y).min(b.y + b.h - at.y - at.h).max(0.),
                 ),
-                opens: self.folding(n.id) == Some(true) && self.layers[n.layer].editable(),
+                opens: !n.locked && self.layers[n.layer].editable(),
             });
         }
         signs
@@ -458,6 +472,8 @@ impl DiagramSession {
     /// Lock or unlock shapes and lines. What is in a shape goes with it.
     pub fn lock(&mut self, page: usize, nodes: &[u64], edges: &[u64], lock: bool) -> Result<()> {
         let p = self.pages.get(page).context("page")?;
+        let nodes: HashSet<_> = nodes.iter().copied().collect();
+        let edges: HashSet<_> = edges.iter().copied().collect();
         let there =
             |layer: usize, state: &CellState| p.layers[layer].editable() && state.locked != lock;
         ensure!(
@@ -489,6 +505,8 @@ impl DiagramSession {
     /// Hide shapes and lines, with what is in them.
     pub fn hide(&mut self, page: usize, nodes: &[u64], edges: &[u64]) -> Result<()> {
         let p = self.pages.get(page).context("page")?;
+        let nodes: HashSet<_> = nodes.iter().copied().collect();
+        let edges: HashSet<_> = edges.iter().copied().collect();
         let free = |locked: bool, layer: usize| !locked && p.layers[layer].editable();
         ensure!(
             nodes.len() + edges.len() > 0
@@ -535,6 +553,7 @@ impl DiagramSession {
         let all = p.all_lanes();
         let ids = p.nodes.iter().filter(|n| p.can_show(n)).map(|n| n.id);
         let (lanes, shapes): (Vec<u64>, Vec<u64>) = ids.partition(|id| all.contains(id));
+        let shapes: HashSet<_> = shapes.into_iter().collect();
         let mut shown = p.clone();
         for n in shown.nodes.iter_mut().filter(|n| shapes.contains(&n.id)) {
             n.state.hidden = false;

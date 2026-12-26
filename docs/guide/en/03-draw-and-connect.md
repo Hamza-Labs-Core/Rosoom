@@ -54,7 +54,7 @@ A list stays a list:
 
 The numbers always follow the order of the rows. A line, a picture or a table in the same label stays.
 
-A draw.io file can fill in parts of a label. Where the label has `%project%`, for example, the page shows the value from the shape, the page or the file. The inspector shows the name itself, and saving keeps it. The date, the time and the file name are not filled in yet.
+A draw.io file can fill in parts of a label. Where the label has `%project%`, for example, the page shows the value from the shape, the page or the file. The inspector shows the name itself, and saving keeps it. See [Show data in a label](04-change-properties.md#show-data-in-a-label) for file names, dates and times.
 
 ## Connect two shapes
 

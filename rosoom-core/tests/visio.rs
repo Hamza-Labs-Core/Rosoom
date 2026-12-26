@@ -1573,3 +1573,34 @@ fn short_text_blocks_keep_their_anchor_margins_and_field_runs() {
         }
     }
 }
+
+#[test]
+fn comments_use_page_ids_and_keep_author_time_and_shape() {
+    let list = "<Pages xmlns:r='r'><Page ID='9'><Rel r:id='a'/></Page><Page ID='3'><Rel r:id='b'/></Page></Pages>";
+    let links = relations(&[("a", "page1.xml"), ("b", "page2.xml")]);
+    let notes = "<Comments><AuthorList><AuthorEntry ID='4' Name='منى'/></AuthorList><CommentList><CommentEntry AuthorID='4' PageID='3' ShapeID='7' Date='2026-12-26T08:00:00Z'>نعم &amp; لا</CommentEntry><CommentEntry AuthorID='4' PageID='9'>Page note</CommentEntry></CommentList></Comments>";
+    let file = zip(&[
+        ("visio/document.xml", b"<VisioDocument/>"),
+        ("visio/pages/pages.xml", list.as_bytes()),
+        ("visio/pages/_rels/pages.xml.rels", links.as_bytes()),
+        ("visio/pages/page1.xml", b"<PageContents/>"),
+        ("visio/pages/page2.xml", b"<PageContents/>"),
+        ("visio/comments.xml", notes.as_bytes()),
+    ]);
+    let doc = parse(&file).unwrap();
+    assert_eq!(
+        doc.pages[0].comments,
+        vec![(None, ("منى".into(), String::new(), "Page note".into()))]
+    );
+    assert_eq!(
+        doc.pages[1].comments,
+        vec![(
+            Some(7),
+            (
+                "منى".into(),
+                "2026-12-26T08:00:00Z".into(),
+                "نعم & لا".into()
+            )
+        )]
+    );
+}

@@ -6,7 +6,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 
 | Keys | What it does |
 | --- | --- |
-| <kbd>F8</kbd> | Show or hide the overview map |
+| <kbd>F7</kbd> | Show or hide the overview map |
 | <kbd>Alt+Arrow</kbd> | Pan with the map open |
 | <kbd>F9</kbd> | Search the shape outline in an editable diagram |
 | <kbd>F11</kbd> | Toggle full screen. Esc exits |

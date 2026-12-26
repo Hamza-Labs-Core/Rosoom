@@ -80,11 +80,11 @@ fn nested_wrappers_flatten_with_warning_and_keep_labels_and_attachments() {
 
 #[test]
 fn scene_limit_is_cumulative_for_both_readers() {
-    // 4 x 2300 rotated and labelled rectangles fit XML, cell and text caps.
+    // 4 x 17,000 rotated and labelled rectangles fit XML, cell and text caps.
     let mut page = String::from("<diagram><mxGraphModel><root>");
-    for id in 0..2300 {
+    for id in 0..17_000 {
         page.push_str(&format!(
-            r#"<mxCell id="n{id}" value="a" style="rotation=15" vertex="1"><mxGeometry/></mxCell>"#
+            r#"<mxCell id="n{id}" value="Ten letters" style="rotation=15" vertex="1"><mxGeometry/></mxCell>"#
         ));
     }
     page.push_str("</root></mxGraphModel></diagram>");

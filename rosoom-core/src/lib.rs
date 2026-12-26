@@ -393,6 +393,8 @@ pub struct Page {
     pub background: Option<Color>,
     pub items: Vec<Item>,
     pub links: Vec<(Box2, String)>,
+    /// Read-only Visio notes, with optional shape number.
+    pub comments: Vec<(Option<u32>, edit::comments::Message)>,
 }
 impl Page {
     pub fn new(name: &str, width: f32, height: f32) -> Self {
@@ -403,6 +405,7 @@ impl Page {
             background: None,
             items: vec![],
             links: vec![],
+            comments: vec![],
         }
     }
     pub fn hit(&self, x: f32, y: f32) -> Option<&str> {

@@ -41,6 +41,6 @@ Press <kbd>Ctrl+K</kbd>, or click the command field. Type part of a command. Use
 
 Use the controls beside zoom in the status bar. These view changes leave the file and undo history alone.
 
-- **Overview map** (**F8**) shows the current page. The blue rectangle follows the visible area. Click a location to center it or drag the rectangle. With the map open, **Alt+Arrow** pans by a quarter of the window.
+- **Overview map** (**F7**) shows the current page. The blue rectangle follows the visible area. Click a location to center it or drag the rectangle. With the map open, **Alt+Arrow** pans by a quarter of the window.
 - **Shape outline** (**F9**) lists visible shapes by page, layer and container in editable diagrams. Type part of a name to filter the list. Use **↑** and **↓** or **Page Up** and **Page Down**, then **Enter** to go to the shape. A group can be selected as a unit. Hidden shapes and children of folded containers are omitted. In view-only drawings use **Ctrl+F** to find text.
 - **Full screen** (**F11**) hides the side panels while keeping the editing tools available. Use the page arrows or **Page Down** and **Page Up** to present the pages in order. **Esc** closes an open search first. Press **Esc** or **F11** to restore the window and panels.

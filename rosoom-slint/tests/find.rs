@@ -438,7 +438,7 @@ fn map_click_drag_and_outline_pan_keep_zoom_and_history() {
     let hand = Hand::new(false);
     let ui = &hand.0;
     ui.set_zoom(4.);
-    hand.key(Key::F8);
+    hand.key(Key::F7);
     assert!(ui.get_map_open());
     let map =
         ElementHandle::find_by_accessible_label(ui, "Overview map, use Alt and arrows to pan")
@@ -467,7 +467,7 @@ fn map_click_drag_and_outline_pan_keep_zoom_and_history() {
         text: Key::Alt.into(),
     });
     assert!(ui.get_pan_x() > previous);
-    hand.key(Key::F8);
+    hand.key(Key::F7);
     assert!(!ui.get_map_open());
     hand.key(Key::F9);
     hand.key(Key::Return);

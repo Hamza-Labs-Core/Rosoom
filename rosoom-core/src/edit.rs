@@ -24,20 +24,20 @@ pub fn label_rtl(direction: Option<bool>, text: &str) -> bool {
 
 /// Maximum undo/redo snapshots retained per session.
 pub const MAX_UNDO_STEPS: usize = 128;
-/// Maximum cumulative memory retained across undo + redo history (16 MiB).
-pub const MAX_HISTORY_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum cumulative memory retained across undo + redo history (64 MiB).
+pub const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
 /// Maximum pages allowed per diagram (matches Rosoom `.drawio` reader cap of 64).
 pub const MAX_PAGES: usize = 64;
-/// Maximum combined nodes + edges per page (fits Rosoom's 5,000-cell cap with structural cells 0/1).
-pub const MAX_CELLS_PER_PAGE: usize = 4_998;
+/// Combined shapes, connectors and extra layers. Leave room to add to a 20,000-shape page.
+pub const MAX_CELLS_PER_PAGE: usize = 24_000;
 /// Maximum nodes per page.
 pub const MAX_NODES_PER_PAGE: usize = MAX_CELLS_PER_PAGE;
 /// Maximum edges per page.
 pub const MAX_EDGES_PER_PAGE: usize = MAX_CELLS_PER_PAGE;
 /// Maximum UTF-8 bytes permitted in a single node or edge label (matches Rosoom reader 4,096-byte cap).
 pub const MAX_LABEL_BYTES: usize = 4_096;
-/// Maximum aggregate text bytes across all labels and page names in a session (128 KiB, fits reader 600k expanded scene cap).
-pub const MAX_SESSION_TEXT_BYTES: usize = 128 * 1024;
+/// Maximum aggregate text bytes across all labels and page names in a session.
+pub const MAX_SESSION_TEXT_BYTES: usize = 1024 * 1024;
 /// Maximum canvas coordinate extent (CSS px).
 pub const MAX_COORD: f32 = 50_000.0;
 
@@ -4642,6 +4642,7 @@ mod tests {
 
 mod arrange;
 mod caption;
+pub mod comments;
 mod connect;
 mod data;
 mod find;

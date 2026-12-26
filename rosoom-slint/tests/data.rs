@@ -467,3 +467,46 @@ fn closing_asks_nothing_about_data_that_is_only_shown() {
     hand.send(WindowEvent::CloseRequested);
     assert!(!hand.0.window().is_visible() && !hand.0.get_dirty());
 }
+
+#[test]
+fn comments_by_keyboard_in_both_languages() {
+    for rtl in [false, true] {
+        let hand = Hand::new(rtl);
+        let ui = &hand.0;
+        hand.click(RED);
+        hand.key(Key::F8);
+        assert!(ui.get_comments_open() && ui.get_asking() && !ui.get_comment_page());
+        assert!(hand.has_field(if rtl { "الاسم" } else { "Name" }));
+        assert!(hand.has_field(if rtl { "التعليق" } else { "Comment" }));
+        ui.set_comment_author("سارة".into());
+        ui.set_comment_body("متى؟".into());
+        hand.apply();
+        assert_eq!(ui.get_comment_marks().row_count(), 1);
+        assert_eq!(ui.get_comment_rows().row_data(0).unwrap().body, "متى؟");
+        hand.press(if rtl { "رد" } else { "Reply" });
+        ui.set_comment_body("Tomorrow".into());
+        hand.apply();
+        assert_eq!(ui.get_comment_rows().row_count(), 2);
+        hand.press(if rtl { "حل" } else { "Resolve" });
+        assert_eq!(ui.get_comment_marks().row_count(), 0);
+        ui.set_comment_filter(1);
+        ui.invoke_comment_action(0, 0, 0);
+        assert_eq!(ui.get_comment_rows().row_count(), 0);
+        hand.key(Key::Escape);
+        assert!(!ui.get_asking());
+        hand.with(&[Key::Control], "z");
+        assert_eq!(ui.get_comment_marks().row_count(), 1);
+        let session = hand.saved();
+        let id = session.pages()[0].nodes[0].id;
+        let threads = session.comments(0, Some(id)).unwrap();
+        assert_eq!(threads[0].1[1].2, "Tomorrow");
+        assert!(!threads[0].0);
+        assert!(
+            session
+                .cell_data(0, id)
+                .unwrap()
+                .entries
+                .contains(&("note".into(), "two\nlines".into()))
+        );
+    }
+}

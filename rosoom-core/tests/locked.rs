@@ -1470,3 +1470,110 @@ fn an_emptied_pool_is_still_a_pool_that_folds() {
     assert!(part.is_some_and(|p| p.lane.is_none() && p.down));
     assert!(s.pages()[0].table_part(id(&s, "Order")).is_none());
 }
+
+#[test]
+fn mixed_states_and_connector_decorations_survive_an_unrelated_edit() {
+    let extra = [
+        shape(
+            "fixed",
+            "1",
+            r#"locked="true" custom="retain""#,
+            "unknown=opaque;",
+            [40, 400, 100, 60],
+        ),
+        shape("gone", "1", r#"visible="false""#, "", [40, 500, 100, 60]),
+        shape("badge-child", "badge", r#"locked="1""#, "", [2, 2, 10, 10]),
+        shape("badge", "out", r#"visible="0""#, "group;", [0, 0, 20, 20]),
+    ]
+    .concat();
+    let xml = folded()
+        .replace("</root>", &format!("{extra}</root>"))
+        .replace("collapsed=\"1\"", "collapsed=\"true\"");
+    let mut s = open(&xml);
+    let free = id(&s, "free");
+    s.set_node_label(0, free, "Changed", None).unwrap();
+    let saved = write_drawio(&s).unwrap();
+    for key in [
+        "fixed",
+        "gone",
+        "badge",
+        "badge-child",
+        "lane",
+        "step",
+        "out",
+    ] {
+        assert_eq!(cell(&saved, key), cell(&xml, key), "{key}");
+    }
+    let mut reopened = open(&saved);
+    assert_eq!(seen(&reopened), ["Changed", "fixed", "lane"]);
+    let lane = id(&reopened, "lane");
+    let fixed = id(&reopened, "fixed");
+    assert!(node(&reopened, "fixed").locked);
+    let before = reopened.pages()[0].clone();
+    reopened.lock(0, &[fixed], &[], false).unwrap();
+    reopened.show_hidden(0).unwrap();
+    reopened.fold(0, lane, false).unwrap();
+    let after = reopened.pages()[0].clone();
+    for _ in 0..3 {
+        assert!(reopened.undo());
+    }
+    assert_eq!(reopened.pages()[0], before);
+    for _ in 0..3 {
+        assert!(reopened.redo());
+    }
+    assert_eq!(reopened.pages()[0], after);
+    let again = open(&write_drawio(&reopened).unwrap());
+    assert!(!node(&again, "fixed").locked);
+    assert_eq!(
+        seen(&again),
+        ["Changed", "fixed", "gone", "lane", "next", "step"]
+    );
+}
+
+#[test]
+fn twenty_thousand_shapes_can_be_edited_saved_and_reopened() {
+    let cells: Vec<_> = (0..20_000)
+        .map(|i| {
+            let state = match i {
+                0 => r#"locked="1""#,
+                1 => r#"visible="0""#,
+                2..=101 => r#"collapsed="1""#,
+                _ => "",
+            };
+            shape(
+                &format!("Item {i}"),
+                "1",
+                state,
+                "",
+                [i % 200 * 100, i / 200 * 60, 80, 40],
+            )
+        })
+        .collect();
+    let xml = file(&cells).replacen("=\"900\"", "=\"21000\"", 2);
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert_eq!(s.pages()[0].fold_signs().len(), 100);
+    let last = id(&s, "Item 19999");
+    let ids = s.pages()[0].selectable();
+    assert_eq!(ids.len(), 19_998);
+    s.lock(0, &ids, &[], true).unwrap();
+    assert_eq!(s.pages()[0].locked_cells().len(), 19_999);
+    assert!(s.undo());
+    assert!(s.redo());
+    assert!(s.undo());
+    s.move_node(0, last, 5., 0.).unwrap();
+    s.set_node_label(0, last, "Edited", None).unwrap();
+    let saved = write_drawio(&s).unwrap();
+    let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+    assert_eq!(again.pages()[0].nodes.len(), 20_000);
+    assert_eq!(node(&again, "Edited").bounds.x, 19_905.);
+    assert!(node(&again, "Item 0").locked);
+    assert_eq!(again.pages()[0].hidden_cells(), 1);
+}
+
+#[test]
+fn structural_cells_still_count_towards_the_page_bound() {
+    let cells = "<mxCell/>".repeat(rosoom_core::edit::MAX_CELLS_PER_PAGE + 1);
+    let xml = file(&[cells]);
+    assert!(DiagramSession::from_drawio(xml.as_bytes()).is_err());
+    assert!(rosoom_core::parse(xml.as_bytes()).is_err());
+}
