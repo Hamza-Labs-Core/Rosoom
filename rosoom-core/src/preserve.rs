@@ -87,7 +87,10 @@ impl Around {
             open: apply(&whole[..end], edits)?,
             gaps,
             vars: crate::placeholders::file_vars(root),
-            locked: matches!(root.attribute("locked"), Some("1" | "true")),
+            locked: matches!(
+                unqualified(root, "locked").map(|a| a.value()),
+                Some("1" | "true")
+            ),
             below,
         }))))
     }
@@ -114,7 +117,7 @@ impl Around {
         let line = format!("{}</mxfile>", around.open);
         let doc = Document::parse(&line)?;
         let mut edits = vec![];
-        if doc.root_element().has_attribute("pages") {
+        if unqualified(doc.root_element(), "pages").is_some() {
             let count = pages.to_string();
             attribute(&mut edits, doc.root_element(), "pages", Some(&count));
         }
@@ -184,12 +187,22 @@ fn apply(source: &str, mut changes: Edits) -> Result<String> {
     result.push_str(&source[cursor..]);
     Ok(result)
 }
+/// roxmltree's string lookup matches local names in every namespace.
+/// Extension attributes must never supply or replace a draw.io setting.
+pub(crate) fn unqualified<'a, 'input>(
+    node: Node<'a, 'input>,
+    key: &str,
+) -> Option<roxmltree::Attribute<'a, 'input>> {
+    node.attributes()
+        .find(|a| a.namespace().is_none() && a.name() == key)
+}
+
 fn attribute(changes: &mut Edits, node: Node, key: &str, value: Option<&str>) {
     let mut encoded = String::new();
     if let Some(v) = value {
         escape_xml_attr(v, &mut encoded);
     }
-    if let Some(attr) = node.attribute_node(key) {
+    if let Some(attr) = unqualified(node, key) {
         if value.is_none() {
             changes.push((attr.range(), String::new()));
         } else if value != Some(attr.value()) {
@@ -644,7 +657,7 @@ impl Origin {
             let xml = raw(page);
             let end = opening_end(xml)? - 1;
             let start = xml[..end].find(char::is_whitespace).unwrap_or(end);
-            if let Some(name) = page.attribute_node("name") {
+            if let Some(name) = unqualified(page, "name") {
                 let base = page.range().start;
                 attrs.push_str(xml[start..name.range().start - base].trim_end());
                 attrs.push_str(&xml[name.range().end - base..end]);

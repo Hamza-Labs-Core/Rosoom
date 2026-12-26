@@ -102,7 +102,7 @@ fn visit_models(
     {
         ensure!(index < 64, Refusal::Large);
 
-        let name = n.attribute("name").unwrap_or("Diagram");
+        let name = crate::preserve::unqualified(n, "name").map_or("Diagram", |a| a.value());
         if let Some(m) = n.children().find(|c| {
             c.has_tag_name("mxGraphModel") && c.tag_name().namespace() == n.tag_name().namespace()
         }) {
