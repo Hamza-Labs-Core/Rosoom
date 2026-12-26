@@ -80,3 +80,60 @@ fn replay_node_changes_across_structure_and_revision_boundaries() {
     assert!(s.undo());
     assert_eq!(s.pages(), moved);
 }
+
+#[test]
+fn poster_handles_change_the_outline_and_survive_history_and_drawio() {
+    use rosoom_core::shapes::{geometry, handles};
+    for (key, group) in [
+        ("singleArrow", "Arrows"),
+        ("doubleArrow", "Arrows"),
+        ("mxgraph.arrows2.arrow", "Arrows"),
+        ("mxgraph.arrows2.twoWayArrow", "Arrows"),
+        ("mxgraph.arrows2.stylisedArrow", "Arrows"),
+        ("mxgraph.arrows2.sharpArrow", "Arrows"),
+        ("mxgraph.infographic.barCallout", "Infographics"),
+        ("step", "Infographics"),
+        ("mxgraph.infographic.ribbonSimple", "Infographics"),
+        ("mxgraph.infographic.flag", "Infographics"),
+        ("corner", "Advanced"),
+        ("tee", "Advanced"),
+        ("cross", "Advanced"),
+    ] {
+        assert!(LIBRARY.iter().any(|e| e.key == key && e.group == group));
+        assert!(!handles(key).is_empty());
+        for &name in handles(key) {
+            let mut s = open(&format!("shape={key};custom=keep;flipH=1;"));
+            let n = &s.pages()[0].nodes[0];
+            let (id, b) = (n.id, n.bounds);
+            let before = geometry(&n.source_style, b).unwrap();
+            s.set_shape_handle(0, id, name, 0.37).unwrap();
+            let after = geometry(&s.pages()[0].nodes[0].source_style, b).unwrap();
+            assert_ne!(before, after, "{key} {name}");
+            assert!(s.undo());
+            assert_eq!(
+                before,
+                geometry(&s.pages()[0].nodes[0].source_style, b).unwrap()
+            );
+            assert!(s.redo());
+            let xml = write_drawio(&s).unwrap();
+            assert!(xml.contains("custom=keep;") && xml.contains(&format!("{name}=0.37;")));
+            let again = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+            let n = &again.pages()[0].nodes[0];
+            assert_eq!(n.bounds, b);
+            assert_eq!(after, geometry(&n.source_style, b).unwrap());
+        }
+    }
+}
+#[test]
+fn mirrored_head_and_fixed_signs() {
+    let mut s = open("shape=singleArrow;flipH=1;");
+    let id = s.pages()[0].nodes[0].id;
+    s.move_shape_handle(0, id, "arrowSize", (50., 230.))
+        .unwrap();
+    assert!(write_drawio(&s).unwrap().contains("arrowSize=0.25;"));
+    assert!(
+        LIBRARY
+            .iter()
+            .any(|e| e.group == "Signs" && e.key == "mxgraph.signs.safety.no_entry")
+    );
+}

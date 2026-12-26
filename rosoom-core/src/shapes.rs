@@ -104,7 +104,6 @@ pub static LIBRARY: &[Entry] = &[
         preset: "trapezoid",
     },
     drawn("cube", "General", "Cube", "مكعب"),
-    drawn("step", "General", "Step", "خطوة"),
     drawn("card", "General", "Card", "بطاقة"),
     drawn("dataStorage", "General", "Data storage", "تخزين بيانات"),
     drawn("datastore", "General", "Disks", "أقراص"),
@@ -112,9 +111,6 @@ pub static LIBRARY: &[Entry] = &[
     drawn("doubleEllipse", "General", "Double ellipse", "بيضاوي مزدوج"),
     drawn("lineEllipse", "General", "Divided ellipse", "بيضاوي مقسوم"),
     drawn("actor", "General", "Person", "شخص"),
-    drawn("cross", "General", "Plus", "علامة زائد"),
-    drawn("corner", "General", "Corner", "زاوية"),
-    drawn("tee", "General", "T shape", "حرف T"),
     drawn("switch", "General", "Switch", "مفتاح شبكة"),
     drawn("or", "General", "AND gate", "بوابة AND"),
     drawn("xor", "General", "OR gate", "بوابة OR"),
@@ -133,6 +129,66 @@ pub static LIBRARY: &[Entry] = &[
         "Notched arrow",
         "سهم مشقوق",
     ),
+    drawn(
+        "mxgraph.arrows2.twoWayArrow",
+        "Arrows",
+        "Two-way arrow",
+        "سهم ثنائي الاتجاه",
+    ),
+    drawn(
+        "mxgraph.arrows2.stylisedArrow",
+        "Arrows",
+        "Feathered arrow",
+        "سهم مريش",
+    ),
+    drawn(
+        "mxgraph.arrows2.sharpArrow",
+        "Arrows",
+        "Sharp arrow",
+        "سهم حاد",
+    ),
+    drawn("step", "Infographics", "Step", "خطوة"),
+    drawn(
+        "mxgraph.infographic.ribbonSimple",
+        "Infographics",
+        "Step ribbon",
+        "شريط المراحل",
+    ),
+    drawn("mxgraph.infographic.flag", "Infographics", "Flag", "راية"),
+    drawn(
+        "mxgraph.infographic.barCallout",
+        "Infographics",
+        "Bar callout",
+        "شريط بمؤشر",
+    ),
+    drawn(
+        "mxgraph.signs.safety.no_entry",
+        "Signs",
+        "No entry",
+        "ممنوع الدخول",
+    ),
+    drawn(
+        "mxgraph.signs.safety.high_voltage_1",
+        "Signs",
+        "High voltage",
+        "جهد عال",
+    ),
+    drawn(
+        "mxgraph.signs.safety.store_right_up_1",
+        "Signs",
+        "This side up",
+        "هذا الجانب للأعلى",
+    ),
+    drawn(
+        "mxgraph.signs.safety.fragile",
+        "Signs",
+        "Fragile",
+        "قابل للكسر",
+    ),
+    drawn("crossbar", "Advanced", "Crossbar", "عارضة"),
+    drawn("cross", "Advanced", "Plus", "علامة زائد"),
+    drawn("corner", "Advanced", "Corner", "زاوية"),
+    drawn("tee", "Advanced", "T shape", "حرف T"),
     drawn(
         "mxgraph.basic.4_point_star_2",
         "Basic",
@@ -1475,10 +1531,136 @@ fn outline(b: Box2, points: &[(f32, f32)], radius: f32) -> Result<Path> {
     path.finish().context("invalid outline")
 }
 
-/// Style parameters exposed to the editor. Size values are in page units,
-/// except relative arcSize which is a percentage of the shorter side.
+/// A shape parameter and its straight track in page coordinates before rotation.
+pub struct Adjustment {
+    pub name: &'static str,
+    pub en: &'static str,
+    pub ar: &'static str,
+    pub value: f32,
+    pub maximum: f32,
+    pub start: (f32, f32),
+    pub end: (f32, f32),
+}
+impl Adjustment {
+    pub fn track(&self, b: Box2, angle: f32) -> [(f32, f32); 2] {
+        [self.start, self.end].map(|pt| crate::edit::rotate_point(pt, b.center(), angle))
+    }
+
+    pub fn at(&self, (x, y): (f32, f32)) -> f32 {
+        let (u, v) = self.start;
+        let (dx, dy) = (self.end.0 - u, self.end.1 - v);
+        (((x - u) * dx + (y - v) * dy) / (dx * dx + dy * dy)).clamp(0., 1.) * self.maximum
+    }
+}
+
+/// Resolve page units and fractions once when the inspector opens. The slider
+/// can then track a drag without looking at the drawing or its style.
+pub fn adjustments(style: &str, b: Box2) -> impl Iterator<Item = Adjustment> + '_ {
+    let key = key(style);
+    let (w, h) = (b.w, b.h);
+    let get = move |k: &str| crate::formats::drawio::said(style, k);
+    let fixed = get("fixedSize") == Some("1");
+    let direction = get("direction");
+    let flip_x = get("flipH") == Some("1");
+    let flip_y = get("flipV") == Some("1");
+    handles(style).iter().filter_map(move |&name| {
+        let (en, ar, default, maximum) = match (key, name) {
+            ("step", "size") if fixed => ("Point depth", "عمق الرأس", 20., w / 2.),
+            ("step", "size") => ("Point depth", "عمق الرأس", 0.2, 0.5),
+            ("cross", "size") => ("Bar thickness", "سمك الشريط", 0.2, 1.),
+            (_, "arrowSize") => (
+                "Head length",
+                "طول الرأس",
+                0.2,
+                if key == "doubleArrow" { 0.5 } else { 1. },
+            ),
+            (_, "arrowWidth") => ("Shaft width", "عرض الساق", 0.3, 1.),
+            ("corner" | "tee", "dx") => ("Vertical bar width", "عرض الشريط العمودي", 20., w),
+            ("corner" | "tee", "dy") => ("Top bar height", "ارتفاع الشريط العلوي", 20., h),
+            ("mxgraph.infographic.flag", "dx") => ("Pole width", "عرض السارية", 30., w),
+            ("mxgraph.infographic.flag", "dy") => ("Spike height", "ارتفاع السن", 20., h),
+            ("mxgraph.infographic.barCallout", "dx") => {
+                ("Pointer position", "موضع المؤشر", 100., w)
+            }
+            ("mxgraph.infographic.barCallout", "dy") => ("Pointer height", "ارتفاع المؤشر", 30., h),
+            (_, "notch1") => ("Notch depth", "عمق الشق", 20., w),
+            (_, "notch2") => ("Point depth", "عمق الرأس", 20., w),
+            (_, "notch") => ("Notch depth", "عمق الشق", 0., w),
+            (_, "feather") => ("Tail inset", "تضييق الذيل", 0.5, 1.),
+            (_, "dx2") => ("Outer head length", "طول الرأس الخارجي", 0.5, w),
+            ("mxgraph.arrows2.twoWayArrow", "dx") => ("Head length", "طول الرأس", 0.5, w / 2.),
+            ("mxgraph.arrows2.arrow", "dx") => ("Head length", "طول الرأس", 40., w),
+            ("mxgraph.arrows2.arrow", "dy") => ("Shaft inset", "تضييق الساق", 0.6, 1.),
+            (_, "dx" | "dx1") => ("Head length", "طول الرأس", 0.5, w),
+            (_, "dy" | "dy1") => ("Shaft inset", "تضييق الساق", 0.5, 1.),
+            _ => return None,
+        };
+        let value = get(name)
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .unwrap_or(default)
+            .clamp(0., maximum);
+        // Parameterise each track from zero to its upper bound, then apply
+        // the same orientation as the outline. Pointer input projects onto it.
+        let at = |t: f32| {
+            let (mut u, mut v) = match (key, name) {
+                (_, "arrowSize") => (1. - t, 0.12),
+                (_, "arrowWidth") => (0.4, 0.5 - t / 2.),
+                ("step", "size") if fixed => (t / w, 0.5),
+                ("step", "size") => (t, 0.5),
+                ("cross", "size") => (0.5 + t * w.min(h) / w / 2., 0.15),
+                ("tee", "dx") => (0.5 + t / w / 2., 0.8),
+                ("tee" | "corner", "dy") => (0.8, t / h),
+                ("mxgraph.infographic.flag" | "mxgraph.infographic.barCallout", "dy") => {
+                    (0.75, 1. - t / h)
+                }
+                ("corner", "dx") => (t / w, 0.8),
+                ("mxgraph.infographic.flag", "dx") => (t / w, 0.25),
+                ("mxgraph.infographic.barCallout", "dx") => (t / w, 1.),
+                (_, "notch" | "notch1") => (t / w, 0.5),
+                (_, "feather") => (0., t / 2.),
+                (_, "dy" | "dy1") => (0.45, t / 2.),
+                (_, "dx2" | "notch2") => (1. - t / w, 0.),
+                _ => (1. - t / w, 0.2),
+            };
+            (u, v) = match direction {
+                Some("north") => (v, 1. - u),
+                Some("west") => (1. - u, 1. - v),
+                Some("south") => (1. - v, u),
+                _ => (u, v),
+            };
+            if flip_x {
+                u = 1. - u;
+            }
+            if flip_y {
+                v = 1. - v;
+            }
+            (b.x + w * u, b.y + h * v)
+        };
+        Some(Adjustment {
+            start: at(0.),
+            end: at(maximum),
+            name,
+            en,
+            ar,
+            value,
+            maximum,
+        })
+    })
+}
 pub fn handles(style: &str) -> &'static [&'static str] {
     match key(style) {
+        "singleArrow" | "doubleArrow" => &["arrowSize", "arrowWidth"],
+        "mxgraph.arrows2.arrow" => &["dx", "dy", "notch"],
+        "mxgraph.arrows2.stylisedArrow" => &["dx", "dy", "notch", "feather"],
+        "mxgraph.arrows2.sharpArrow" => &["dx1", "dy1", "dx2", "notch"],
+        "mxgraph.arrows2.twoWayArrow"
+        | "corner"
+        | "tee"
+        | "mxgraph.infographic.flag"
+        | "mxgraph.infographic.barCallout" => &["dx", "dy"],
+        "mxgraph.infographic.ribbonSimple" => &["notch1", "notch2"],
+        "step" | "cross" => &["size"],
         "note" | "cylinder3" | "process" | "hexagon" | "parallelogram" | "trapezoid"
         | "document" => &["size"],
         "callout" => &["size", "position", "position2", "base"],

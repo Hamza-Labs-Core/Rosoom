@@ -10,7 +10,7 @@ import {
     MaktabSettings, SettingsWindow, PageView, PageSample,
     MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit, Tooltip, SettingsSwitch, CaretKeys, Field as TextField,
 } from "@maktab-kit/kit.slint";
-import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
+import { AboutSlint, Palette, Slider, TextEdit } from "std-widgets.slint";
 import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, DataField, Preset, DragSource, DragStep, HeadButton, PickButton, BrushButton, TextOps, ListEdit, Part } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
@@ -124,7 +124,35 @@ component PropertyRow inherits Rectangle {
     }
 }
 
+export struct ShapeAdjustment { key:string, en:string, ar:string, current:float, limit:float, x:float, y:float, dx:float, dy:float }
+
+component ShapeSlider inherits VerticalLayout {
+    in property <ShapeAdjustment> adjustment;
+    in property <bool> active;
+    callback apply(string,float);
+    forward-focus: control;
+    height: self.visible ? 48px : 0px;
+    Caption { text: control.accessible-label; }
+    control := Slider {
+        enabled: root.active && root.visible;
+        accessible-label: Tokens.rtl ? root.adjustment.ar : root.adjustment.en;
+        accessible-description: Tokens.rtl ? "اسحب المقبض أو استخدم السهمين الأيمن والأيسر لتعديل الشكل." : "Drag or use Left and Right to adjust the shape.";
+        maximum: root.adjustment.limit;
+        step: self.maximum <= 1 ? 0.01 : 1;
+        value: root.adjustment.current;
+        released(v) => { if self.enabled && v != root.adjustment.current { root.apply(root.adjustment.key,v); } }
+    }
+    changed adjustment => { control.value = root.adjustment.current; }
+}
+
 component Inspector inherits Rectangle {
+    in property <[ShapeAdjustment]> adjustments;
+    callback adjust-shape(string,float);
+    public function focus-adjustment() {
+        scroller.content-y = 0px;
+        first-adjustment.focus();
+    }
+
     out property <string> table-hint: Math.mod(root.item.label-holds, 2) == 0 ? "" : Tokens.rtl ? " عدّل الكلمات داخل كل خلية على حدة. يرفض رسوم أي تعديل يزيل الجدول." : " Edit one cell at a time. Rosoom blocks changes that would remove the table.";
     in property <Selection> item;
     in property <int> count;
@@ -250,7 +278,7 @@ component Inspector inherits Rectangle {
                 text: Tokens.rtl ? "بحث" : "Find"; shortcut: "Ctrl+F"; clicked => { root.command(Command.find); } }
         }
     }
-    Flickable {
+    scroller := Flickable {
         visible: root.item.node || root.item.edge;
         content-width: self.width; content-height: max(self.height, sections.preferred-height);
         sections := VerticalLayout {
@@ -258,6 +286,17 @@ component Inspector inherits Rectangle {
             VerticalLayout {
                 padding: 12px; spacing: 8px;
                 Caption { text:Tokens.rtl ? "الخصائص" : "Properties"; }
+                first-adjustment := ShapeSlider {
+                    visible: root.adjustments.length > 0;
+                    adjustment: root.adjustments[0];
+                    active: !root.frozen;
+                    apply(k,v) => { root.adjust-shape(k,v); }
+                }
+                for i in max(0,root.adjustments.length - 1): ShapeSlider {
+                    adjustment: root.adjustments[i + 1];
+                    active: !root.frozen;
+                    apply(k,v) => { root.adjust-shape(k,v); }
+                }
                 if root.item.multiple: Caption {
                     text: Tokens.rtl ? "الأشكال المحددة: " + root.count : root.count + " shapes selected";
                     color: Tokens.ink; font-size:14px;
@@ -1555,6 +1594,8 @@ export component EditorWindow inherits Window {
     in property <int> nodes;
     in property <int> edges;
     in property <Selection> selection;
+    in property <[ShapeAdjustment]> adjustments;
+    callback adjust-shape(string,float);
     in property <[BoxView]> boxes;
     in property <BoxView> marquee;
     // The picture being cropped: all of it, the part that stays, and how the
@@ -2068,7 +2109,7 @@ export component EditorWindow inherits Window {
         { id: 2, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
         { id: 3, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
         { id: 4, ar: "أداة التحديد", en: "Select tool", keys: "V" },
-        { id: 5, ar: "أداة التوصيل", en: "Connect tool", keys: "C" },
+        { id: 5, ar: "أداة التوصيل", en: "Connect tool", keys: "" },
         { id: 6, ar: "حذف التحديد", en: "Delete selection", keys: "Del" },
         { id: 7, ar: "إحضار للأمام", en: "Bring to front", keys: "Alt+F" },
         { id: 8, ar: "إرسال للخلف", en: "Send to back", keys: "Alt+B" },
@@ -2087,6 +2128,7 @@ export component EditorWindow inherits Window {
         { id: 73, ar: "العرض نفسه", en: "Same width", keys: "Alt+9" },
         { id: 74, ar: "الارتفاع نفسه", en: "Same height", keys: "Alt+0" },
         { id: 75, ar: "الحجم نفسه", en: "Same size", keys: "Alt+Shift+S" },
+        { id: 124, ar: "تعديل مقابض الشكل", en: "Adjust shape handles", keys: "" },
         { id: 76, ar: "قلب أفقي", en: "Flip horizontally", keys: "Ctrl+H" },
         { id: 77, ar: "قلب عمودي", en: "Flip vertically", keys: "Ctrl+J" },
         { id: 78, ar: "تدوير إلى اليسار", en: "Turn left", keys: "Ctrl+L" },
@@ -2213,6 +2255,10 @@ export component EditorWindow inherits Window {
         else if id == 23 { if root.pages.length > 1 { root.command(Command.delete-page); } }
         else if id == 24 { root.toggle-rail(); }
         else if id == 25 { root.toggle-inspector(); }
+        else if id == 124 && !root.view-only && root.adjustments.length > 0 && root.flush() {
+            root.inspector-open = true;
+            inspector.focus-adjustment();
+        }
         else if id == 26 { root.grid = !root.grid; }
         else if id == 27 { root.step-zoom(1); }
         else if id == 28 { root.step-zoom(-1); }
@@ -3096,6 +3142,8 @@ export component EditorWindow inherits Window {
                             clip: true;
                             x: root.rtl ? 0px : parent.width - self.width;
                             waiting: root.update-installing || !root.inspector-shown; has-hidden: root.has-hidden; has-locked: root.has-locked; style-copied: root.style-copied; painting: root.painting; data-copied: root.data-copied; has-default-style: root.has-default-style;
+                            adjustments: root.adjustments;
+                            adjust-shape(k,v) => { if !self.frozen { root.adjust-shape(k,v); } }
                             item: root.selection; count:root.boxes.length; heads-open: root.heads-open; fonts-open: root.fonts-open; cropping: root.cropping;
                             frozen: root.update-installing || !root.inspector-shown || root.selection.kind == 7;
                             letters-frozen: root.update-installing || !root.inspector-shown || (root.selection.kind == 7 && !root.selection.letters);
@@ -3446,6 +3494,36 @@ export component EditorWindow inherits Window {
                                 background:#006b72; border-color:white; border-width:1px;
                                 accessible-role:AccessibleRole.text; accessible-label:note.name + (root.rtl ? "، تعليقات مفتوحة " : ", open comments ") + note.count;
                                 badge := Text { text:"" + note.count; font-size:11px; color:white; horizontal-alignment:center; vertical-alignment:center; }
+                            }
+                            // A drag only moves the diamond. Release commits one history entry.
+                            for a in root.adjustments: TouchArea {
+                                property <float> fraction: a.current / max(0.00001,a.limit);
+                                property <float> delta: ((self.mouse-x - self.pressed-x) / 1px * a.dx + (self.mouse-y - self.pressed-y) / 1px * a.dy) / max(0.00001,root.scale * (a.dx*a.dx + a.dy*a.dy));
+                                property <float> target: clamp(self.fraction + self.delta,0,1);
+                                property <bool> tracking;
+                                visible: !root.view-only && !root.connecting && !root.cropping && !root.update-installing && !root.carrying && root.painting == 0 && root.drag-box.w <= 0 && !root.typing-open;
+                                enabled: self.visible;
+                                width: 14px; height: 14px;
+                                x: sheet.x + (a.x + a.dx * self.fraction) * root.scale * 1px - 7px;
+                                y: sheet.y + (a.y + a.dy * self.fraction) * root.scale * 1px - 7px;
+                                mouse-cursor: MouseCursor.move;
+                                pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                        self.tracking = true;
+                                        keys.focus();
+                                    } else if e.kind == PointerEventKind.up && self.tracking {
+                                        self.tracking = false;
+                                        if abs(self.delta) > 0.00001 { root.adjust-shape(a.key,self.target * a.limit); }
+                                    } else if e.kind == PointerEventKind.cancel { self.tracking = false; }
+                                }
+                                Path {
+                                    width: 10px; height: 10px; viewbox-width: 10; viewbox-height: 10;
+                                    commands: "M5 0 L10 5 L5 10 L0 5 Z";
+                                    x: 2.5px + (parent.tracking ? (parent.target - parent.fraction) * a.dx * root.scale * 1px : 0px);
+                                    y: 2.5px + (parent.tracking ? (parent.target - parent.fraction) * a.dy * root.scale * 1px : 0px);
+                                    fill: #ffcf41; stroke: #674300; stroke-width: 1px;
+                                }
+                                Tooltip { width:100%; height:100%; text: Tokens.rtl ? a.ar : a.en; hovered: parent.has-hover && !parent.tracking; }
                             }
                             for mark[i] in root.fold-signs: Rectangle {
                                 property <length> unit: root.scale * 1px;

@@ -314,3 +314,38 @@ fn the_command_field_runs_them() {
         h.is_at("B", [150., 120., 140., 70.]);
     }
 }
+
+#[test]
+fn arrow_controls_have_names_and_commit_one_edit() {
+    let hand = Hand::new(&[]);
+    let ui = &hand.0;
+    ui.invoke_place_shape("singleArrow".into(), false, 0., 0.);
+    hand.find("Head length");
+    hand.find("Shaft width");
+    let b = ui.get_selection();
+    let start = (b.left + b.w * 0.8, b.top + b.h * 0.12);
+    let end = (b.left + b.w * 0.6, start.1);
+    hand.pull(start, end);
+    hand.button(end.0, end.1, false);
+    let head = ui.get_adjustments().row_data(0).unwrap();
+    assert!((head.current - 0.4).abs() < 0.01);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_adjustments().row_data(0).unwrap().current, 0.2);
+    hand.chord(&control("k"));
+    for c in "Adjust shape handles".chars() {
+        hand.chord(&[c.into()]);
+    }
+    hand.chord(&[Key::Return.into()]);
+    hand.chord(&[Key::RightArrow.into()]);
+    assert!((ui.get_adjustments().row_data(0).unwrap().current - 0.21).abs() < 0.001);
+    ui.invoke_adjust_shape("arrowSize".into(), 0.42);
+    assert!(hand.text().contains("arrowSize=0.42;"));
+    ui.invoke_command(Command::Undo);
+    assert!(!hand.text().contains("arrowSize=0.42;"));
+    ui.invoke_command(Command::Redo);
+    ui.set_rtl(true);
+    hand.find("طول الرأس");
+    ui.invoke_command(Command::FlipAcross);
+    let xml = hand.text();
+    assert!(xml.contains("flipH=1;") && xml.contains("arrowSize=0.42;"));
+}
