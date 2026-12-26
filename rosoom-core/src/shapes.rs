@@ -648,6 +648,8 @@ struct StyleData {
     pose: edit::Pose,
     holds: edit::table::Holds,
     lanes: edit::lane::Lanes,
+    takes_shapes: bool,
+    lifeline_head: Option<f32>,
     titled: bool,
 }
 #[derive(Debug)]
@@ -659,7 +661,8 @@ struct Cached {
 }
 impl From<String> for ShapeStyle {
     fn from(raw: String) -> Self {
-        if key(&raw) == "group" {
+        let shape = key(&raw);
+        if shape == "group" {
             // It is seen by its label alone, whatever shape its style says.
             return Self(std::sync::Arc::new(StyleData {
                 spacing: crate::formats::drawio::said(&raw, "spacing").is_some(),
@@ -669,13 +672,26 @@ impl From<String> for ShapeStyle {
                 ..Default::default()
             }));
         }
+        // Container searches visit every node on each pointer move. Resolve
+        // the drop rules here, once per style, alongside the lane layout.
+        let lanes = edit::lane::Lanes::of(&raw, shape);
+        let takes_shapes = lanes == edit::lane::Lanes::Open
+            || (matches!(shape, "umlLifeline" | "folder" | "umlState" | "cube")
+                && edit::style_value(&raw, "container") == Some("1"));
+        let lifeline_head = (shape == "umlLifeline").then(|| {
+            edit::style_value(&raw, "size")
+                .and_then(|s| s.parse::<f32>().ok())
+                .unwrap_or(figures::LIFELINE_HEAD)
+        });
         Self(std::sync::Arc::new(StyleData {
             spacing: crate::formats::drawio::said(&raw, "spacing").is_some(),
             opacity: raw.split(';').any(|v| v.starts_with("opacity=")),
             border: edit::Border::of(&raw),
             pose: edit::Pose::of(&raw),
             holds: edit::table::Holds::of(&raw),
-            lanes: edit::lane::Lanes::of(&raw),
+            lanes,
+            takes_shapes,
+            lifeline_head,
             titled: titled(&raw),
             raw,
             ..Default::default()
@@ -711,6 +727,12 @@ impl ShapeStyle {
     }
     pub(crate) fn lanes(&self) -> edit::lane::Lanes {
         self.0.lanes
+    }
+    pub(crate) fn takes_shapes(&self) -> bool {
+        self.0.takes_shapes
+    }
+    pub(crate) fn lifeline_head(&self) -> Option<f32> {
+        self.0.lifeline_head
     }
     pub(crate) fn holds(&self) -> edit::table::Holds {
         self.0.holds
@@ -1480,6 +1502,28 @@ mod tests {
         let row = geometry("shape=partialRectangle;left=0;bottom=0;right=0", b).unwrap();
         assert_eq!(row.layers.last().unwrap().path.points().len(), 2);
     }
+    #[test]
+    fn drop_rules_follow_the_current_style() {
+        for (raw, accepts, head) in [
+            ("shape=rectangle;container=1;", false, None),
+            ("swimlane;", true, None),
+            ("swimlane;childLayout=stackLayout;", false, None),
+            ("shape=folder;container=1;container=0;", false, None),
+            ("shape=cube;container=1;", true, None),
+            ("shape=umlState;container=1;", true, None),
+            ("shape=umlLifeline;container=1;size=56;", true, Some(56.)),
+            (
+                "shape=umlLifeline;container=0;",
+                false,
+                Some(figures::LIFELINE_HEAD),
+            ),
+        ] {
+            let style = ShapeStyle::from(raw.to_owned());
+            assert_eq!(style.takes_shapes(), accepts, "{raw}");
+            assert_eq!(style.lifeline_head(), head, "{raw}");
+        }
+    }
+
     #[test]
     fn catalog_is_drawable() {
         for entry in LIBRARY {

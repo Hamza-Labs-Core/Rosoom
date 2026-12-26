@@ -8,7 +8,6 @@
 //! out so keep their place among the lanes here. One that only lies on a lane is
 //! not stretched: it goes along with that lane.
 use super::*;
-use crate::shapes;
 
 /// How a swimlane places what is in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,8 +22,8 @@ pub(crate) enum Lanes {
 }
 
 impl Lanes {
-    pub(crate) fn of(raw: &str) -> Self {
-        if shapes::key(raw) != "swimlane" {
+    pub(crate) fn of(raw: &str, shape: &str) -> Self {
+        if shape != "swimlane" {
             return Self::None;
         }
         match style_value(raw, "childLayout") {
@@ -95,14 +94,7 @@ fn is_list_style(raw: &str) -> bool {
 impl DiagramNode {
     /// Shapes that are dropped on it become part of it.
     pub(crate) fn takes_shapes(&self) -> bool {
-        self.frame.is_some()
-            || (!self.group
-                && (self.source_style.lanes() == Lanes::Open
-                    || (style_value(&self.source_style, "container") == Some("1")
-                        && matches!(
-                            shapes::key(&self.source_style),
-                            "umlLifeline" | "folder" | "umlState" | "cube"
-                        ))))
+        self.frame.is_some() || (!self.group && self.source_style.takes_shapes())
     }
     /// A shape of this size would lie in it at this place.
     pub(crate) fn takes(&self, b: Box2) -> bool {
@@ -113,12 +105,9 @@ impl DiagramNode {
         if f.w <= b.w && f.h <= b.h {
             return false;
         }
-        if shapes::key(&self.source_style) == "umlLifeline" {
+        if let Some(head) = self.source_style.lifeline_head() {
             // Only narrow bars on the stem, never another participant or its head.
             let (x, y) = b.center();
-            let head = style_value(&self.source_style, "size")
-                .and_then(|s| s.parse::<f32>().ok())
-                .unwrap_or(crate::figures::LIFELINE_HEAD);
             return self.takes_shapes()
                 && b.w <= f.w * 0.4
                 && b.h > b.w
