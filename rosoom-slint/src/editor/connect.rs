@@ -1400,9 +1400,9 @@ impl Editor {
         let name = |id: u64| {
             self.shape(id).map_or_else(String::new, |n| {
                 let label = n.label.split_whitespace().collect::<Vec<_>>().join(" ");
-                if let Some(role) =
-                    rosoom_core::shapes::entry(&n.source_style).filter(|e| e.group == "Chen")
-                {
+                if let Some(role) = rosoom_core::shapes::entry(&n.source_style).filter(|e| {
+                    e.group == "Chen" || (e.group == "UML" && e.key != "partialRectangle")
+                }) {
                     let kind = if rtl { role.ar } else { role.en };
                     return if label.is_empty() {
                         kind.to_owned()

@@ -95,7 +95,14 @@ fn is_list_style(raw: &str) -> bool {
 impl DiagramNode {
     /// Shapes that are dropped on it become part of it.
     pub(crate) fn takes_shapes(&self) -> bool {
-        self.frame.is_some() || (!self.group && self.source_style.lanes() == Lanes::Open)
+        self.frame.is_some()
+            || (!self.group
+                && (self.source_style.lanes() == Lanes::Open
+                    || (style_value(&self.source_style, "container") == Some("1")
+                        && matches!(
+                            shapes::key(&self.source_style),
+                            "umlLifeline" | "folder" | "umlState" | "cube"
+                        ))))
     }
     /// A shape of this size would lie in it at this place.
     pub(crate) fn takes(&self, b: Box2) -> bool {
@@ -105,6 +112,19 @@ impl DiagramNode {
         }
         if f.w <= b.w && f.h <= b.h {
             return false;
+        }
+        if shapes::key(&self.source_style) == "umlLifeline" {
+            // Only narrow bars on the stem, never another participant or its head.
+            let (x, y) = b.center();
+            let head = style_value(&self.source_style, "size")
+                .and_then(|s| s.parse::<f32>().ok())
+                .unwrap_or(crate::figures::LIFELINE_HEAD);
+            return self.takes_shapes()
+                && b.w <= f.w * 0.4
+                && b.h > b.w
+                && y >= f.y + head
+                && y <= f.y + f.h
+                && (x - f.center().0).abs() <= b.w;
         }
         match self.frame {
             Some(folded) => !folded && f.contains(b.x, b.y) && f.contains(b.x + b.w, b.y + b.h),

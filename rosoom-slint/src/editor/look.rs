@@ -317,6 +317,12 @@ impl Editor {
         self.wear(&[change])
     }
 
+    pub(super) fn apply_uml(&mut self, line: rosoom_core::edit::UmlLine) -> Result<()> {
+        self.wear(&line.style())?;
+        tracing::debug!(?line, "applied UML relationship");
+        Ok(())
+    }
+
     /// The commands of the route buttons.
     pub(super) fn route_command(&mut self, cmd: Command) -> Result<()> {
         let edges = self.chosen_edges();

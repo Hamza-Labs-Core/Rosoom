@@ -234,7 +234,14 @@ impl Editor {
             b.x += fit(x, w, page.width);
             b.y += fit(y, h, page.height);
         }
-        let id = if key == "table" {
+        let id = if entry.group == "UML" {
+            let rtl = ui.get_rtl();
+            let id = self
+                .session
+                .insert_uml(self.page, ui.get_layer() as usize, key, b, rtl)?;
+            tracing::debug!(shape = entry.key, rtl, "inserted UML shape");
+            id
+        } else if key == "table" {
             self.place_table(ui, b)?
         } else if let Some(down) = pool(key) {
             self.place_pool(ui, b, down)?

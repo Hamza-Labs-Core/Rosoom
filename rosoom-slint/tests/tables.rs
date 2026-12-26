@@ -163,6 +163,31 @@ fn chen_shapes_have_localized_inspector_and_spoken_names_and_one_undo_step() {
 }
 
 #[test]
+fn uml_roles_and_class_rows_are_spoken_in_both_languages() {
+    for rtl in [false, true] {
+        let hand = Hand::new(rtl);
+        for (key, en, ar) in [
+            ("module", "Component", "مكوّن"),
+            ("umlUseCase", "Use case", "حالة استخدام"),
+            ("umlClass", "Class", "فئة"),
+        ] {
+            hand.0.invoke_place_shape(key.into(), false, 0., 0.);
+            let name = if rtl { ar } else { en };
+            assert_eq!(hand.0.get_error(), "");
+            assert_eq!(hand.0.get_selection().resource_type, name);
+            assert!(hand.said().contains(name), "{}", hand.said());
+        }
+        assert!(hand.0.get_selection().can_sort_members);
+        hand.key(Key::Return);
+        assert_eq!(hand.0.get_selection().table, 2);
+        hand.with_control(Key::Return);
+        assert!(hand.said().contains('3'), "{}", hand.said());
+        hand.0.invoke_command(Command::Undo);
+        assert_eq!(hand.0.get_error(), "");
+    }
+}
+
+#[test]
 fn clicks_go_from_the_table_to_the_row_to_the_cell() {
     let hand = Hand::new(false);
     hand.key(Key::Escape);

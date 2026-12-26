@@ -1471,7 +1471,14 @@ impl DiagramSession {
             .ok_or_else(|| anyhow::anyhow!("install the set first"))?;
         let style = crate::shapes::retain(&style)?;
         let id = self.insert_node(page, layer, NodeKind::Rectangle, bounds, label)?;
-        self.pages[page].nodes.last_mut().unwrap().source_style = style.into();
+        let node = self.pages[page].nodes.last_mut().unwrap();
+        if matches!(
+            style_value(&style, "rosoomUml"),
+            Some("umlInitial" | "umlJunction" | "umlFork" | "umlJoin" | "endState")
+        ) {
+            node.fill = Some(node.stroke);
+        }
+        node.source_style = style.into();
         self.dress_last(page);
         Ok(id)
     }
@@ -4630,6 +4637,8 @@ mod selection;
 mod state;
 mod style;
 pub(crate) mod table;
+mod uml;
+pub use uml::UmlLine;
 mod typeface;
 mod words;
 mod writing;

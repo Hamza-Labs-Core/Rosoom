@@ -408,6 +408,118 @@ pub static LIBRARY: &[Entry] = &[
         "Annotation with line",
         "حاشية بخط",
     ),
+    drawn("umlActorLife", "UML", "Actor lifeline", "خط حياة ممثل"),
+    drawn("umlControlLife", "UML", "Control lifeline", "خط حياة تحكم"),
+    drawn(
+        "umlBoundaryLife",
+        "UML",
+        "Boundary lifeline",
+        "خط حياة حد النظام",
+    ),
+    drawn("umlEntityLife", "UML", "Entity lifeline", "خط حياة كيان"),
+    drawn("component", "UML", "Component symbol", "رمز مكوّن"),
+    drawn(
+        "providedRequiredInterface",
+        "UML",
+        "Provided and required interface",
+        "واجهة مقدمة ومطلوبة",
+    ),
+    drawn("umlBlock", "UML", "UML block", "كتلة"),
+    drawn("umlProperty", "UML", "Property", "خاصية"),
+    drawn("umlQualifier", "UML", "Qualifier", "مؤهّل"),
+    drawn("umlTrigger", "UML", "Trigger", "محفّز"),
+    drawn("umlOpaque", "UML", "Opaque action", "إجراء معتم"),
+    drawn(
+        "umlCallOperation",
+        "UML",
+        "Call operation action",
+        "استدعاء عملية",
+    ),
+    drawn(
+        "umlValue",
+        "UML",
+        "Value specification action",
+        "تحديد قيمة",
+    ),
+    drawn(
+        "umlStructured",
+        "UML",
+        "Structured activity node",
+        "عقدة نشاط مهيكلة",
+    ),
+    drawn("umlComment", "UML", "Comment", "تعليق برمجي"),
+    drawn("umlStereotype", "UML", "Stereotype label", "وسم النمط"),
+    drawn("umlExecution", "UML", "Single execution", "تنفيذ منفرد"),
+    drawn("umlComposite", "UML", "Composite state", "حالة مركبة"),
+    drawn("umlSequence", "UML", "Sequence diagram", "تسلسل الرسائل"),
+    drawn("umlClass", "UML", "Class", "فئة"),
+    drawn("umlInterface", "UML", "Interface", "واجهة"),
+    drawn("umlEnumeration", "UML", "Enumeration", "تعداد"),
+    drawn("umlObject", "UML", "Instance", "مثيل"),
+    drawn("process2", "UML", "Classifier", "مصنّف"),
+    drawn("umlLifeline", "UML", "Lifeline", "خط الحياة"),
+    drawn("umlActivation", "UML", "Activation", "تنشيط"),
+    drawn("umlDestroy", "UML", "Destruction", "إنهاء المثيل"),
+    drawn("umlBoundary", "UML", "Boundary", "حد النظام"),
+    drawn("umlControl", "UML", "Control", "تحكم"),
+    drawn("umlEntity", "UML", "Entity object", "كائن بيانات"),
+    drawn("umlUseCase", "UML", "Use case", "حالة استخدام"),
+    drawn("umlSystem", "UML", "System boundary", "نطاق النظام"),
+    drawn("umlInitial", "UML", "Initial node", "عقدة البداية"),
+    drawn("endState", "UML", "Final node", "عقدة النهاية"),
+    drawn("umlFlowFinal", "UML", "Flow final", "نهاية التدفق"),
+    drawn("umlChoice", "UML", "Choice or merge", "اختيار أو دمج"),
+    drawn("umlFork", "UML", "Fork or join", "تفريع أو ضم"),
+    drawn("umlJoin", "UML", "Vertical join", "ضم رأسي"),
+    drawn("umlState", "UML", "State", "حالة"),
+    drawn("umlHistory", "UML", "Shallow history", "سجل سطحي"),
+    drawn("umlDeepHistory", "UML", "Deep history", "سجل عميق"),
+    drawn("umlEntry", "UML", "Entry point", "نقطة دخول"),
+    drawn("umlJunction", "UML", "State junction", "ملتقى الحالات"),
+    drawn("umlTime", "UML", "Time event", "حدث زمني"),
+    drawn("mxgraph.uml25.action", "UML", "Action", "إجراء"),
+    drawn(
+        "mxgraph.uml25.actionParams",
+        "UML",
+        "Action with parameters",
+        "إجراء بمعاملات",
+    ),
+    drawn(
+        "mxgraph.uml25.behaviorAction",
+        "UML",
+        "Behavior action",
+        "إجراء سلوكي",
+    ),
+    drawn("mxgraph.uml25.inputPin", "UML", "Input pin", "دبوس إدخال"),
+    drawn("umlOutputPin", "UML", "Output pin", "دبوس إخراج"),
+    drawn("umlSend", "UML", "Send signal", "إرسال إشارة"),
+    drawn("umlAccept", "UML", "Accept event", "استقبال حدث"),
+    drawn(
+        "umlRegion",
+        "UML",
+        "Interruptible region",
+        "منطقة قابلة للمقاطعة",
+    ),
+    drawn("umlPartition", "UML", "Activity partition", "قسم نشاط"),
+    drawn("module", "UML", "Component", "مكوّن"),
+    drawn("folder", "UML", "Package", "حزمة"),
+    drawn("umlPort", "UML", "Port", "منفذ"),
+    drawn(
+        "requiredInterface",
+        "UML",
+        "Required interface",
+        "واجهة مطلوبة",
+    ),
+    drawn("umlProvided", "UML", "Provided interface", "واجهة مقدمة"),
+    drawn("umlNode", "UML", "Deployment node", "عقدة نشر"),
+    drawn("note2", "UML", "Artifact", "نتاج برمجي"),
+    drawn(
+        "umlSpecification",
+        "UML",
+        "Deployment specification",
+        "مواصفات النشر",
+    ),
+    drawn("umlTemplate", "UML", "Template signature", "توقيع القالب"),
     Entry {
         key: "umlActor",
         group: "UML",
@@ -772,6 +884,13 @@ pub fn unknown(raw: &str) -> Option<&str> {
 /// The shape of the library that a saved style shows. draw.io has several
 /// names for some of them.
 pub fn entry(raw: &str) -> Option<&'static Entry> {
+    if let Some(role) = crate::formats::drawio::said(raw, "rosoomUml")
+        && let Some(e) = LIBRARY.iter().find(|e| e.group == "UML" && e.key == role)
+        && let Some(style) = crate::panel::uml_style(role)
+        && key(&style) == key(raw)
+    {
+        return Some(e);
+    }
     // Native draw.io primitives carry an optional Chen role. Ignore it if
     // another editor has since replaced the outline.
     if let Some(role) = crate::formats::drawio::said(raw, "rosoomChen")
@@ -898,6 +1017,9 @@ fn band(b: Box2, horizontal: bool, [first, last]: [f32; 2]) -> Option<crate::Pat
     path.finish()
 }
 pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
+    if let Some(style) = crate::panel::uml_style(raw) {
+        return geometry(&style, b);
+    }
     let k = key(raw);
     let get = |name: &str| crate::formats::drawio::said(raw, name);
     let number = |name: &str, d: f32| {
@@ -909,6 +1031,7 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
     let mut preset = LIBRARY
         .iter()
         .find(|e| e.key == k)
+        .filter(|e| !e.preset.is_empty())
         .map_or("rect", |e| e.preset);
     let mut adj = vec![];
     let short = b.w.min(b.h);
@@ -942,7 +1065,7 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
         }
     };
     match k {
-        "triangle" | "note" => {
+        "triangle" | "note" | "note2" => {
             let mut outline = PathBuilder::new();
             let (x, y, r, d) = (b.x, b.y, b.x + b.w, b.y + b.h);
             outline.move_to(x, y);

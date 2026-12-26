@@ -232,6 +232,8 @@ pub(crate) const NAMES: &[&str] = &[
     "tapeData",
     "tee",
     "waypoint",
+    "startState",
+    "mxgraph.basic.indent",
     "umlLifeline",
     "wedgeCallout",
     "xor",
@@ -385,21 +387,128 @@ pub(crate) fn draw<'a>(
             p.round_rect(0., 0., w, h, r).fill();
             p.from(0., dy).to(w, dy).from(dx, 0.).to(dx, h).stroke();
         }
-        ("umlLifeline", _) => {
-            // A head at the top, on request also at the bottom, and a line.
-            let twice = get("lifelineMirror") == Some("1");
-            let most = if twice { h / 2. } else { h };
-            let head = num("size", LIFELINE_HEAD).clamp(0., most);
-            p.from(w / 2., head)
-                .to(w / 2., if twice { h - head } else { h })
+        ("startState", _) => p.oval(0., 0., w, h).fill(),
+        ("providedRequiredInterface", _) => {
+            p.from(0., h / 2.).to(w / 2., h / 2.).stroke();
+            p.oval(w * 0.32, h * 0.2, w * 0.36, h * 0.6).fill();
+            p.from(w / 2., 0.)
+                .arc((w / 2., h / 2.), (w * 0.3, h / 2.), 0., 0.5)
                 .stroke();
+            p.from(w * 0.8, h / 2.).to(w, h / 2.).stroke();
+        }
+        ("component", _) => {
+            p.round_rect(0., 0., w, h, 0.).fill();
+            let d = short * 0.22;
+            p.round_rect(w - 1.35 * d, d * 0.25, d, d, 0.).fill();
+            for y in [0.45, 0.85] {
+                p.round_rect(w - 1.5 * d, d * y, d * 0.4, d * 0.2, 0.)
+                    .fill();
+            }
+        }
+        ("module", _) => {
+            let dx = num("jettyWidth", 20.).clamp(0., w * 0.45);
+            let dy = num("jettyHeight", 10.).clamp(0., h * 0.3);
+            p.round_rect(dx / 2., 0., w - dx / 2., h, 0.).fill();
+            for y in [h * 0.3, h * 0.7] {
+                p.round_rect(0., y - dy / 2., dx, dy, 0.).fill();
+            }
+            text = Box2::new(b.x + dx, b.y, w - dx, h);
+        }
+        ("folder", _) => {
+            let dx = num("tabWidth", 60.).clamp(0., w * 0.8);
+            let dy = num("tabHeight", 20.).clamp(0., h / 2.);
+            p.poly(
+                &[(0., 0.), (dx, 0.), (dx, dy), (w, dy), (w, h), (0., h)],
+                0.,
+            )
+            .fill();
+            p.from(0., dy).to(dx, dy).stroke();
+            text = Box2::new(b.x, b.y + dy, w, h - dy);
+        }
+        ("requiredInterface", _) => {
+            p.from(w, 0.)
+                .arc((w, h / 2.), (w, h / 2.), 0., -0.5)
+                .stroke();
+        }
+        ("umlDestroy", _) => {
+            p.from(0., 0.).to(w, h).from(w, 0.).to(0., h).stroke();
+        }
+        ("endState", _) => {
+            p.oval(0., 0., w, h).stroke();
+            p.oval(w * 0.17, h * 0.17, w * 0.66, h * 0.66).fill();
+        }
+        ("process2", _) => {
+            let d = num("size", 5.).clamp(0., w / 3.);
+            p.round_rect(0., 0., w, h, 0.).fill();
+            p.from(d, 0.).to(d, h).from(w - d, 0.).to(w - d, h).stroke();
+            text = Box2::new(b.x + d, b.y, w - 2. * d, h);
+        }
+        ("mxgraph.basic.indent", _) => {
+            let d = short * 0.3;
+            p.poly(&[(0., 0.), (w, 0.), (w, h), (0., h), (d, h / 2.)], 0.)
+                .fill();
+            text = Box2::new(b.x + d, b.y, w - d, h);
+        }
+        ("mxgraph.uml25.inputPin", _) => {
+            p.round_rect(0., 0., w, h, 0.).fill();
+            p.from(w * 0.15, h / 2.)
+                .to(w * 0.85, h / 2.)
+                .from(w * 0.55, h / 4.)
+                .to(w * 0.85, h / 2.)
+                .to(w * 0.55, h * 0.75)
+                .stroke();
+        }
+        (
+            "umlState"
+            | "mxgraph.uml25.action"
+            | "mxgraph.uml25.actionParams"
+            | "mxgraph.uml25.behaviorAction",
+            _,
+        ) => {
+            let r = corner(w, h, 15.).clamp(0., short / 2.);
+            let d = short * 0.14;
+            let inset = if key == "mxgraph.uml25.actionParams" {
+                d / 2.
+            } else {
+                0.
+            };
+            p.round_rect(inset, 0., w - 2. * inset, h, r).fill();
+            if inset > 0. {
+                for x in [0., w - d] {
+                    p.round_rect(x, (h - d) / 2., d, d, 0.).fill();
+                }
+            }
+            if key == "mxgraph.uml25.behaviorAction"
+                || get("umlStateSymbol") == Some("collapseState")
+            {
+                let y = h - 1.5 * d;
+                p.oval(w - 4. * d, y, d, d).fill();
+                p.oval(w - 2. * d, y, d, d).fill();
+                p.from(w - 3. * d, h - d).to(w - 2. * d, h - d).stroke();
+            }
+        }
+        ("umlLifeline" | "umlBoundary" | "umlEntity" | "umlControl", _) => {
+            let life = key == "umlLifeline";
+            // A head at the top, on request also at the bottom, and a line.
+            let twice = life && get("lifelineMirror") == Some("1");
+            let most = if twice { h / 2. } else { h };
+            let head = if life {
+                num("size", LIFELINE_HEAD).clamp(0., most)
+            } else {
+                h
+            };
+            if life {
+                p.from(w / 2., head)
+                    .to(w / 2., if twice { h - head } else { h })
+                    .stroke();
+            }
             let r = if on("rounded") {
                 corner(w, head, 15.)
             } else {
                 0.
             };
             for y in [0., h - head].into_iter().take(1 + usize::from(twice)) {
-                match get("participant") {
+                match if life { get("participant") } else { Some(key) } {
                     Some("umlActor") => {
                         p.oval(w / 4., y, w / 2., head / 4.).fill();
                         p.from(w / 2., y + head / 4.).to(w / 2., y + head * 2. / 3.);
@@ -1523,6 +1632,15 @@ pub(crate) fn tint(key: &str, raw: &str, index: usize, layer: &mut Shape) {
 /// A waypoint is a dot in the colour of its line, whatever its fill is. The
 /// line goes around it twice as wide, as in draw.io.
 pub(crate) fn dot(key: &str, raw: &str, layer: &mut Shape) {
+    if key == "startState"
+        || (key == "endState" && layer.fill.is_some())
+        || matches!(
+            crate::edit::style_value(raw, "rosoomUml"),
+            Some("umlInitial" | "umlJunction" | "umlFork" | "umlJoin")
+        )
+    {
+        layer.fill = layer.stroke.as_ref().map(|s| Fill::Solid(s.color));
+    }
     if key == "waypoint" {
         layer.fill = layer.stroke.as_ref().map(|s| Fill::Solid(s.color));
         if let Some(line) = &mut layer.stroke {
