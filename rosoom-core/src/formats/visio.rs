@@ -232,7 +232,7 @@ struct Reader<'r, 'a, 'b> {
 
 /// The one page of a `PageContents` part that is not in a package.
 pub(super) fn part(d: &mut Document, root: Node, name: &str) -> Result<()> {
-    let (masters, styles) = (Masters::new(), Styles::new());
+    let (masters, styles) = (Masters::new(), Styles::default());
     let (kept, links, none) = (HashMap::new(), Links::new(), HashMap::new());
     let themes = Themes::default();
     let info = PageInfo::plain(name, None, &none);
@@ -874,7 +874,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             let start = self.state.items.len();
             let text = own.iter().find(|n| tag(**n) == "Text");
             let text = text.filter(|_| says("HideText") != "1");
-            let text = text.map_or(String::new(), |n| written(*n, 256).text);
+            let text = text.map_or(String::new(), |n| written(*n, 256, None).text);
             let place = self.frame(map, (0., 0.), (w, h), true);
             if let Some((transform, bounds)) = place.filter(|_| !text.trim().is_empty()) {
                 let label = TextBox {
@@ -935,16 +935,15 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
                 .all(|o| o.runs.is_empty() && o.endless.is_empty())
             || sheet.lost_master && !sheet.has_geometry()
             || outlines.iter().any(|o| o.cut);
-        let paint = sheet.cells.contains_key("FillForegnd").then_some(&fill);
         let start = self.state.items.len();
         let drawn = if lost && !line && !group && picture.is_none() {
-            self.by_name(sheet.universal_name(), map, size, paint)
+            self.by_name(sheet.universal_name(), map, size, Some((fill, stroke)))
         } else if sheet.has_geometry() && !lost {
             self.outlines(&outlines, map, fill, stroke, line, picture.is_some())
         } else if line {
             self.straight(sheet, names, holder.map, stroke)
         } else if self.loose && !group && picture.is_none() {
-            self.by_name(sheet.universal_name(), map, size, paint)
+            self.by_name(sheet.universal_name(), map, size, Some((fill, stroke)))
         } else {
             Some(None)
         };
@@ -1096,7 +1095,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         name: &str,
         map: Map,
         (w, h): P,
-        paint: Option<&Option<Fill>>,
+        paint: Option<(Option<Fill>, Option<Stroke>)>,
     ) -> Option<Option<Item>> {
         let name = name.to_ascii_lowercase();
         let kind = if name.contains("decision") {
@@ -1109,8 +1108,13 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         let (transform, b) = self.frame(map, (0., 0.), (w, h), false)?;
         // Nothing to draw when it has no size.
         for mut shape in preset(kind, b, &[]).unwrap_or_default() {
-            if let Some(fill) = paint.filter(|_| shape.fill.is_some()) {
-                shape.fill = fill.clone();
+            if let Some((fill, stroke)) = &paint {
+                if shape.fill.is_some() {
+                    shape.fill.clone_from(fill);
+                }
+                if shape.stroke.is_some() {
+                    shape.stroke.clone_from(stroke);
+                }
             }
             shape.path = shape.path.transform(transform)?;
             self.state.items.push(Item::Shape(shape));
@@ -1309,7 +1313,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         (line, filled): (Option<usize>, bool),
     ) {
         let Some(node) = sheet.text else { return };
-        let mut content = written(node, 4096);
+        let mut content = written(node, 4096, Some(sheet));
         // Every row of letters and of lines that it names is looked up.
         self.state.work += content.seen + (content.letters.len() + content.lines.len()) * 16;
         let end = content.text.trim_end_matches(['\n', '\r']).len();
@@ -1335,13 +1339,16 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         let least = f64::from(sizes.fold(label.size, f32::max)) * 1.3 / self.scale;
         let (wide, high) = (tw.max(1. / self.scale), th.max(least));
         label.no_wrap = tw <= least;
-        let at = ((tw - wide) / 2., (th - high) / 2.);
+        // Grow a short block away from the anchored edge. Local Y points up.
+        let y = match label.anchor {
+            Anchor::Top => th - high,
+            Anchor::Middle => (th - high) / 2.,
+            Anchor::Bottom => 0.,
+        };
+        let at = ((tw - wide) / 2., y);
         let Some((transform, bounds)) = self.frame(map, at, (wide, high), true) else {
             return;
         };
-        if high > th {
-            label.insets = [0.; 4];
-        }
         label.bounds = bounds;
         // Its letters are measured, up to three times.
         self.state.work += label.text.len() * 3;
@@ -1384,7 +1391,7 @@ struct Written {
     seen: usize,
 }
 
-fn written(node: Node, most: usize) -> Written {
+fn written(node: Node, most: usize, sheet: Option<&Sheet>) -> Written {
     let mut out = String::new();
     let mut seen = 0;
     let (mut letters, mut lines) = (vec![], vec![]);
@@ -1400,8 +1407,16 @@ fn written(node: Node, most: usize) -> Written {
     };
     for n in node.descendants() {
         seen += 1;
-        if n.is_text() {
-            let text = n.text().unwrap_or("");
+        // A field normally contains its formatted display text. Only use the
+        // stored value when the writer left the marker empty. Never run F.
+        let stored = || {
+            if tag(n) != "fld" || n.has_children() {
+                return None;
+            }
+            sheet?.field_value(field(n, "IX")?.parse().ok()?)
+        };
+        let text = if n.is_text() { n.text() } else { stored() };
+        if let Some(text) = text {
             let text = &text[..text.floor_char_boundary(most - out.len())];
             seen += text.len() / 64;
             out.push_str(&text.replace(['\u{2028}', '\u{2029}'], "\n"));

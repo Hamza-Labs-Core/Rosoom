@@ -105,7 +105,12 @@ type Lacks = std::cell::Cell<bool>;
 /// The stops that Visio has for a gradient.
 const STOPS: u32 = 10;
 
-pub(super) type Styles<'a> = HashMap<&'a str, Style<'a>>;
+#[derive(Default)]
+pub(super) struct Styles<'a> {
+    sheets: HashMap<&'a str, Style<'a>>,
+    palette: HashMap<u32, Color>,
+    faces: HashMap<u32, &'a str>,
+}
 /// The part of each master, by its number.
 pub(super) type Masters<'a> = HashMap<&'a str, &'a str>;
 pub(super) type Links = HashMap<String, HashMap<String, String>>;
@@ -174,9 +179,34 @@ pub(super) fn masters<'a>(
 
 /// The style sheets in `document.xml`.
 pub(super) fn styles<'a>(doc: Option<&'a Xml>) -> Styles<'a> {
-    let sheets = doc.into_iter().flat_map(|doc| doc.descendants());
-    let mut out = Styles::new();
-    for sheet in sheets.filter(|n| tag(*n) == "StyleSheet") {
+    let mut out = Styles::default();
+    let Some(doc) = doc else { return out };
+    for list in doc.root_element().children() {
+        let entries = list.children().filter(Node::is_element);
+        match tag(list) {
+            "Colors" => {
+                for entry in entries.filter(|n| tag(*n) == "ColorEntry") {
+                    let index = field(entry, "IX").and_then(|v| v.parse().ok());
+                    let rgb = field(entry, "RGB").and_then(direct);
+                    if let (Some(index), Some(rgb)) = (index, rgb) {
+                        out.palette.insert(index, rgb);
+                    }
+                }
+            }
+            "FaceNames" => {
+                for (at, entry) in entries.filter(|n| tag(*n) == "FaceName").enumerate() {
+                    let index = field(entry, "ID").or_else(|| field(entry, "IX"));
+                    let index = index.map_or(Some(at as u32), |v| v.parse().ok());
+                    let name = field(entry, "NameU").or_else(|| field(entry, "Name"));
+                    if let (Some(index), Some(name)) = (index, name.and_then(face)) {
+                        out.faces.insert(index, name);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for sheet in doc.descendants().filter(|n| tag(*n) == "StyleSheet") {
         let (mut cells, mut sections) = Default::default();
         merge(sheet, false, &mut cells, &mut sections, &mut 0);
         if let Some(id) = field(sheet, "ID") {
@@ -187,7 +217,7 @@ pub(super) fn styles<'a>(doc: Option<&'a Xml>) -> Styles<'a> {
                 sections,
                 based_on,
             };
-            out.insert(id, style);
+            out.sheets.insert(id, style);
         }
     }
     out
@@ -463,7 +493,7 @@ impl<'a, 'b> Book<'a, 'b> {
         };
         let line = sheet.has_geometry() || sheet.cells.contains_key("BeginX");
         let mut text = || {
-            let content = sheet.text.map(|text| written(text, 4096));
+            let content = sheet.text.map(|text| written(text, 4096, Some(sheet)));
             content.is_some_and(|content| {
                 *work += content.seen + content.letters.len() * 16;
                 let mut rows = rows(&content.letters, content.text.len());
@@ -533,7 +563,7 @@ impl<'a, 'b> Book<'a, 'b> {
         let kind = if kind == SHADE { FILL } else { kind };
         let mut id = sheet.styles[kind];
         for _ in 0..16 {
-            let style = self.styles.get(id?)?;
+            let style = self.styles.sheets.get(id?)?;
             if let Some(v) = read(style) {
                 return Some(v);
             }
@@ -551,6 +581,18 @@ impl<'a, 'b> Book<'a, 'b> {
         self.styled(sheet, kind, key).and_then(number)
     }
 
+    fn ink(&self, value: &str) -> Option<Color> {
+        let v = value.trim();
+        if let Ok(index) = v.parse::<u32>() {
+            if let Some(color) = self.styles.palette.get(&index) {
+                return Some(*color);
+            }
+            let [_, r, g, b] = COLORS.get(index as usize)?.to_be_bytes();
+            return Some([r, g, b, 255]);
+        }
+        direct(v)
+    }
+
     pub fn stroke(&self, sheet: &Sheet<'a, 'b>) -> Option<Stroke> {
         let quick = self.quick(sheet, LINE);
         let line = quick.and_then(|quick| quick.line());
@@ -563,15 +605,35 @@ impl<'a, 'b> Book<'a, 'b> {
         if pattern == Some(0.) {
             return None;
         }
-        let color = self.value(sheet, LINE, "LineColor", ink, || {
-            self.theme_color(sheet, LINE)
-        });
+        let color = self.value(
+            sheet,
+            LINE,
+            "LineColor",
+            |v| self.ink(v),
+            || self.theme_color(sheet, LINE),
+        );
         let clear = self.clear(sheet, LINE, "LineColorTrans");
         let start = get("BeginArrow", |line| line.ends[0][0]).unwrap_or(0.);
         let end = get("EndArrow", |line| line.ends[1][0]).unwrap_or(0.);
         let (start_kind, start_fill) = arrow(start);
         let (end_kind, end_fill) = arrow(end);
+        // Visio's square end stops at the endpoint. Extended adds half
+        // the pen width, which tiny-skia calls Square.
+        let cap = self.value(
+            sheet,
+            LINE,
+            "LineCap",
+            |v| match number(v)? {
+                0. => Some(LineCap::Round),
+                1. => Some(LineCap::Butt),
+                2. => Some(LineCap::Square),
+                _ => None,
+            },
+            || line?.cap,
+        );
         let mut stroke = Stroke {
+            cap: cap.or_else(|| line?.cap).unwrap_or(LineCap::Butt),
+            join: line.and_then(|line| line.join).unwrap_or(LineJoin::Miter),
             color: thinned(color.unwrap_or(INK), clear),
             start_arrow: start != 0.,
             end_arrow: end != 0.,
@@ -633,7 +695,7 @@ impl<'a, 'b> Book<'a, 'b> {
             if theme.is_none() && self.said(sheet, FILL, key) == Some(THEMED) {
                 lacks.set(true);
             }
-            let color = self.value(sheet, FILL, key, ink, || theme);
+            let color = self.value(sheet, FILL, key, |v| self.ink(v), || theme);
             thinned(color.unwrap_or([255; 4]), self.clear(sheet, FILL, trans))
         };
         let front = color("FillForegnd", "FillForegndTrans");
@@ -703,9 +765,13 @@ impl<'a, 'b> Book<'a, 'b> {
         if cast.kind == 3. {
             return None;
         }
-        let color = self.value(sheet, SHADE, "ShdwForegnd", ink, || {
-            Some(quick?.color(shade.map(|shade| &shade.tone)))
-        });
+        let color = self.value(
+            sheet,
+            SHADE,
+            "ShdwForegnd",
+            |v| self.ink(v),
+            || Some(quick?.color(shade.map(|shade| &shade.tone))),
+        );
         let clear = self.clear(sheet, SHADE, "ShdwForegndTrans");
         let mut color = thinned(color.unwrap_or([0, 0, 0, 255]), clear);
         // One with a color of its own can still be as clear as the theme says.
@@ -781,10 +847,12 @@ impl<'a, 'b> Book<'a, 'b> {
                 lacks.set(true);
             }
             // Without the theme, the first style sheet has only one of them.
-            let color = own("GradientStopColor").and_then(ink).or_else(|| {
-                let (_, tone) = known?;
-                Some(quick?.color(Some(tone)))
-            })?;
+            let color = own("GradientStopColor")
+                .and_then(|v| self.ink(v))
+                .or_else(|| {
+                    let (_, tone) = known?;
+                    Some(quick?.color(Some(tone)))
+                })?;
             let place = own("GradientStopPosition").and_then(number);
             let place = place.map(|v| v.clamp(0., 1.) as f32);
             let clear = own("GradientStopColorTrans").and_then(number);
@@ -800,17 +868,18 @@ impl<'a, 'b> Book<'a, 'b> {
     /// The font of a row of letters, for Latin letters or for Arabic ones.
     fn font(&self, sheet: &Sheet<'a, 'b>, row: u32, complex: bool) -> Option<&'a str> {
         let key = ["Font", "ComplexScriptFont"][usize::from(complex)];
-        let theme = || {
-            let faces = self.themes.faces(sheet.scope)?;
-            let own = if complex {
-                &faces.complex
-            } else {
-                &faces.latin
-            };
-            own.as_deref()
-        };
+        let theme = || self.themes.faces(sheet.scope)?.pick(complex, false);
         let themed = self.letters_say(sheet, row, key) == Some(THEMED);
-        let own = || face(self.lettered(sheet, "Character", row, key)?);
+        let own = || {
+            let v = self.lettered(sheet, "Character", row, key)?.trim();
+            match v {
+                "+mn-lt" | "+mj-lt" | "+mn-cs" | "+mj-cs" => self
+                    .themes
+                    .faces(sheet.scope)?
+                    .pick(v.ends_with("-cs"), v.starts_with("+mj")),
+                _ => face(v).or_else(|| self.styles.faces.get(&v.parse::<u32>().ok()?).copied()),
+            }
+        };
         themed.then(theme).flatten().or_else(own)
     }
 
@@ -828,7 +897,9 @@ impl<'a, 'b> Book<'a, 'b> {
         let alone = color == Some(None)
             && self.said(sheet, FILL, "FillForegnd") == Some(THEMED)
             && self.quick(sheet, FILL).is_some();
-        let color = color.flatten().or_else(|| letter("Color").and_then(ink));
+        let color = color
+            .flatten()
+            .or_else(|| letter("Color").and_then(|v| self.ink(v)));
         let mut color = color.unwrap_or(INK);
         if alone && let Some(fill) = fill {
             color = fill.ink();
@@ -845,13 +916,16 @@ impl<'a, 'b> Book<'a, 'b> {
         let own = size("Size");
         // -1 is the size of the other letters.
         let other = size("ComplexScriptSize").filter(|v| *v > 0.).or(own);
-        let look = |complex: bool, size: Option<f64>| Look {
-            font: self.font(sheet, row, complex),
+        let latin = self.font(sheet, row, false);
+        let complex = self.font(sheet, row, true).or(latin);
+        let color = thinned(color, letter("ColorTrans").and_then(number));
+        let look = |font, size: Option<f64>| Look {
+            font,
             size: size.map_or(16., |v| (v * DPI) as f32).clamp(1., 512.),
             color,
             style: style.unwrap_or(0.) as u32 & 7,
         };
-        [look(false, own), look(true, other)]
+        [look(latin, own), look(complex, other)]
     }
 
     /// A text as it is drawn. `inside` says that the fill of the shape is
@@ -1070,7 +1144,7 @@ fn merge<'a>(
         };
         if !matches!(
             name,
-            "Geometry" | "Character" | "Paragraph" | "FillGradient"
+            "Geometry" | "Character" | "Paragraph" | "FillGradient" | "Field"
         ) {
             continue;
         }
@@ -1292,14 +1366,23 @@ fn dashes(pattern: f64, width: f32) -> Vec<f32> {
     units.iter().map(|unit| unit * width.max(1.)).collect()
 }
 
-/// `#RRGGBB`, or the number of a color.
-fn ink(v: &str) -> Option<Color> {
+/// A literal color, independent of the document palette.
+fn direct(v: &str) -> Option<Color> {
     let v = v.trim();
-    if v.starts_with('#') {
+    if v.starts_with('#') || v.starts_with("rgb(") {
         return color(v);
     }
-    let [_, r, g, b] = COLORS.get(v.parse::<usize>().ok()?)?.to_be_bytes();
-    Some([r, g, b, 255])
+    let rgb = v.strip_prefix("RGB(")?;
+    if rgb.len() > 64 {
+        return None;
+    }
+    color(&format!("rgb({rgb}"))
+}
+
+impl Sheet<'_, '_> {
+    pub fn field_value(&self, row: u32) -> Option<&str> {
+        listed(&self.sections, "Field", row, "Value")
+    }
 }
 
 /// A value as Visio writes it, in inches or without a unit.

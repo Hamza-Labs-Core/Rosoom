@@ -1464,3 +1464,112 @@ fn a_group_out_of_shape_still_shows_what_is_in_it() {
         assert_eq!(named, [(&Part::Shape, "Hall")]);
     }
 }
+
+#[test]
+fn a_standalone_page_keeps_its_border_even_without_geometry() {
+    let xml = "<PageContents><Shapes><Shape ID='1' NameU='Decision'>
+        <Cell N='LineColor' V='#FF8800'/><Cell N='LineWeight' V='0.125'/>
+        <Cell N='LinePattern' V='2'/><Cell N='FillPattern' V='0'/>
+        </Shape></Shapes></PageContents>";
+    let doc = parse(xml.as_bytes()).unwrap();
+    let shape = path(&doc.pages[0].items[0]);
+    assert!(shape.fill.is_none());
+    let stroke = shape.stroke.as_ref().unwrap();
+    assert_eq!(stroke.color, [255, 136, 0, 255]);
+    assert_eq!(stroke.width, 12.);
+    assert!(!stroke.dash.is_empty());
+}
+
+#[test]
+fn document_colors_and_faces_follow_the_style_chain() {
+    let inner = outline(0, &[], BOX)
+        + "<Text>Order <cp IX='1'/>طلب</Text>
+        <Section N='Character'><Row IX='1'><Cell N='ColorTrans' V='0.5'/></Row></Section>";
+    let mut drawing = page(&shape(
+        "ID='1' LineStyle='7' FillStyle='7' TextStyle='7'",
+        (5., 5.),
+        (4., 1.),
+        &inner,
+    ));
+    drawing.resources = "<Colors><ColorEntry IX='24' RGB='#106080'/>
+        <ColorEntry IX='42' RGB='#EFAB09'/><ColorEntry IX='2' RGB='bad color'/></Colors>
+        <FaceNames><FaceName NameU='Arial'/><FaceName ID='9' NameU='Amiri'/></FaceNames>"
+        .into();
+    drawing.styles = "<StyleSheet ID='7' LineStyle='3' FillStyle='3' TextStyle='3'/>
+        <StyleSheet ID='3'><Cell N='FillForegnd' V='24'/><Cell N='LineColor' V='42'/>
+        <Cell N='LineCap' V='2'/><Cell N='LineWeight' V='0.0625'/>
+        <Section N='Character'><Row IX='0'><Cell N='Font' V='0'/>
+        <Cell N='ComplexScriptFont' V='9'/><Cell N='Style' V='7'/>
+        <Cell N='Color' V='42'/><Cell N='Size' V='0.125'/></Row></Section></StyleSheet>"
+        .into();
+    let shown = items(&drawing);
+    let shape = path(&shown[0]);
+    assert_eq!(shape.fill, Some(Fill::Solid([16, 96, 128, 255])));
+    let stroke = shape.stroke.as_ref().unwrap();
+    assert_eq!(
+        (stroke.width, stroke.cap, stroke.color),
+        (6., LineCap::Square, [239, 171, 9, 255])
+    );
+    let label = words(&shown)[0];
+    assert!(label.bold && label.italic && label.underline);
+    assert_eq!((label.font.as_str(), label.size), ("Arial", 12.));
+    assert_eq!(label.color, stroke.color);
+    let arabic = &label.runs[1];
+    assert_eq!(&label.text[arabic.range.clone()], "طلب");
+    assert_eq!(arabic.font.as_deref(), Some("Amiri"));
+    assert_eq!(arabic.color, Some([239, 171, 9, 128]));
+}
+
+#[test]
+fn gradient_stops_mix_palette_rgb_and_standard_colors() {
+    let inner = outline(0, &[], BOX) + "<Cell N='FillGradientEnabled' V='1'/>
+        <Section N='FillGradient'>
+        <Row IX='0'><Cell N='GradientStopColor' V='27'/><Cell N='GradientStopPosition' V='0'/></Row>
+        <Row IX='1'><Cell N='GradientStopColor' V='RGB(17, 34, 51)'/><Cell N='GradientStopPosition' V='0.5'/></Row>
+        <Row IX='2'><Cell N='GradientStopColor' V='2'/><Cell N='GradientStopPosition' V='1'/></Row>
+        </Section>";
+    let mut drawing = page(&shape("ID='1'", (5., 5.), (2., 1.), &inner));
+    drawing.resources =
+        "<Colors><ColorEntry IX='27' RGB='#102030'/><ColorEntry IX='2' RGB='#oops'/></Colors>"
+            .into();
+    let shown = items(&drawing);
+    let Some(Fill::Linear { stops, .. }) = &path(&shown[0]).fill else {
+        panic!("missing gradient")
+    };
+    assert_eq!(
+        stops.as_slice(),
+        &[
+            (0., [16, 32, 48, 255]),
+            (0.5, [17, 34, 51, 255]),
+            (1., [255, 0, 0, 255])
+        ]
+    );
+}
+
+#[test]
+fn short_text_blocks_keep_their_anchor_margins_and_field_runs() {
+    for (vertical, anchor) in [("0", Anchor::Top), ("2", Anchor::Bottom)] {
+        let inner = cells(&[("TxtHeight","0.125"), ("VerticalAlign",vertical),
+            ("LeftMargin","0.125"), ("RightMargin","0.25"), ("TopMargin","0.03125"), ("BottomMargin","0.0625")])
+            + "<Section N='Paragraph'><Row IX='0'><Cell N='Flags' V='1'/><Cell N='HorzAlign' V='2'/></Row></Section>
+            <Section N='Field'><Row IX='3'><Cell N='Value' V='طلب' F='Ignored()'/></Row>
+            <Row IX='4'><Cell N='Value' V='7'/></Row></Section>
+            <Section N='Character'><Row IX='1'><Cell N='Style' V='1'/></Row></Section>
+            <Text><fld IX='3'/> <cp IX='1'/><fld IX='4'>007</fld><fld IX='99'/></Text>";
+        let shown = items(&page(&shape("ID='1'", (5., 5.), (3., 1.), &inner)));
+        let label = words(&shown)[0];
+        assert_eq!(label.text, "طلب 007");
+        assert!(label.runs[1].bold);
+        assert_eq!(&label.text[label.runs[1].range.clone()], "007");
+        assert_eq!(
+            (label.anchor, label.align, label.rtl),
+            (anchor, Align::Right, Some(true))
+        );
+        assert_eq!(label.insets, [12., 3., 24., 6.]);
+        if anchor == Anchor::Top {
+            assert!((label.bounds.y - 474.).abs() < 0.01);
+        } else {
+            assert!((label.bounds.y + label.bounds.h - 486.).abs() < 0.01);
+        }
+    }
+}

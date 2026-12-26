@@ -12,6 +12,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+#[path = "support/vsdx.rs"]
+mod vsdx;
+
 const FILE: &str = r##"<mxfile><diagram id="p" name="Ground floor"><mxGraphModel pageWidth="900" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
 <object label="Server" owner="منى" rack="4" id="a"><mxCell style="html=0;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="160" height="80" as="geometry"/></mxCell></object>
 <object label="Switch" owner="Sara" id="b"><mxCell style="html=0;" vertex="1" parent="1"><mxGeometry x="300" y="40" width="160" height="80" as="geometry"/></mxCell></object>
@@ -46,9 +49,11 @@ impl Hand {
         Self::with_file(rtl, FILE)
     }
     fn with_file(rtl: bool, file: &str) -> Self {
+        Self::open(rtl, new_path(), file.as_bytes())
+    }
+    fn open(rtl: bool, path: PathBuf, file: &[u8]) -> Self {
         thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
         BACKEND.with(|()| ());
-        let path = new_path();
         std::fs::write(&path, file).unwrap();
         let ui = editor(Some(&path)).unwrap();
         std::fs::remove_file(path).unwrap();
@@ -126,6 +131,27 @@ impl Hand {
 /// A text without the signs that keep its direction.
 fn plain(text: &str) -> String {
     text.replace(['\u{2068}', '\u{2069}'], "")
+}
+
+#[test]
+fn a_visio_field_can_be_found_and_read_with_the_keyboard() {
+    let body = "<Cell N='TxtAngle' V='0.25'/>
+        <Section N='Field'><Row IX='0'><Cell N='Value' V='طلب جديد'/></Row></Section>
+        <Section N='Paragraph'><Row IX='0'><Cell N='Flags' V='1'/></Row></Section>
+        <Text><fld IX='0'/></Text>";
+    let shape = vsdx::shape("ID='1'", (4., 4.), (3., 1.), body);
+    let bytes = vsdx::Drawing::default().page("ID='0'", "", &shape).write();
+    let hand = Hand::open(true, new_path().with_extension("vsdx"), &bytes);
+    assert!(hand.0.get_view_only());
+    let found = hand.find("ب", "طلب");
+    assert_eq!(found.len(), 1);
+    assert_eq!(plain(&found[0].title), "طلب جديد");
+    let row = ElementHandle::find_by_accessible_label(&hand.0, found[0].title.as_str())
+        .find(|e| e.accessible_role() == Some(AccessibleRole::ListItem))
+        .unwrap();
+    assert_eq!(row.accessible_item_selected(), Some(true));
+    hand.key(Key::Return);
+    assert!(!hand.0.get_find_open() && hand.0.get_view_only());
 }
 
 #[test]
