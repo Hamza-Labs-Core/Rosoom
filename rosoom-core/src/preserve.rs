@@ -165,6 +165,7 @@ struct Source {
     kin: Option<crate::placeholders::Kin>,
     links: HashMap<String, String>,
     model: String,
+    diagram_id: Option<String>,
     diagram_attrs: String,
     compressed: Option<String>,
     before: String,
@@ -610,6 +611,10 @@ fn append_children(changes: &mut Edits, n: Node, xml: &str) -> Result<()> {
     Ok(())
 }
 impl Origin {
+    pub(crate) fn diagram_id(&self) -> Option<&str> {
+        self.0.as_ref()?.diagram_id.as_deref()
+    }
+
     pub(crate) fn kin(&self) -> Option<&crate::placeholders::Kin> {
         self.0.as_ref()?.kin.as_ref()
     }
@@ -686,6 +691,7 @@ impl Origin {
                 keys.get(&at).cloned()
             }),
             model: raw(model).into(),
+            diagram_id: diagram.and_then(|d| d.attribute("id")).map(str::to_owned),
             diagram_attrs: attrs,
             compressed: diagram
                 .filter(|d| {
