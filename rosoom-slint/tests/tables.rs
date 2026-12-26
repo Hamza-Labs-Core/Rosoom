@@ -132,6 +132,37 @@ fn table(p: &DiagramPage) -> u64 {
 }
 
 #[test]
+fn chen_shapes_have_localized_inspector_and_spoken_names_and_one_undo_step() {
+    for rtl in [false, true] {
+        let hand = Hand::new(rtl);
+        let before = hand.page().nodes.len();
+        for (key, en, ar) in [
+            ("mxgraph.er.entity", "Entity", "كيان"),
+            ("mxgraph.er.weak_entity", "Weak entity", "كيان ضعيف"),
+            ("mxgraph.er.attribute", "Attribute", "صفة"),
+            ("mxgraph.er.relationship", "Relationship", "علاقة"),
+        ] {
+            let name = if rtl { ar } else { en };
+            hand.0.invoke_place_shape(key.into(), false, 0., 0.);
+            assert_eq!(hand.0.get_error(), "");
+            assert_eq!(hand.0.get_selection().resource_type, name);
+            assert!(hand.said().contains(name), "{}", hand.said());
+            hand.0.invoke_command(Command::Undo);
+            assert_eq!(hand.page().nodes.len(), before);
+            hand.0.invoke_command(Command::Redo);
+            let page = hand.page();
+            assert_eq!(page.nodes.len(), before + 1);
+            let node = page.nodes.last().unwrap();
+            assert_eq!(
+                rosoom_core::shapes::entry(&node.source_style).unwrap().key,
+                key
+            );
+            hand.0.invoke_command(Command::Undo);
+        }
+    }
+}
+
+#[test]
 fn clicks_go_from_the_table_to_the_row_to_the_cell() {
     let hand = Hand::new(false);
     hand.key(Key::Escape);
@@ -400,6 +431,26 @@ fn a_line_is_drawn_from_row_to_row() {
     // The screen reader names a row by its words.
     assert!(hand.said().contains("«created_at date»"), "{}", hand.said());
     assert!(hand.said().contains("«PK id integer»"), "{}", hand.said());
+    for (command, name) in [
+        (Command::StartArrow, "Zero or more"),
+        (Command::EndArrow, "Exactly one"),
+    ] {
+        hand.0.invoke_command(command);
+        let index = hand
+            .0
+            .get_heads()
+            .iter()
+            .position(|tile| tile.name == name)
+            .unwrap();
+        hand.0
+            .invoke_choose_head(command == Command::StartArrow, index as i32);
+    }
+    assert!(hand.said().contains("«created_at date» (Zero or more)"));
+    assert!(hand.said().contains("«PK id integer» (Exactly one)"));
+    hand.0.invoke_command(Command::Undo);
+    assert!(!hand.said().contains("Exactly one"));
+    hand.0.invoke_command(Command::Redo);
+    assert!(hand.said().contains("Exactly one"));
 }
 
 #[test]

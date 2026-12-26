@@ -45,8 +45,12 @@ fn aliases(key: &str) -> &'static str {
         "pool" | "poolVertical" => {
             "pool swimlane process department cross-functional bpmn عملية قسم أقسام"
         }
+        "mxgraph.er.entity"
+        | "mxgraph.er.weak_entity"
+        | "mxgraph.er.attribute"
+        | "mxgraph.er.relationship" => "erd database قاعدة بيانات",
         "table" => {
-            "erd entity relationship database columns rows fields primary key قاعدة بيانات كيان علاقة صفوف أعمدة حقول مفتاح"
+            "erd entity relationship database columns rows fields pk fk primary key foreign key قاعدة بيانات كيان علاقة صفوف أعمدة حقول مفتاح"
         }
         "process" => "عملية",
         "cube" => "box 3d server node صندوق",
@@ -116,6 +120,7 @@ pub fn group_name(group: &str, rtl: bool) -> &str {
         "Callouts" => "وسائل الشرح",
         "Network" => "الشبكات",
         "Containers" => "الحاويات",
+        "Chen" => "تشين",
         "Tables" => "الجداول",
         "Arrows" => "الأسهم",
         "Basic" => "أشكال أساسية",
@@ -175,6 +180,17 @@ pub fn search<'a>(
     rows
 }
 fn style(key: &str) -> String {
+    // Keep the diagram editable without a stencil library in draw.io.
+    let chen = match key {
+        "mxgraph.er.entity" => "rectangle;rounded=0;",
+        "mxgraph.er.weak_entity" => "ext;double=1;margin=3;",
+        "mxgraph.er.attribute" => "ellipse;perimeter=ellipsePerimeter;",
+        "mxgraph.er.relationship" => "rhombus;perimeter=rhombusPerimeter;",
+        _ => "",
+    };
+    if !chen.is_empty() {
+        return format!("shape={chen}rosoomChen={key};whiteSpace=wrap;");
+    }
     let options = match key {
         "mxgraph.bpmn.gateway2" => "symbol=plus;",
         "mxgraph.bpmn.event" => "outline=standard;",
@@ -268,6 +284,9 @@ fn style(key: &str) -> String {
 /// The size a new shape gets when its usual one is not that of a box.
 pub fn size(key: &str) -> Option<(f32, f32)> {
     Some(match key {
+        "mxgraph.er.entity" | "mxgraph.er.weak_entity" => (140., 60.),
+        "mxgraph.er.attribute" => (120., 56.),
+        "mxgraph.er.relationship" => (144., 88.),
         "line" => (160., 10.),
         "curlyBracket" => (20., 120.),
         "actor" => (60., 80.),
@@ -413,6 +432,34 @@ impl Row<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chen_uses_native_drawio_outlines_and_keeps_the_role_separate() {
+        use crate::shapes::{entry, key};
+        for query in ["Chen", "تشين", "ERD"] {
+            assert_eq!(search(query, Some("Chen"), &[], &[]).len(), 4);
+        }
+        for (query, primitive) in [
+            ("Entity", "rectangle"),
+            ("كيان ضعيف", "ext"),
+            ("Attribute", "ellipse"),
+            ("علاقة", "rhombus"),
+        ] {
+            let rows = search(query, Some("Chen"), &[], &[]);
+            let row = rows.first().unwrap();
+            let Row::Shape(e) = row else { panic!() };
+            let style = row.style().unwrap();
+            assert_eq!(key(&style), primitive);
+            assert_eq!(entry(&style).unwrap().key, e.key);
+            assert_eq!(entry(&format!("shape={};", e.key)).unwrap().key, e.key);
+            assert_eq!(key(e.key), primitive);
+            assert_eq!(entry(e.key).unwrap().key, e.key);
+            if primitive == "ext" {
+                assert!(style.contains("double=1;"));
+            }
+        }
+        assert_eq!(entry("shape=rectangle;").unwrap().en, "Rectangle");
+    }
+
     #[test]
     fn bilingual_flowchart_search() {
         let keys = |q: &str| {

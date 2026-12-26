@@ -30,6 +30,14 @@ To connect two tables from row to row, choose the **Connect** tool and drag from
 
 With the keyboard, press <kbd>Enter</kbd> to go into a selected table and into its row. The arrow keys move between cells. The other keys are under [Keyboard shortcuts](09-keyboard-shortcuts.md#in-a-table).
 
+## Chen diagrams
+
+In **All shapes**, search for **Chen**. Select **Entity** for a rectangle, **Weak entity** for a double rectangle, **Attribute** for an oval or **Relationship** for a diamond. Use the arrow keys and <kbd>Enter</kbd> to place a shape. The inspector and the screen reader identify its role even before you type a name.
+
+For example, connect **Customer** to **Places** and **Places** to **Order**. Under **Arrowheads**, choose **None** at both ends for plain Chen lines. Add **1** and **N** as connector labels near the corresponding ends. For a crow’s-foot diagram, connect the rows instead and choose **Exactly one** at Customer and **Zero or more** at Order.
+
+In the key column, type **PK** for a primary key or **FK** for a foreign key. In an Arabic table the key is on the right. Field names such as `customer_id` keep their left-to-right spelling.
+
 ## Pools and lanes
 
 A pool shows who does what: each lane belongs to a person or a department and holds their steps. Pools from draw.io work the same way, and draw.io can edit the pools you save.
