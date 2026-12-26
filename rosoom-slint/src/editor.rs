@@ -220,7 +220,7 @@ struct Written {
 struct Cursor {
     nodes: Vec<u64>,
     edge: Option<u64>,
-    /// The other selected connectors.
+    /// Other selected connectors, or all selected connectors when shapes own the panel.
     more: Vec<u64>,
     /// Locked shapes and lines that were picked, to unlock them.
     fixed: Vec<u64>,
@@ -867,7 +867,11 @@ impl Editor {
         let open: std::collections::HashSet<_> = page.open_lines().into_iter().collect();
         self.cursor.more.retain(|id| open.contains(id));
         if !self.cursor.edge.is_some_and(|id| open.contains(&id)) {
-            self.cursor.edge = self.cursor.more.pop();
+            self.cursor.edge = if self.cursor.nodes.is_empty() {
+                self.cursor.more.pop()
+            } else {
+                None
+            };
         }
         self.check_grip();
         self.check_label();
@@ -1371,7 +1375,10 @@ impl Editor {
                 if !self.cursor.fixed.is_empty() || self.drop_grip()? || self.drop_label()? {
                     return Ok(());
                 }
-                if self.cursor.edge.is_some() {
+                if !self.cursor.more.is_empty() && !self.cursor.nodes.is_empty() {
+                    self.session
+                        .remove_cells(page, &self.cursor.nodes, &self.cursor.more)?;
+                } else if self.cursor.edge.is_some() {
                     self.session.delete_edges(page, &self.chosen())?;
                 } else {
                     self.session.remove_selection(page, &self.cursor.nodes)?;

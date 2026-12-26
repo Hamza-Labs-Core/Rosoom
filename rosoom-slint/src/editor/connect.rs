@@ -343,6 +343,12 @@ impl Editor {
         let id = self.node().context("select a shape")?.id;
         let next = self.active().next_to(id, dir, ui.get_rtl());
         let next = next.context("select a shape")?;
+        tracing::debug!(
+            rtl = ui.get_rtl(),
+            choose,
+            existing = matches!(next, Next::Shape(_)),
+            "quick add"
+        );
         let edge_of = |b: Box2| {
             let (x, y) = b.center();
             (x - dir.0 * b.w / 2., y - dir.1 * b.h / 2.)
@@ -653,7 +659,7 @@ impl Editor {
             return marks;
         }
         let mut on_line = None;
-        if self.cursor.edge.is_some() {
+        if self.cursor.edge.is_some() || !self.cursor.more.is_empty() {
             self.trace();
         }
         if let Some(edge) = self.drawn_edge().map(|e| e.id) {
@@ -668,7 +674,7 @@ impl Editor {
                 let spot = spots.find(|s| s.edge == edge && s.label == label);
                 marks.labels = spot.map(|s| s.bounds).into_iter().collect();
             }
-        } else if self.cursor.edge.is_some() {
+        } else if !self.cursor.more.is_empty() {
             marks.route = self.chosen_lines(scale);
             marks.shaded = true;
         }
@@ -1066,6 +1072,7 @@ impl Editor {
         let Some(&kind) = usize::try_from(choice).ok().and_then(|i| OFFERS.get(i)) else {
             return Ok(());
         };
+        tracing::debug!(replacement = offer.copy.is_some(), "quick add shape chosen");
         let source = match offer.from {
             Terminal::Node(id, _) => self.shape(id),
             Terminal::Point(..) => None,
@@ -1432,6 +1439,15 @@ impl Editor {
         }
         if let Some(part) = self.describe_grip(rtl) {
             return part;
+        }
+        if !self.cursor.nodes.is_empty() && !self.cursor.more.is_empty() {
+            let shapes = self.cursor.nodes.len();
+            let lines = self.cursor.more.len();
+            return if rtl {
+                format!("الأشكال المحددة: {shapes}، الموصلات المحددة: {lines}")
+            } else {
+                format!("Shapes selected: {shapes}, connectors selected: {lines}")
+            };
         }
         if !self.cursor.more.is_empty() {
             let count = self.cursor.more.len() + 1;

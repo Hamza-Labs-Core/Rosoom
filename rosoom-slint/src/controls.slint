@@ -14,8 +14,14 @@ export global Look {
 /// would open it with other keys held too.
 export component WindowKeys inherits FocusScope {
     callback open-palette();
+    callback select-kind() -> bool;
     focus-on-click: false; focus-on-tab-navigation: false;
     capture-key-pressed(e) => {
+        // ChromeKeys also captures Ctrl+K with Shift held. Give the canvas
+        // first refusal for that chord, including the Arabic K key.
+        if (e.modifiers.control || e.modifiers.meta) && e.modifiers.shift && !e.modifiers.alt
+            && (e.text == "k" || e.text == "K" || e.text == "ن" || e.text == "،" || e.text == "\u{b}")
+            && root.select-kind() { return accept; }
         if e.text == Key.F1 && (e.modifiers.control || e.modifiers.shift || e.modifiers.alt || e.modifiers.meta) { return accept; }
         return reject;
     }

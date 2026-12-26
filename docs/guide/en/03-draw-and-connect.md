@@ -91,6 +91,8 @@ Click one of the arrows around the selected shape. A copy of the shape without i
 
 The new shape takes no [data](04-change-properties.md#data) and no links from the first one. A shape that you copy and paste keeps its data.
 
+Select a shape and press <kbd>Ctrl+Shift+N</kbd> (**Add next shape**) to continue to the right in English or to the left in Arabic. Rosoom saves the shape and connector as ordinary drawing objects.
+
 With the keyboard, press <kbd>Ctrl</kbd> and an arrow key. Add <kbd>Shift</kbd> to choose the shape from the row with <kbd>←</kbd>, <kbd>→</kbd> and <kbd>Enter</kbd>. The shape and its connector are one step to undo.
 
 ## Attach, detach and reverse

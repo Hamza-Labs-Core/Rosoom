@@ -2152,3 +2152,118 @@ fn a_shape_dragged_back_to_its_start_is_shown_there() {
     let line = |p: &rosoom_core::edit::DiagramPage| p.route(p.edges[0].id).unwrap().points;
     assert_eq!(line(&after), line(&before));
 }
+
+#[test]
+fn ctrl_n_without_shift_still_opens_templates() {
+    let h = Hand::with_two();
+    h.click(220., 290.);
+    h.down(Key::Control);
+    h.key("n");
+    h.up(Key::Control);
+    assert!(h.0.get_templates_open());
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (2, 0));
+}
+
+#[test]
+fn next_follows_reading_order_and_connected_includes_the_line() {
+    // Backends can report either the base key or the shifted character.
+    for (rtl, next, kind, connected) in [
+        (false, "n", "k", "j"),
+        (false, "N", "K", "J"),
+        (true, "ى", "ن", "ت"),
+        (true, "آ", "،", "ـ"),
+    ] {
+        let h = Hand::with_two();
+        h.0.set_rtl(rtl);
+        h.click(if rtl { 670. } else { 220. }, 290.);
+        let x = h.0.get_selection().left;
+        h.down(Key::Control);
+        h.down(Key::Shift);
+        h.key(next);
+        h.up(Key::Shift);
+        h.up(Key::Control);
+        assert!(
+            !h.0.get_templates_open(),
+            "Ctrl+Shift+{next} opened templates"
+        );
+        assert_eq!(
+            (h.0.get_nodes(), h.0.get_edges()),
+            (3, 1),
+            "Ctrl+Shift+{next}"
+        );
+        assert_eq!(h.0.get_selection().left < x, rtl);
+        h.down(Key::Control);
+        h.down(Key::Shift);
+        h.key(kind);
+        h.up(Key::Shift);
+        h.up(Key::Control);
+        assert_eq!(
+            h.0.get_selection_text().as_str(),
+            if rtl {
+                "الأشكال المحددة: 3"
+            } else {
+                "3 shapes selected"
+            }
+        );
+        h.0.invoke_command(Command::SelectLines);
+        assert!(h.0.get_selection().edge);
+        h.down(Key::Control);
+        h.down(Key::Shift);
+        h.key(connected);
+        h.up(Key::Shift);
+        h.up(Key::Control);
+        assert_eq!(
+            h.0.get_selection_text().as_str(),
+            if rtl {
+                "الأشكال المحددة: 2، الموصلات المحددة: 1"
+            } else {
+                "Shapes selected: 2, connectors selected: 1"
+            }
+        );
+        h.0.invoke_command(Command::Remove);
+        assert_eq!((h.0.get_nodes(), h.0.get_edges()), (1, 0));
+        h.0.invoke_command(Command::Undo);
+        assert_eq!((h.0.get_nodes(), h.0.get_edges()), (3, 1));
+    }
+}
+
+#[test]
+fn selection_menu_exposes_named_actions_in_both_languages() {
+    use i_slint_backend_testing::ElementHandle;
+    for rtl in [false, true] {
+        let h = Hand::with_two();
+        h.0.set_rtl(rtl);
+        h.click(220., 290.);
+        h.down(Key::Shift);
+        h.key(Key::F10);
+        h.up(Key::Shift);
+        let row = |en: &str, ar: &str| {
+            ElementHandle::find_by_accessible_label(&h.0, if rtl { ar } else { en })
+                .find(|e| e.size().width > 0.)
+                .unwrap_or_else(|| panic!("missing menu item {en}"))
+        };
+        assert_eq!(
+            row(
+                "Select all connectors Ctrl+Shift+E",
+                "تحديد كل الموصلات Ctrl+Shift+E"
+            )
+            .accessible_enabled(),
+            Some(false)
+        );
+        assert_eq!(
+            row("Select connected Ctrl+Shift+J", "تحديد المتصل Ctrl+Shift+J").accessible_enabled(),
+            Some(true)
+        );
+        assert_eq!(
+            row(
+                "Select same kind Ctrl+Shift+K",
+                "تحديد النوع نفسه Ctrl+Shift+K"
+            )
+            .accessible_enabled(),
+            Some(true)
+        );
+        row("Select all shapes Ctrl+A", "تحديد كل الأشكال Ctrl+A")
+            .invoke_accessible_default_action();
+        assert!(h.0.get_selection().multiple);
+    }
+}
