@@ -68,6 +68,39 @@ impl Editor {
         Ok(true)
     }
 
+    fn parent_group(&self, id: u64) -> Option<u64> {
+        let parent = self.shape(self.shape(id)?.group_id?)?;
+        (parent.group && !parent.locked && self.active().layers[parent.layer].editable())
+            .then_some(parent.id)
+    }
+
+    /// Walk back from a table to the child immediately inside the chosen group.
+    fn toward_table(&self, group: u64, mut child: u64) -> Option<u64> {
+        // Match the depth limit in DiagramPage::group_root.
+        for _ in 0..64 {
+            let parent = self.parent_group(child)?;
+            if parent == group {
+                return Some(child);
+            }
+            child = parent;
+        }
+        None
+    }
+
+    fn chosen_group(&self) -> Option<u64> {
+        match self.cursor.nodes[..] {
+            [id] if self.cursor.edge.is_none() && self.shape(id)?.group => Some(id),
+            _ => None,
+        }
+    }
+
+    fn first_table_step(&self, group: u64) -> Option<u64> {
+        let page = self.active();
+        page.visible_tables()
+            .filter(|n| n.group_id.is_some() && !n.locked && page.layers[n.layer].editable())
+            .find_map(|n| self.toward_table(group, n.id))
+    }
+
     /// What a press on this shape selects, and what a click without a drag goes
     /// on to: first the table, then the row, then the cell.
     pub(super) fn table_pick(&self, hit: u64, shift: bool) -> (u64, Option<u64>) {
@@ -75,13 +108,33 @@ impl Editor {
             return picked;
         }
         let page = self.active();
-        let Some((part, row)) = self.part(hit).and_then(|p| Some((p, p.row?))) else {
+        let Some(part) = self.part(hit) else {
             return (page.group_root(hit), None);
         };
         let whole = page.group_root(part.table);
         if shift {
             return (whole, None);
         }
+        if let Some(group) = self.chosen_group()
+            && let Some(child) = self.toward_table(group, part.table)
+        {
+            tracing::trace!(
+                input = "click",
+                nested = child != part.table,
+                "enter grouped table"
+            );
+            return (group, Some(child));
+        }
+        let Some(row) = part.row else {
+            // Clicking the title while inside the table stays at table level.
+            if self
+                .chosen_part()
+                .is_some_and(|(_, p)| p.table == part.table)
+            {
+                return (part.table, None);
+            }
+            return (whole, None);
+        };
         match self.chosen_part() {
             Some((id, _)) if id == part.table => (id, Some(row)),
             Some((id, now)) if now.table == part.table => match (now.row, now.cell) {
@@ -149,6 +202,17 @@ impl Editor {
 
     /// A key inside a table. None when the key is not about the table.
     pub(super) fn table_key(&mut self, key: Nav, rtl: bool) -> Result<Option<bool>> {
+        if key == Nav::Accept
+            && let Some(group) = self.chosen_group()
+            && let Some(child) = self.first_table_step(group)
+        {
+            tracing::trace!(input = "enter", "enter grouped table");
+            self.cursor = Cursor {
+                nodes: vec![child],
+                ..Default::default()
+            };
+            return Ok(Some(true));
+        }
         let Some((id, part)) = self.chosen_part() else {
             return Ok(None);
         };
@@ -222,13 +286,18 @@ impl Editor {
         }))
     }
 
-    /// Escape goes from the cell to its row and from the row to its table.
+    /// Escape retraces the steps through the table and its enclosing groups.
     pub(super) fn leave_part(&mut self) -> bool {
-        let Some((_, part)) = self.chosen_part() else {
-            return false;
+        let out = if let Some((id, part)) = self.chosen_part() {
+            match (part.row, part.cell) {
+                (Some(row), Some(_)) => Some(row),
+                (Some(_), None) => Some(part.table),
+                _ => self.parent_group(id),
+            }
+        } else {
+            self.chosen_group().and_then(|id| self.parent_group(id))
         };
-        let Some(row) = part.row else { return false };
-        let out = if part.cell.is_some() { row } else { part.table };
+        let Some(out) = out else { return false };
         self.cursor.nodes = vec![out];
         true
     }

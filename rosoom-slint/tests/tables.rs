@@ -538,6 +538,7 @@ fn the_arrow_of_a_row_offers_a_shape_and_copies_nothing() {
     hand.0.invoke_command(Command::Undo);
     assert_eq!((hand.0.get_nodes(), hand.0.get_edges()), (nodes, 0));
 }
+
 fn grouped_navigation(keys: bool, list: bool, rtl: bool) {
     thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
     BACKEND.with(|()| ());
@@ -575,9 +576,14 @@ fn grouped_navigation(keys: bool, list: bool, rtl: bool) {
     hand.0.show().unwrap();
     hand.0.window().set_size(LogicalSize::new(1360., 840.));
     let at = (if rtl { 250. } else { 150. }, 150.);
+    let group = if rtl {
+        "شكل شكل بلا تسمية"
+    } else {
+        "Shape unlabeled shape"
+    };
     let mut steps = vec![
-        (0, ""),
-        (0, ""),
+        (0, group),
+        (0, group),
         (
             1,
             if rtl {
@@ -605,9 +611,7 @@ fn grouped_navigation(keys: bool, list: bool, rtl: bool) {
         let selection = hand.0.get_selection();
         assert_eq!(selection.has_group, kind == 0);
         assert_eq!(selection.table, kind);
-        if kind != 0 {
-            assert_eq!(hand.said(), said);
-        }
+        assert_eq!(hand.said(), said);
     };
     for (i, &step) in steps.iter().enumerate() {
         if keys {
