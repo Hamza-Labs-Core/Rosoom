@@ -4,10 +4,15 @@
 //! of the system.
 mod system;
 
+use maktab_kit::settings;
+use maktab_kit::shared::{Choices, Language};
 use rosoom_slint::{
     Command, EditorWindow, PrintState, editor, keep_unsaved_work_in, leaving::hear_the_end,
 };
-use slint::ComponentHandle;
+use slint::{
+    ComponentHandle, SharedString,
+    platform::{Key, WindowEvent},
+};
 use std::path::{Path, PathBuf};
 use system::{end, has_copy, later, log};
 
@@ -20,10 +25,18 @@ fn child(case: &str, folder: &Path) {
     // No display there. The signal needs none.
     #[cfg(target_os = "linux")]
     i_slint_backend_testing::init_integration_test_with_system_time();
+    // In English, whatever the system speaks, and kept nowhere. The reason on
+    // the screen of the system is in the language of these settings.
+    settings::start_in(
+        None,
+        Choices {
+            language: Some(Language::English),
+            ..Choices::default()
+        },
+    );
     let copies = copies(folder);
     keep_unsaved_work_in(Some(copies.clone()));
     let ui = editor(None).unwrap();
-    ui.set_rtl(false);
     // Something to work on, which is saved.
     ui.invoke_insert(0);
     let file = folder.join("plan.drawio");
@@ -37,8 +50,9 @@ fn child(case: &str, folder: &Path) {
     later(3000, move || {
         let ui = weak.unwrap();
         assert!(!ui.get_dirty() && file.is_file(), "{}", ui.get_error());
+        let changes = matches!(case.as_str(), "changed" | "arabic" | "kept");
         match case.as_str() {
-            "changed" => ui.invoke_insert(0),
+            _ if changes => ui.invoke_insert(0),
             // A width that no line can have.
             "refused" => {
                 ui.invoke_command(Command::EditStyle);
@@ -53,14 +67,20 @@ fn child(case: &str, folder: &Path) {
             }
             _ => {}
         }
-        assert_eq!(ui.get_dirty(), case == "changed");
+        assert_eq!(ui.get_dirty(), changes);
+        // Chosen while the window is open: the reason has to follow.
+        if case == "arabic" {
+            settings::toggle_language();
+        }
+        assert_eq!(ui.get_rtl(), case == "arabic", "the language");
         log("ready");
         let weak = ui.as_weak();
-        later(2500, move || see(&weak.unwrap(), &copies));
-        let reason = if case == "job" {
-            "being printed"
-        } else {
-            "unsaved changes"
+        let keeps = case == "kept";
+        later(2500, move || see(&weak.unwrap(), &copies, keeps));
+        let reason = match case.as_str() {
+            "job" => "being printed",
+            "arabic" => "تغييرات غير محفوظة",
+            _ => "unsaved changes",
         };
         end(ui.window(), reason);
     });
@@ -69,11 +89,14 @@ fn child(case: &str, folder: &Path) {
 }
 
 /// What is on screen some time later, for a program that is still there.
-fn see(ui: &EditorWindow, copies: &Path) {
+fn see(ui: &EditorWindow, copies: &Path, keeps: bool) {
     assert!(ui.window().is_visible());
     if ui.get_confirm_close() {
         assert!(has_copy(copies, "drawio"), "no recovery copy");
         log("asks");
+        if keeps {
+            return keep_editing(ui, copies.to_owned());
+        }
         // Closed by the answer, the last window ends the loop.
         return ui.invoke_discard();
     }
@@ -87,6 +110,25 @@ fn see(ui: &EditorWindow, copies: &Path) {
     slint::quit_event_loop().unwrap();
 }
 
+/// The other answer, with Escape. The session goes on, and so does the work,
+/// and the next shutdown asks again.
+fn keep_editing(ui: &EditorWindow, copies: PathBuf) {
+    let text = SharedString::from(Key::Escape);
+    let window = ui.window();
+    window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    window.dispatch_event(WindowEvent::KeyReleased { text });
+    let weak = ui.as_weak();
+    later(1500, move || {
+        let ui = weak.unwrap();
+        assert!(ui.window().is_visible() && ui.get_dirty());
+        assert!(!ui.get_confirm_close());
+        log("goes on");
+        let weak = ui.as_weak();
+        later(2500, move || see(&weak.unwrap(), &copies, false));
+        end(ui.window(), "unsaved changes");
+    });
+}
+
 fn main() {
     if let Some((case, folder)) = system::case() {
         return child(&case, &folder);
@@ -95,6 +137,13 @@ fn main() {
         &[
             ("clean", &["ready", "may end", "goes on", "left"]),
             ("changed", &["ready", "not yet", "asks", "left"]),
+            ("arabic", &["ready", "not yet", "asks", "left"]),
+            (
+                "kept",
+                &[
+                    "ready", "not yet", "asks", "goes on", "not yet", "asks", "left",
+                ],
+            ),
             (
                 "refused",
                 &["ready", "not yet", "says what is wrong", "left"],
@@ -109,6 +158,7 @@ fn main() {
         &[
             ("clean", &["ready"]),
             ("changed", &["ready", "asks", "left"]),
+            ("kept", &["ready", "asks", "goes on", "asks", "left"]),
             ("refused", &["ready", "says what is wrong", "left"]),
             ("job", &["ready", "asks about the print job", "left"]),
         ]

@@ -93,9 +93,9 @@ When you close the window with changes that are not saved, Rosoom asks: “Save 
 
 A name, an address or a number in the panel that you typed without <kbd>Enter</kbd>, and a design that you picked but did not apply, go into the diagram first, so the question counts them and says so. The same is true for what you changed in **Edit data** or **Edit style**. If one cannot be used, the window stays open and says why.
 
-When the computer shuts down or restarts, or when you sign out, Rosoom asks about unsaved changes as it does when you close it, on Windows and on a Mac. An installer that closes open apps on Windows waits for the same question. Without unsaved changes nothing is asked.
+When the computer shuts down or restarts, or when you sign out, Rosoom asks about unsaved changes as it does when you close it, on Windows and on a Mac. An installer that closes open apps on Windows waits for the same question. A print job or a save that is still running holds up the shutdown too. Otherwise nothing is held up.
 
-- On Windows, the shutdown screen says that Rosoom has unsaved changes. Choose Cancel there to get to the question.
+- On Windows, the shutdown screen says that Rosoom has unsaved changes. Choose Cancel there to get to the question. If you choose “Shut down anyway” instead, Rosoom closes without an answer and offers a copy of your work the next time.
 - A Mac stops the shutdown. Answer the question, then shut down again.
 
 On Linux there is no question at a shutdown, only the copy of your work that comes back the next time.

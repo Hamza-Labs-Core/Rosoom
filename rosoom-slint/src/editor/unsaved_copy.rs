@@ -524,6 +524,8 @@ impl Editor {
     pub(super) fn is_in_file(&mut self, stamp: String) {
         self.copies.stamp = Some(stamp);
         self.copies.missing.clear();
+        // What was brought in is in the file too, and no news any more.
+        self.copies.brought = false;
         self.drop_needless_copy();
     }
 

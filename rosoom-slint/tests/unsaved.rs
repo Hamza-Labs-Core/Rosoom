@@ -3,7 +3,7 @@
 //! template go on only after a save that worked, and nothing is lost otherwise.
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use i_slint_core::input::{InternalKeyEvent, KeyEventType};
-use rosoom_slint::{EditorWindow, PrintState, editor};
+use rosoom_slint::{Command, EditorWindow, PrintState, editor};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize, SharedString};
 use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
@@ -736,6 +736,69 @@ mod end {
         key(&ui, Key::Escape);
         assert!(!shown(&ui, "Layer name"));
         assert_eq!(heard(&ui), (Unsaved::NOTHING, false));
+    }
+
+    /// The copy for a shutdown tries a value that cannot be used, and the request to close comes
+    /// after it. The value and the reason stay, however often that happens.
+    #[test]
+    fn a_refused_value_stays_after_the_copy_for_a_shutdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let ui = saved(dir.path(), "layer.drawio");
+        key(&ui, Key::Escape);
+        key(&ui, Key::F2);
+        write_text(&ui, &"x".repeat(129));
+        for _ in 0..3 {
+            assert_eq!(heard(&ui), (CHANGES, false));
+            close(&ui);
+            assert!(ui.window().is_visible() && !ui.get_confirm_close());
+            assert!(!ui.get_error().is_empty() && shown(&ui, "Layer name"));
+        }
+        key(&ui, Key::Escape);
+        assert_eq!(heard(&ui), (Unsaved::NOTHING, false));
+
+        let ui = saved(dir.path(), "style.drawio");
+        ui.invoke_command(Command::EditStyle);
+        assert!(ui.get_style_open(), "{}", ui.get_error());
+        let text = format!("{};strokeWidth=wide;", ui.get_style_text());
+        ui.set_style_text(text.as_str().into());
+        for _ in 0..3 {
+            assert_eq!(heard(&ui), (CHANGES, false));
+            close(&ui);
+            assert!(ui.window().is_visible() && !ui.get_confirm_close());
+            assert!(ui.get_style_open() && !ui.get_style_problem().is_empty());
+            assert_eq!(ui.get_style_text(), text);
+        }
+
+        // A field of the panel is named only after the answer Save, so the question comes.
+        let ui = saved(dir.path(), "field.drawio");
+        click(&ui, place(&ui, "W", AccessibleRole::TextInput));
+        settle();
+        key(&ui, Key::End);
+        write_text(&ui, "abc");
+        for _ in 0..3 {
+            assert_eq!(heard(&ui), (CHANGES, false));
+            close(&ui);
+            assert!(ui.window().is_visible() && ui.get_confirm_close());
+            press(&ui, "Keep editing");
+        }
+    }
+
+    /// What the copy for a shutdown brought in was saved. The next question is about something
+    /// else.
+    #[test]
+    fn what_was_brought_in_and_saved_is_no_news() {
+        let dir = tempfile::tempdir().unwrap();
+        let ui = saved(dir.path(), "a.drawio");
+        ui.invoke_open_design(true);
+        settle();
+        ui.invoke_preview_design(ui.get_design_index() + 1, ui.get_design_dark());
+        assert_eq!(heard(&ui), (CHANGES, false));
+        write(&ui, &dir.path().join("b.drawio"));
+        assert!(!ui.get_dirty(), "{}", ui.get_error());
+        ui.invoke_insert(0);
+        settle();
+        close(&ui);
+        assert!(ui.get_confirm_close() && !ui.get_brought_in());
     }
 
     /// A window of the system that only opens a file has nothing to lose by itself.
