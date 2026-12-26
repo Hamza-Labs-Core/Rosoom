@@ -30,6 +30,7 @@ mod carry;
 mod clipboard;
 #[path = "cloud_window.rs"]
 mod cloud_window;
+mod ink;
 pub(crate) use cloud_window::kept;
 mod connect;
 #[path = "dark.rs"]
@@ -227,6 +228,7 @@ struct Written {
 
 #[derive(Clone, Default)]
 struct Cursor {
+    ink: Option<Box<ink::Draft>>,
     nodes: Vec<u64>,
     edge: Option<u64>,
     /// Other selected connectors, or all selected connectors when shapes own the panel.
@@ -820,6 +822,7 @@ impl Editor {
         ui: &EditorWindow,
         lower: impl FnOnce(&DiagramPage) -> Result<rosoom_core::Page>,
     ) -> Result<()> {
+        self.check_ink(ui);
         if self.view.is_some() {
             return self.sync_view(ui);
         }
@@ -3011,6 +3014,7 @@ fn editor_internal(
                 w.set_error(Default::default());
                 s.style_given = false;
                 s.landed = None;
+                s.cursor.ink = None;
                 let cropping = s.cursor.crop.is_some();
                 let result = if cropping && cmd == Command::Cancel {
                     // Leave the picture as it was.
@@ -3401,6 +3405,19 @@ fn editor_internal(
             .upgrade()
             .is_some_and(|w| !is_frozen(&can_paste_installing, &w) && clipboard::can_paste())
     });
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let installing = installing_ptr.clone();
+        ui.on_ink(move |action, large| {
+            if let Some(w) = weak.upgrade()
+                && !is_frozen(&installing, &w)
+            {
+                let mut s = state.borrow_mut();
+                s.ink_action(&w, action, large);
+            }
+        });
+    }
     ui.on_pointer(move |phase, x, y, shift| {
         if let Some(w) = weak.upgrade() {
             if is_frozen(&installing_ptr, &w) {
@@ -3411,6 +3428,10 @@ fn editor_internal(
                 return;
             }
             let mut s = state.borrow_mut();
+            if s.cursor.ink.is_some() {
+                s.ink_pointer(&w, phase, (x, y));
+                return;
+            }
             s.at = (phase != Gesture::Leave).then_some((x, y));
             s.shift = shift;
             if matches!(phase, Gesture::Hover | Gesture::Leave) {
