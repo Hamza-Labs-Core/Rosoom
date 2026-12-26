@@ -2,6 +2,7 @@
 //! Locked, hidden and folded shapes by hand: picking what is locked, and the
 //! commands that change these states.
 use super::*;
+use std::collections::{HashMap, HashSet};
 
 impl Editor {
     /// Is this shape folded? Nothing in it can be reached then.
@@ -33,7 +34,7 @@ impl Editor {
             self.cursor.fixed.clear();
             return;
         }
-        let locked = self.active().locked_cells();
+        let locked: HashSet<_> = self.active().locked_cells().into_iter().collect();
         self.cursor.fixed.retain(|id| locked.contains(id));
     }
 
@@ -50,13 +51,20 @@ impl Editor {
             }
             Box2::new(l, t, r - l, b - t)
         };
+        let shapes: HashMap<_, _> = self.active().nodes.iter().map(|n| (n.id, n)).collect();
+        let routes: HashMap<_, _> = self
+            .lines
+            .iter()
+            .flat_map(|(_, routes, _)| routes.iter())
+            .filter(|r| !r.points.is_empty())
+            .map(|r| (r.id, r))
+            .collect();
         let ids = self.cursor.fixed.iter();
-        ids.filter_map(|id| match self.shape(*id) {
+        ids.filter_map(|id| match shapes.get(id) {
             Some(n) if n.is_official_logo() => Some(box_view(n.bounds, 0.)),
             Some(n) => Some(box_view(n.bounds, n.rotation_deg)),
             None => {
-                let mut routes = self.lines.iter().flat_map(|(_, routes, _)| routes.iter());
-                let route = routes.find(|r| r.id == *id && !r.points.is_empty())?;
+                let route = routes.get(id)?;
                 Some(box_view(around(&route.points), 0.))
             }
         })
@@ -106,7 +114,7 @@ impl Editor {
                 self.cursor = Cursor::default();
             }
             Command::ShowHidden => {
-                let before = self.active().selectable();
+                let before: HashSet<_> = self.active().selectable().into_iter().collect();
                 self.session.show_hidden(page)?;
                 let mut now = self.active().selectable();
                 now.retain(|id| !before.contains(id));
@@ -120,6 +128,12 @@ impl Editor {
                 self.session.fold(page, id, !folded)?;
             }
         }
+        tracing::debug!(
+            ?cmd,
+            page,
+            selected = self.cursor.nodes.len(),
+            "changed diagram cell state"
+        );
         Ok(())
     }
 
@@ -137,10 +151,10 @@ impl Editor {
 
     /// Select these shapes, or these lines if there are no shapes.
     fn select_these(&mut self, ids: Vec<u64>) {
-        let open = self.active().selectable();
+        let open: HashSet<_> = self.active().selectable().into_iter().collect();
         let shapes: Vec<u64> = ids.iter().copied().filter(|id| open.contains(id)).collect();
         if shapes.is_empty() {
-            let lines = self.active().open_lines();
+            let lines: HashSet<_> = self.active().open_lines().into_iter().collect();
             self.choose(ids.into_iter().filter(|id| lines.contains(id)));
         } else {
             self.cursor = Cursor {

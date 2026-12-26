@@ -890,6 +890,8 @@ impl Editor {
         if !ui.get_layers().iter().eq(layers.clone()) {
             ui.set_layers(model(layers));
         }
+        // Signs follow paint order, so each shape is visited at most once.
+        let mut sign_nodes = page.nodes.iter();
         let signs: Vec<_> = page
             .fold_signs()
             .into_iter()
@@ -899,9 +901,7 @@ impl Editor {
                 size: sign.at.w,
                 beside: sign.room.0,
                 above: sign.room.1,
-                name: page
-                    .nodes
-                    .iter()
+                name: sign_nodes
                     .find(|n| n.id == sign.id)
                     .map(|n| n.label.as_str().into())
                     .unwrap_or_default(),
@@ -922,6 +922,17 @@ impl Editor {
         };
         ui.set_unshown(en.into());
         ui.set_unshown_ar(ar.into());
+        let title = if page.name.trim().is_empty() {
+            (self.page + 1).to_string()
+        } else {
+            page.name.clone()
+        };
+        let context = if ui.get_rtl() {
+            format!("الصفحة «\u{2068}{title}\u{2069}»")
+        } else {
+            format!("Page «\u{2068}{title}\u{2069}»")
+        };
+        ui.set_page_context(context.into());
         ui.set_page(self.page as i32);
         ui.set_nodes(page.nodes.len() as i32);
         ui.set_edges(page.edges.len() as i32);
@@ -1001,9 +1012,8 @@ impl Editor {
         }
         ui.set_selection(selection);
         ui.set_boxes(model(
-            page.nodes
-                .iter()
-                .filter(|n| self.cursor.nodes.contains(&n.id))
+            members
+                .into_iter()
                 .map(|n| {
                     box_view(
                         n.bounds,

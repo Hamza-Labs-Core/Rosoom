@@ -1543,6 +1543,7 @@ export component EditorWindow inherits Window {
     // 1 crosshair, 2 move, 3 hand, 4 up-down, 5 sideways, 6 and 7 diagonal.
     in property <int> pointer-shape;
     in property <string> selection-text;
+    in property <string> page-context;
     // The key, whether it goes far, and whether it repeats because it is held.
     callback navigate(Nav,bool,bool) -> bool;
     // The shapes offered at the end of a new connector, by its place on the page.
@@ -2497,6 +2498,7 @@ export component EditorWindow inherits Window {
                 height: parent.height - Tokens.titlebar-height - update-banner.height;
                 enabled: !root.update-installing;
                 accessible-role: groupbox;
+                accessible-description: root.page-context;
                 accessible-label: root.offer-open && root.offer-row >= 0 ? root.offer-names[root.offer-row] : root.selection-text;
                 // A click on an empty part of a panel ends up here. While a label
                 // is written, the keys are still for its words.
@@ -3312,6 +3314,7 @@ export component EditorWindow inherits Window {
                                 width: mark.size * self.unit; height: self.width; border-radius: 2 * self.unit;
                                 background: Tokens.popover; border-width: self.stroke; border-color: Tokens.ink;
                                 accessible-role: button; accessible-enabled: self.open;
+                                accessible-description: root.page-context;
                                 accessible-label: (Tokens.rtl ? "توسيع " : "Unfold ") + mark.name;
                                 accessible-action-default => { if self.open { root.unfold(i); } }
                                 Rectangle { width: parent.width * 0.5; height: parent.stroke; background: Tokens.ink; }

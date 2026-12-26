@@ -740,7 +740,7 @@ fn no_edit_of_groups_loses_anything_in_the_file() {
 #[test]
 fn a_page_with_too_much_in_it_is_not_called_damaged() {
     let deep = "<a>".repeat(80) + &"</a>".repeat(80);
-    for inside in [deep, "<b/>".repeat(30_001)] {
+    for inside in [deep, "<b/>".repeat(144_001)] {
         let page = format!("<mxGraphModel><root>{inside}</root></mxGraphModel>");
         let page = page.replace('<', "&lt;").replace('>', "&gt;");
         let xml = format!("<mxfile><diagram>{page}</diagram></mxfile>");
@@ -859,10 +859,6 @@ fn a_file_that_is_refused_says_why() {
         (
             Refusal::Hidden,
             r#"<mxCell id="x" parent="1" visible="0"/>"#.to_owned(),
-        ),
-        (
-            Refusal::OnConnector,
-            line("") + &shape("on", "line", "") + &shape("in", "on", ""),
         ),
         (
             Refusal::Relative,

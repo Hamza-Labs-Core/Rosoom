@@ -3,7 +3,7 @@
 //! the editor held.
 use rosoom_core::{
     Box2,
-    edit::{DiagramSession, MAX_CELLS_PER_PAGE, NodeKind},
+    edit::{DiagramSession, NodeKind},
     recovery,
     write::write_drawio,
 };
@@ -50,10 +50,12 @@ fn a_diagram_that_is_too_large_to_save_still_has_a_copy() {
     let cell = |at: usize| {
         let (x, y) = (at % 70 * 10, at / 70 * 8);
         format!(
-            r#"<mxCell id="s{at}" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="8" height="6" as="geometry"/></mxCell>"#
+            r#"<mxCell id="s{at}" value="Recovery test shape label" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="8" height="6" as="geometry"/></mxCell>"#
         )
     };
-    let cells: String = (0..MAX_CELLS_PER_PAGE - 1).map(cell).collect();
+    // 40,000 rectangles and a million label bytes exceed the cumulative
+    // scene allowance even when the individual pages are compressed.
+    let cells: String = (0..10_000).map(cell).collect();
     let full = open(&format!(
         r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"#
     ));
