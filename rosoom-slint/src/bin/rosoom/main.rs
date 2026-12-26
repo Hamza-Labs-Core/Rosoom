@@ -190,12 +190,7 @@ fn run() -> Result<()> {
                 file => open(file.as_deref())?,
             };
             ui.set_app_menu(cfg!(target_os = "macos"));
-            // The computer shuts down, or the user signs out: the window gets no time to ask.
-            maktab_kit::session::install(
-                &ui,
-                |ui, left| ui.invoke_keep_now(left.as_millis() as i64),
-                |ui| ui.get_confirm_close(),
-            );
+            rosoom_slint::leaving::hear_the_end(&ui);
             // The window outlives the terminal the app was started from. A
             // snapshot is a command of the terminal, and stays with it.
             console::detach();

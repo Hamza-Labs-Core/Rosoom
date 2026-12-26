@@ -437,10 +437,12 @@ pub fn wire(ui: &EditorWindow) -> SharedCatalog {
         let state = state.clone();
         let weak = w.as_weak();
         let path = if action == 1 {
-            let Some(path) = rfd::FileDialog::new()
+            w.set_picking(true);
+            let picked = rfd::FileDialog::new()
                 .add_filter("ZIP", &["zip"])
-                .pick_file()
-            else {
+                .pick_file();
+            w.set_picking(false);
+            let Some(path) = picked else {
                 w.invoke_cancel_set();
                 return;
             };
