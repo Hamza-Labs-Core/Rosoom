@@ -1483,14 +1483,15 @@ fn compress_page(page: &mut String) -> Result<()> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use flate2::{Compression, write::DeflateEncoder};
     use std::io::Write;
-    let doc = roxmltree::Document::parse(page)?;
-    let model = doc
-        .root_element()
-        .first_element_child()
-        .context("missing graph")?
-        .range();
+    // A diagram attribute can use a prefix declared on mxfile. Only the
+    // graph being compressed has to be a standalone XML document.
+    let start = crate::preserve::opening_end(page)?;
+    let end = page.rfind("</diagram>").context("missing diagram end")?;
+    let body = &page[start..end];
+    let doc = roxmltree::Document::parse(body)?;
+    let model = doc.root_element().range();
     let encoded =
-        percent_encoding::utf8_percent_encode(&page[model], percent_encoding::NON_ALPHANUMERIC)
+        percent_encoding::utf8_percent_encode(&body[model], percent_encoding::NON_ALPHANUMERIC)
             .to_string();
     ensure!(
         encoded.len() <= crate::MAX_DOCUMENT_BYTES,
@@ -1515,8 +1516,6 @@ fn compress_page(page: &mut String) -> Result<()> {
     if encoded.len() > data.len() * 150 {
         data = deflate(encoded.len().div_ceil(150))?;
     }
-    let start = page.find('>').context("missing diagram")? + 1;
-    let end = page.rfind("</diagram>").context("missing diagram end")?;
     page.replace_range(start..end, &STANDARD.encode(data));
     Ok(())
 }
@@ -1531,6 +1530,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     session.around.open(session.pages().len(), vars, &mut out)?;
     for (p_idx, page) in session.pages().iter().enumerate() {
         let mut diagram = String::new();
+        session.around.between(p_idx, &mut out);
         let generated = canonical_page(page, p_idx, true)?;
         if let Some(original) = page.origin.unchanged_compressed(&generated) {
             out.push_str("  ");
@@ -1545,7 +1545,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
         }
         ensure!(out.len() <= MAX_DRAWIO_XML_BYTES, crate::FILE_TOO_LARGE);
     }
-    session.around.close(&mut out);
+    session.around.close(session.pages().len(), &mut out);
     ensure!(out.len() <= MAX_DRAWIO_XML_BYTES, crate::FILE_TOO_LARGE);
     // Validate the complete output with the same scene limits. Exact matches
     // already have their decoded text, which is what the scene budget counts.
@@ -1581,6 +1581,7 @@ pub(crate) fn write_wide(session: &DiagramSession, keep: bool) -> Result<(String
     };
     around.open(session.pages().len(), vars, &mut out)?;
     for (index, page) in session.pages().iter().enumerate() {
+        around.between(index, &mut out);
         let mut generated = canonical_page(page, index, true)?;
         let mut diagram = String::new();
         if !keep || page.origin.write(&generated, &mut diagram).is_err() {
@@ -1599,7 +1600,7 @@ pub(crate) fn write_wide(session: &DiagramSession, keep: bool) -> Result<(String
             crate::FILE_TOO_LARGE
         );
     }
-    around.close(&mut out);
+    around.close(session.pages().len(), &mut out);
     Ok((out, lost || !keep && session.around.is_some()))
 }
 
@@ -1716,6 +1717,19 @@ mod tests {
     use crate::Box2;
     use crate::edit::{DiagramSession, NodeKind, Port};
     use crate::new_name::stick;
+
+    #[test]
+    fn compression_keeps_extension_attributes_on_the_page() {
+        let mut page = String::from(
+            r#"<diagram f:note="a > b" name="P"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel></diagram>"#,
+        );
+        compress_page(&mut page).unwrap();
+        assert!(page.starts_with(r#"<diagram f:note="a > b" name="P">"#));
+        let xml = format!(r#"<mxfile xmlns:f="urn:file">{page}</mxfile>"#);
+        let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        assert_eq!(session.pages()[0].name, "P");
+        assert!(write_drawio(&session).unwrap().contains(&page));
+    }
 
     /// USB sticks with exFAT or FAT32 refuse every hard link.
     #[test]

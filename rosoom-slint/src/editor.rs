@@ -31,6 +31,7 @@ mod clipboard;
 #[path = "cloud_window.rs"]
 mod cloud_window;
 pub(crate) use cloud_window::kept;
+mod comments;
 mod connect;
 #[path = "dark.rs"]
 mod dark;
@@ -870,6 +871,9 @@ impl Editor {
                 },
             ))
         };
+        if cached.is_none() && self.cursor.drag.is_none() {
+            comments::badges(ui, page);
+        }
         self.page = target_page;
         let page = &self.session.pages()[self.page];
         page.retain_open(&mut self.cursor.nodes);
@@ -1134,6 +1138,7 @@ impl Editor {
         ui.set_ports(Default::default());
         ui.set_route(Default::default());
         ui.set_label_boxes(Default::default());
+        ui.set_comment_marks(Default::default());
         ui.set_fold_signs(Default::default());
         Ok(())
     }
@@ -2108,7 +2113,7 @@ const EDIT_LOCKED: i32 = 102;
 /// The entries of the command field that do something for a view-only drawing:
 /// the pages panel, zoom, the search, appearance, language, updates, About and Open.
 fn view_command(id: i32, pages: usize) -> bool {
-    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48 | 98 | 200) || (id == 24 && pages > 1)
+    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48 | 98..=99 | 200) || (id == 24 && pages > 1)
 }
 
 fn page_error(rtl: bool) -> &'static str {
@@ -3030,6 +3035,7 @@ fn editor_internal(
                 if w.get_view_only() && !is_update_installing(&installing_cmd, &w) {
                     let s = &mut *state.borrow_mut();
                     match cmd {
+                        Command::Comments => s.open_comments(&w),
                         Command::Find => s.open_find(&w),
                         // The box around what was found goes.
                         Command::Cancel if s.cursor.found.take().is_some() => {
@@ -3156,6 +3162,18 @@ fn editor_internal(
                 };
                 w.set_error(text.into());
             }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let installing = installing.clone();
+        ui.on_comment_action(move |op, i, j| {
+            let Some(w) = weak.upgrade() else { return };
+            if is_update_installing(&installing, &w) {
+                return;
+            }
+            state.borrow_mut().comment_action(&w, op, i, j);
         });
     }
     {
