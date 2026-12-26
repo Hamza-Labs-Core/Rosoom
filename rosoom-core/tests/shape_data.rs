@@ -90,6 +90,45 @@ fn a_file_shows_what_it_holds() {
 }
 
 #[test]
+fn user_object_keeps_the_template_and_extensions_across_an_edit() {
+    let source = FILE
+        .replace("<object ", "<UserObject ")
+        .replace("</object>", "</UserObject>")
+        .replace("%serial%", "%الرقم%")
+        .replace("serial=", "الرقم=");
+    let mut session = open(&source);
+    let id = session.pages()[0].nodes[0].id;
+    let template = "%الرقم% %zone% %client% %year%";
+    assert_eq!(session.shown_page(0).nodes[0].label, "SN-1 A Acme 2027");
+    let changed = data(true, &[("الرقم", "٤٢"), ("الموقع", "عمّان")]);
+    assert!(session.set_data(0, cell(id, changed.clone())).unwrap());
+    let saved = write_drawio(&session).unwrap();
+    assert!(saved.contains(r#"<UserObject id="a" label="%الرقم% %zone% %client% %year%""#));
+    assert!(saved.contains(r#"x:kept="yes""#));
+    let reopened = open(&saved);
+    assert_eq!(reopened.cell_data(0, id), Some(changed));
+    assert_eq!(reopened.pages()[0].nodes[0].label, template);
+    assert_eq!(reopened.shown_page(0).nodes[0].label, "٤٢ A Acme 2027");
+    assert!(session.undo());
+    assert!(!session.is_dirty());
+    assert!(session.redo());
+    assert_eq!(write_drawio(&session).unwrap(), saved);
+}
+
+#[test]
+fn data_errors_keep_the_name_for_the_editor_but_omit_it_from_logs() {
+    let mut session = open(FILE);
+    let id = session.pages()[0].nodes[0].id;
+    let invalid = data(false, &[("private name", "private value")]);
+    let error = session.set_data(0, cell(id, invalid)).unwrap_err();
+    assert!(!format!("{error} {error:?}").contains("private"));
+    let bad = error.downcast::<BadData>().unwrap();
+    assert!(!format!("{bad:?}").contains("private"));
+    assert_eq!(bad, BadData::Name("private name".into()));
+    assert!(!session.is_dirty());
+}
+
+#[test]
 fn a_change_touches_only_its_own_entry() {
     let mut s = open(FILE);
     let a = s.pages()[0].nodes[0].id;
