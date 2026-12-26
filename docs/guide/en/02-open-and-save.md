@@ -91,11 +91,18 @@ When you close the window with changes that are not saved, Rosoom asks: “Save 
 - **Keep editing** goes back to your diagram. <kbd>Esc</kbd> and a click beside the question do the same.
 - **Discard changes** closes the window without saving. The changes are lost.
 
-A name or an address that you typed without <kbd>Enter</kbd>, and a design that you picked but did not apply, go into the diagram first, so the question counts them and says so. The same is true for what you changed in **Edit data** or **Edit style**. If one cannot be used, the window stays open and says why.
+A name, an address or a number in the panel that you typed without <kbd>Enter</kbd>, and a design that you picked but did not apply, go into the diagram first, so the question counts them and says so. The same is true for what you changed in **Edit data** or **Edit style**. If one cannot be used, the window stays open and says why.
+
+When the computer shuts down or restarts, or when you sign out, Rosoom asks about unsaved changes as it does when you close it, on Windows and on a Mac. An installer that closes open apps on Windows waits for the same question. A print job or a save that is still running holds up the shutdown too. Otherwise nothing is held up.
+
+- On Windows, the shutdown screen says that Rosoom has unsaved changes. Choose Cancel there to get to the question. If you choose “Shut down anyway” instead, Rosoom closes without an answer and offers a copy of your work the next time.
+- A Mac stops the shutdown. Answer the question, then shut down again.
+
+On Linux there is no question at a shutdown, only the copy of your work that comes back the next time.
 
 ## Get unsaved work back
 
-While you work, Rosoom keeps a copy of what is not saved yet. It makes the copy when you pause for a few seconds, and at once when the computer shuts down or restarts, or when you sign out. Shutting down does not wait for a question. What you are still typing in a label, a table cell or a field of the panel is in the copy too.
+While you work, Rosoom keeps a copy of what is not saved yet. It makes the copy when you pause for a few seconds, and at once when the computer shuts down or restarts, or when you sign out, in case you shut down without an answer to its question. What you are still typing in a label, a table cell or a field of the panel is in the copy too.
 
 The next time you start Rosoom without a file, or open the same file, it says **Unsaved work was found**, with the name of the file, the age of the copy and the folder of the file.
 

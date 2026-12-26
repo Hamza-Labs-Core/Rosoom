@@ -1128,6 +1128,8 @@ export component EditorWindow inherits Window {
     /// The session ends: have a copy of the unsaved work when this returns, after no longer
     /// than this. False when something is missing in it.
     callback keep-now(duration) -> bool;
+    /// Whether closing would lose something, also a value that could not be used.
+    callback has-unsaved() -> bool;
     /// The window may close with what is not saved, so no copy of it stays.
     callback let-work-go();
     /// The copy of unsaved work that is on offer: its file, its age and what it lacks.
@@ -1238,6 +1240,8 @@ export component EditorWindow inherits Window {
     // another file, 3 opens the chosen template. An update sees by itself that
     // it is saved.
     private property <int> then-do;
+    /// The answer was Save, and the window closes when the diagram is saved.
+    out property <bool> closes-next: root.then-do == 1;
     /// Ask about unsaved changes, for closing or for an update. That comes before
     /// everything that is open in the window.
     public function ask-unsaved(updating: bool) {

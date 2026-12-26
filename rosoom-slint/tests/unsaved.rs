@@ -3,7 +3,7 @@
 //! template go on only after a save that worked, and nothing is lost otherwise.
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use i_slint_core::input::{InternalKeyEvent, KeyEventType};
-use rosoom_slint::{EditorWindow, PrintState, editor};
+use rosoom_slint::{Command, EditorWindow, PrintState, editor};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize, SharedString};
 use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
@@ -641,4 +641,193 @@ fn a_label_that_is_only_open_is_not_asked_about() {
     let ui = writing_a_label(dir.path());
     close(&ui);
     assert!(!ui.window().is_visible() && !ui.get_dirty());
+}
+
+/// A number in the panel that waits for Enter.
+#[test]
+fn the_question_says_that_it_counts_a_number_of_the_panel() {
+    let dir = tempfile::tempdir().unwrap();
+    let ui = changed(None);
+    write(&ui, &dir.path().join("plan.drawio"));
+    let before = ui.get_selection().w;
+    click(&ui, place(&ui, "W", AccessibleRole::TextInput));
+    settle();
+    key(&ui, Key::End);
+    write_text(&ui, "0");
+    assert_eq!(ui.get_selection().w, before);
+    close(&ui);
+    assert!(ui.get_confirm_close() && ui.get_brought_in());
+    assert_eq!(ui.get_selection().w, before * 10.);
+    // Asked again, it still says so.
+    close(&ui);
+    assert!(ui.get_confirm_close() && ui.get_brought_in());
+    press(&ui, "Keep editing");
+    close(&ui);
+    assert!(ui.get_confirm_close() && !ui.get_brought_in());
+}
+
+/// What the end of the session hears.
+mod end {
+    use super::*;
+    use maktab_kit::session::Unsaved;
+    use rosoom_slint::leaving::{is_closing, unsaved};
+
+    const CHANGES: Unsaved = Unsaved::of(true, false);
+    const RUNS: Unsaved = Unsaved::of(false, true);
+    const BOTH: Unsaved = Unsaved::of(true, true);
+
+    /// Whether something is unsaved, and whether the window is on its way to close. The copy
+    /// comes first, as there.
+    fn heard(ui: &EditorWindow) -> (Unsaved, bool) {
+        ui.invoke_keep_now(3_000);
+        settle();
+        (unsaved(ui), is_closing(ui))
+    }
+
+    fn saved(dir: &Path, name: &str) -> EditorWindow {
+        let ui = changed(None);
+        write(&ui, &dir.join(name));
+        assert!(!ui.get_dirty());
+        ui
+    }
+
+    #[test]
+    fn it_hears_what_is_unsaved() {
+        let dir = tempfile::tempdir().unwrap();
+        let ui = saved(dir.path(), "a.drawio");
+        assert_eq!(heard(&ui), (Unsaved::NOTHING, false));
+        // A job on its way to the printer.
+        ui.global::<PrintState>().set_open(true);
+        ui.global::<PrintState>().set_printing(true);
+        assert_eq!(heard(&ui), (RUNS, true));
+        ui.global::<PrintState>().set_printing(false);
+        ui.global::<PrintState>().set_open(false);
+        // The designs are only looked at, and then one is picked. What the copy brought into
+        // the drawing is news in the question after it.
+        ui.invoke_open_design(true);
+        settle();
+        assert_eq!(heard(&ui), (Unsaved::NOTHING, false));
+        assert!(ui.get_design_open());
+        ui.invoke_preview_design(ui.get_design_index() + 1, ui.get_design_dark());
+        assert_eq!(heard(&ui), (CHANGES, false));
+        close(&ui);
+        assert!(ui.get_confirm_close() && ui.get_brought_in());
+        assert_eq!(heard(&ui), (CHANGES, true));
+        press(&ui, "Keep editing");
+        assert_eq!(heard(&ui), (CHANGES, false));
+        close(&ui);
+        assert!(ui.get_confirm_close() && !ui.get_brought_in());
+        press(&ui, "Keep editing");
+        // The question is over once the window agreed to an update.
+        ui.set_update_installing(true);
+        assert_eq!(heard(&ui), (Unsaved::NOTHING, false));
+        ui.set_update_installing(false);
+    }
+
+    #[test]
+    fn it_hears_of_a_value_that_cannot_be_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let ui = saved(dir.path(), "a.drawio");
+        key(&ui, Key::Escape);
+        key(&ui, Key::F2);
+        write_text(&ui, &"x".repeat(129));
+        assert_eq!(heard(&ui), (CHANGES, false));
+        assert!(!ui.get_dirty() && shown(&ui, "Layer name"));
+        key(&ui, Key::Escape);
+        assert!(!shown(&ui, "Layer name"));
+        assert_eq!(heard(&ui), (Unsaved::NOTHING, false));
+    }
+
+    /// The copy for a shutdown tries a value that cannot be used, and the request to close comes
+    /// after it. The value and the reason stay, however often that happens.
+    #[test]
+    fn a_refused_value_stays_after_the_copy_for_a_shutdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let ui = saved(dir.path(), "layer.drawio");
+        key(&ui, Key::Escape);
+        key(&ui, Key::F2);
+        write_text(&ui, &"x".repeat(129));
+        for _ in 0..3 {
+            assert_eq!(heard(&ui), (CHANGES, false));
+            close(&ui);
+            assert!(ui.window().is_visible() && !ui.get_confirm_close());
+            assert!(!ui.get_error().is_empty() && shown(&ui, "Layer name"));
+        }
+        key(&ui, Key::Escape);
+        assert_eq!(heard(&ui), (Unsaved::NOTHING, false));
+
+        let ui = saved(dir.path(), "style.drawio");
+        ui.invoke_command(Command::EditStyle);
+        assert!(ui.get_style_open(), "{}", ui.get_error());
+        let text = format!("{};strokeWidth=wide;", ui.get_style_text());
+        ui.set_style_text(text.as_str().into());
+        for _ in 0..3 {
+            assert_eq!(heard(&ui), (CHANGES, false));
+            close(&ui);
+            assert!(ui.window().is_visible() && !ui.get_confirm_close());
+            assert!(ui.get_style_open() && !ui.get_style_problem().is_empty());
+            assert_eq!(ui.get_style_text(), text);
+        }
+
+        // A field of the panel is named only after the answer Save, so the question comes.
+        let ui = saved(dir.path(), "field.drawio");
+        click(&ui, place(&ui, "W", AccessibleRole::TextInput));
+        settle();
+        key(&ui, Key::End);
+        write_text(&ui, "abc");
+        for _ in 0..3 {
+            assert_eq!(heard(&ui), (CHANGES, false));
+            close(&ui);
+            assert!(ui.window().is_visible() && ui.get_confirm_close());
+            press(&ui, "Keep editing");
+        }
+    }
+
+    /// What the copy for a shutdown brought in was saved. The next question is about something
+    /// else.
+    #[test]
+    fn what_was_brought_in_and_saved_is_no_news() {
+        let dir = tempfile::tempdir().unwrap();
+        let ui = saved(dir.path(), "a.drawio");
+        ui.invoke_open_design(true);
+        settle();
+        ui.invoke_preview_design(ui.get_design_index() + 1, ui.get_design_dark());
+        assert_eq!(heard(&ui), (CHANGES, false));
+        write(&ui, &dir.path().join("b.drawio"));
+        assert!(!ui.get_dirty(), "{}", ui.get_error());
+        ui.invoke_insert(0);
+        settle();
+        close(&ui);
+        assert!(ui.get_confirm_close() && !ui.get_brought_in());
+    }
+
+    /// A window of the system that only opens a file has nothing to lose by itself.
+    #[test]
+    fn a_window_that_opens_a_file_counts_only_with_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let ui = saved(dir.path(), "a.drawio");
+        ui.set_picking(true);
+        assert_eq!(heard(&ui), (Unsaved::NOTHING, false));
+        ui.invoke_insert(0);
+        settle();
+        assert_eq!(heard(&ui), (BOTH, true));
+        ui.set_picking(false);
+        assert_eq!(heard(&ui), (CHANGES, false));
+    }
+
+    /// After the answer Save, a diagram without a file is asked for its name.
+    #[test]
+    fn it_hears_of_an_open_save_as() {
+        let ui = changed(None);
+        assert_eq!(heard(&ui), (CHANGES, false));
+        close(&ui);
+        press(&ui, "Save");
+        assert!(ui.get_dialog_open());
+        assert_eq!(heard(&ui), (BOTH, true));
+        assert!(ui.get_dialog_open());
+        // Given up, the window stays, with its changes.
+        press(&ui, "Cancel");
+        assert!(!ui.get_dialog_open() && ui.window().is_visible());
+        assert_eq!(heard(&ui), (CHANGES, false));
+    }
 }

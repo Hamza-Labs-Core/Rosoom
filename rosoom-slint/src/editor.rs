@@ -2596,12 +2596,18 @@ fn editor_internal(
                 }
                 // What is changed in an open window belongs to the drawing. What cannot be
                 // used stays there, with the reason.
+                let brought = state_close.borrow_mut().take_brought();
                 if !agreed && !w.invoke_settle_windows() {
+                    state_close.borrow_mut().tell_refused(true);
                     bring_forward(&w);
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
                 // So does what is typed, composed or cropped.
                 let saved = agreed || w.invoke_flush_composition();
+                state_close.borrow_mut().tell_refused(!saved);
+                if brought {
+                    w.set_brought_in(true);
+                }
                 if !saved || w.get_dirty() || state_close.borrow().session.is_dirty() {
                     w.invoke_ask_unsaved(false);
                     bring_forward(&w);
@@ -2724,7 +2730,16 @@ fn editor_internal(
             return true;
         }
         let waited = !s.pending.is_empty();
+        // A label is seen as it is typed. The other fields wait for Enter.
+        let has_values = s
+            .pending
+            .iter()
+            .any(|edit| !matches!(edit.field, Field::Label | Field::Title | Field::Subtitle));
+        let before = s.session.revision();
         let result = s.flush();
+        if has_values && s.session.revision() != before {
+            w.set_brought_in(true);
+        }
         let synced = s.sync(&w);
         if synced.is_err() || result.is_err() {
             if !s.pending.is_empty() {

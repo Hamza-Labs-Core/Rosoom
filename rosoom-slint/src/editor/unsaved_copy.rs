@@ -71,6 +71,11 @@ pub(super) struct Copies {
     missing: Vec<Loss>,
     /// The window was closed, and its changes are saved or discarded.
     closed: bool,
+    /// Something typed could not be used when the window was asked to close.
+    refused: bool,
+    /// The copy for the end of the session brought something typed into the drawing. The
+    /// question that comes next says so.
+    brought: bool,
 }
 
 impl Copies {
@@ -123,6 +128,7 @@ pub(super) fn install(
         if s.copies.closed || s.work_may_go(&ui) {
             return true;
         }
+        let brought = s.take_brought();
         drop(s);
         let start = Instant::now();
         // What is typed belongs to the work. What cannot be used is missing.
@@ -133,7 +139,19 @@ pub(super) fn install(
         };
         let left = Duration::from_millis(left.try_into().unwrap_or_default());
         let left = left.saturating_sub(start.elapsed());
-        shared.borrow_mut().copy_now(&ui, left) && typed
+        let mut s = shared.borrow_mut();
+        s.tell_refused(!typed);
+        if !ui.get_confirm_close() {
+            s.copies.brought = brought || ui.get_brought_in();
+        }
+        s.copy_now(&ui, left) && typed
+    });
+    let shared = state.clone();
+    ui.on_has_unsaved(move || {
+        // In the middle of a command nobody can tell.
+        shared
+            .try_borrow()
+            .map_or(true, |s| s.copies.refused || s.has_unsaved_work())
     });
     let weak = ui.as_weak();
     let shared = state.clone();
@@ -359,6 +377,14 @@ impl Editor {
         hasher.finish().max(1)
     }
 
+    pub(super) fn tell_refused(&mut self, is_refused: bool) {
+        self.copies.refused = is_refused;
+    }
+
+    pub(super) fn take_brought(&mut self) -> bool {
+        std::mem::take(&mut self.copies.brought)
+    }
+
     /// Something would be lost if the window went away now.
     fn has_unsaved_work(&self) -> bool {
         self.session.is_dirty() || self.typed_state() != 0
@@ -498,6 +524,8 @@ impl Editor {
     pub(super) fn is_in_file(&mut self, stamp: String) {
         self.copies.stamp = Some(stamp);
         self.copies.missing.clear();
+        // What was brought in is in the file too, and no news any more.
+        self.copies.brought = false;
         self.drop_needless_copy();
     }
 

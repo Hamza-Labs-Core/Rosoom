@@ -4,6 +4,7 @@
 //! with [`frame`].
 mod composing;
 mod editor;
+pub mod leaving;
 use maktab_kit::store;
 mod shared;
 pub mod update;
