@@ -160,3 +160,33 @@ Select a shape or a line and press <kbd>Delete</kbd>, or choose **Delete** on th
 ## A value is refused
 
 When a number cannot be used, Rosoom shows **Invalid value** and the shape stays as it was.
+
+## Diagram from text
+
+Press <kbd>Ctrl+K</kbd> (<kbd>Cmd+K</kbd> on Mac), search for **Diagram from text** or **SQL**, then press Enter. Paste a script and choose **Generate** with <kbd>Ctrl+Enter</kbd>. Escape cancels. Try these two tables in either order.
+
+```sql
+CREATE TABLE customers (id INT PRIMARY KEY);
+CREATE TABLE orders (
+  id INT PRIMARY KEY,
+  customer_id INT,
+  FOREIGN KEY (customer_id) REFERENCES customers(id)
+);
+```
+
+Rosoom also reads inline `REFERENCES`, quoted names and composite keys. Each table becomes a shape with its columns. Connectors point to the referenced tables. Arabic names or an Arabic interface put the first table on the right.
+
+For a Mermaid flowchart, try `flowchart LR; A[Order] -->|pay| B[Receipt]`. Basic `sequenceDiagram` and `classDiagram` statements work too. For PlantUML, put one statement per line between `@startuml` and `@enduml`. Use classes with members and associations, actors and use cases, participant messages, or activities with `start`, `:Action;`, `if`, `else`, `endif` and `stop`.
+
+```text
+@startuml
+participant Shop
+participant Warehouse
+Shop -> Warehouse: Reserve
+Warehouse --> Shop: Confirmed
+@enduml
+```
+
+Generation works offline. Rosoom reads a subset of each language, executes no SQL and loads no includes. Use up to 12 KiB of source, 128 declared shapes and 256 links. Remove secrets before sharing. The draw.io file contains the original text, including comments.
+
+The first generation adds a page. Save as `.drawio`, reopen that page and run **Diagram from text** again to edit the source. **Regenerate** replaces all shapes and manual edits on that page. Moving shapes leaves the text unchanged. Undo and redo restore the page and source together. To keep both versions, run the command from a page without source.
