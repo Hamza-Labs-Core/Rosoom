@@ -671,7 +671,8 @@ fn threads_follow_their_target_through_history_and_drawio() {
     assert!(s.redo());
     let xml = write_drawio(&s).unwrap();
     let mut saved = open(&xml);
-    let target = Some(saved.pages()[0].nodes[0].id);
+    let saved_id = saved.pages()[0].nodes[0].id;
+    let target = Some(saved_id);
     assert_eq!(
         saved.comments(0, None).unwrap(),
         vec![(false, vec![msg("page")])]
@@ -685,7 +686,7 @@ fn threads_follow_their_target_through_history_and_drawio() {
     saved.comment(0, target, Delete(0, 1)).unwrap();
     assert_eq!(saved.comments(0, target).unwrap()[0].1.len(), 2);
     saved.comment(0, target, Delete(0, 0)).unwrap();
-    assert_eq!(saved.cell_data(0, target.unwrap()).unwrap(), old);
+    assert_eq!(saved.cell_data(0, saved_id).unwrap(), old);
     assert!(saved.undo());
     assert_eq!(saved.comments(0, target).unwrap()[0].1.len(), 2);
     assert!(saved.redo());
