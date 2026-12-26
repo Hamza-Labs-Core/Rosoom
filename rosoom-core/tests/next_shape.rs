@@ -2,7 +2,7 @@
 //! The next shape of a flow and its connector, in one step.
 use rosoom_core::{
     Box2,
-    edit::{DiagramSession, Next, NodeKind, Port, RouteKind},
+    edit::{DiagramSession, Next, NodeKind, Port, RouteKind, Terminal},
     write::write_drawio,
 };
 
@@ -296,4 +296,78 @@ fn a_new_shape_stays_on_the_page_and_off_the_others() {
             }
         }
     }
+}
+
+#[test]
+fn connected_from_either_end_or_a_line_stops_at_a_locked_line() {
+    let (mut s, a) = one();
+    let b = step(&mut s, a, RIGHT, false);
+    let c = step(&mut s, b, DOWN, false);
+    let d = s
+        .add_node(0, NodeKind::Ellipse, Box2::new(700., 500., 80., 80.), "")
+        .unwrap();
+    let page = &s.pages()[0];
+    let lines = page.open_lines();
+    assert_eq!(page.same_kind(a), vec![a, b, c]);
+    assert_eq!(page.same_kind(d), vec![d]);
+    assert_eq!(page.connected(&[c], &[]), (vec![a, b, c], lines.clone()));
+    assert_eq!(
+        page.connected(&[], &lines[..1]),
+        (vec![a, b, c], lines.clone())
+    );
+    assert_eq!(
+        page.connected(&[a, d], &[]),
+        (vec![a, b, c, d], lines.clone())
+    );
+    assert_eq!(page.connected(&[], &[]), (vec![], vec![]));
+    s.lock(0, &[], &lines[..1], true).unwrap();
+    let page = &s.pages()[0];
+    assert_eq!(page.connected(&[a], &[]), (vec![a], vec![]));
+    assert_eq!(page.connected(&[b], &[]), (vec![b, c], vec![lines[1]]));
+    s.lock(0, &[b], &[], true).unwrap();
+    assert_eq!(s.pages()[0].same_kind(a), vec![a, c]);
+}
+
+#[test]
+fn cycles_and_free_ends_are_selected_once_and_deleted_together() {
+    let (mut s, a) = one();
+    let b = step(&mut s, a, RIGHT, false);
+    let c = step(&mut s, b, DOWN, false);
+    s.add_edge(0, (c, Port::Floating), (a, Port::Floating), false, "")
+        .unwrap();
+    let end = s
+        .connect(
+            0,
+            0,
+            Terminal::Node(b, Port::Floating),
+            Terminal::Point(700., 90.),
+            RouteKind::Straight,
+            "",
+        )
+        .unwrap();
+    let page = &s.pages()[0];
+    let (nodes, lines) = page.connected(&[], &[end]);
+    assert_eq!(nodes, vec![a, b, c]);
+    assert_eq!(lines, page.open_lines());
+    assert_eq!(lines.len(), 4);
+    s.remove_cells(0, &nodes, &lines).unwrap();
+    assert!(s.pages()[0].nodes.is_empty() && s.pages()[0].edges.is_empty());
+    s.undo();
+    assert_eq!(s.pages()[0].connected(&[a], &[]), (nodes, lines));
+    s.hide(0, &[], &[end]).unwrap();
+    assert!(!s.pages()[0].connected(&[a], &[]).1.contains(&end));
+}
+
+#[test]
+fn a_link_to_a_group_member_selects_the_group_as_one_unit() {
+    let (mut s, a) = one();
+    let b = step(&mut s, a, RIGHT, false);
+    let c = step(&mut s, b, DOWN, false);
+    let group = s.group_selection(0, &[a, b]).unwrap();
+    let page = &s.pages()[0];
+    assert_eq!(
+        page.connected(&[c], &[]),
+        (page.selectable(), page.open_lines())
+    );
+    assert!(page.connected(&[c], &[]).0.contains(&group));
 }

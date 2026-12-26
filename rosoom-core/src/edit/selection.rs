@@ -82,6 +82,78 @@ impl DiagramPage {
             .collect()
     }
 
+    /// Shapes with the same geometry as the active shape, regardless of paint or text.
+    pub fn same_kind(&self, id: u64) -> Vec<u64> {
+        let Some(seed) = self.nodes.iter().find(|n| n.id == id) else {
+            return Vec::new();
+        };
+        let open: HashSet<_> = self.selectable().into_iter().collect();
+        self.nodes
+            .iter()
+            .filter(|n| {
+                open.contains(&n.id)
+                    && n.kind == seed.kind
+                    && n.group == seed.group
+                    && n.frame.is_some() == seed.frame.is_some()
+                    && n.cloud_style.as_deref() == seed.cloud_style.as_deref()
+                    && n.art.is_some() == seed.art.is_some()
+            })
+            .map(|n| n.id)
+            .collect()
+    }
+
+    /// Follow editable connectors in either direction. Return both lists in page order.
+    pub fn connected(&self, shapes: &[u64], lines: &[u64]) -> (Vec<u64>, Vec<u64>) {
+        let mut nodes = self.selectable();
+        let mut edges = self.open_lines();
+        let open: HashSet<_> = nodes.iter().copied().collect();
+        let visible: HashSet<_> = edges.iter().copied().collect();
+        // A connector can land on a member of a group, table or pool.
+        // Walk up to the selectable unit without scanning the page at each end.
+        let parents: HashMap<_, _> = self
+            .nodes
+            .iter()
+            .filter(|n| !n.locked && self.layers[n.layer].editable())
+            .filter_map(|n| Some((n.id, n.group_id?)))
+            .collect();
+        let owner = |mut id| {
+            for _ in 0..=64 {
+                if open.contains(&id) {
+                    return Some(Cell::Shape(id));
+                }
+                id = *parents.get(&id)?;
+            }
+            None
+        };
+        let mut links = HashMap::<Cell, Vec<Cell>>::new();
+        for e in self.edges.iter().filter(|e| visible.contains(&e.id)) {
+            let line = Cell::Line(e.id);
+            for (id, _) in [e.from_node, e.to_node].into_iter().flatten() {
+                if let Some(shape) = owner(id) {
+                    links.entry(shape).or_default().push(line);
+                    links.entry(line).or_default().push(shape);
+                }
+            }
+        }
+        let mut pending: Vec<_> = shapes
+            .iter()
+            .copied()
+            .filter_map(owner)
+            .chain(lines.iter().copied().map(Cell::Line))
+            .collect();
+        let mut seen = HashSet::new();
+        while let Some(cell) = pending.pop() {
+            if seen.insert(cell)
+                && let Some(adjacent) = links.get(&cell)
+            {
+                pending.extend_from_slice(adjacent);
+            }
+        }
+        nodes.retain(|id| seen.contains(&Cell::Shape(*id)));
+        edges.retain(|id| seen.contains(&Cell::Line(*id)));
+        (nodes, edges)
+    }
+
     pub fn group_root(&self, mut id: u64) -> u64 {
         for _ in 0..64 {
             let Some(parent) = self
@@ -276,13 +348,24 @@ impl DiagramSession {
     ) -> Result<()> {
         let fragment = self.pages.get(page).context("page")?.fragment(ids, edges)?;
         copy(fragment.fragment_xml()?)?;
-        if fragment.nodes.is_empty() {
-            let edges: Vec<u64> = fragment.edges.iter().map(|e| e.id).collect();
-            return self.delete_edges(page, &edges);
-        }
         let nodes = fragment.nodes.iter().map(|n| n.id).collect::<Vec<_>>();
-        let edges: HashSet<_> = fragment.edges.iter().map(|e| e.id).collect();
-        self.remove_selection(page, &nodes)?;
+        let edges = fragment.edges.iter().map(|e| e.id).collect::<Vec<_>>();
+        self.remove_cells(page, &nodes, &edges)
+    }
+
+    /// Delete a mixed selection in the same undo step, including dangling lines.
+    pub fn remove_cells(&mut self, page: usize, nodes: &[u64], lines: &[u64]) -> Result<()> {
+        if nodes.is_empty() {
+            return self.delete_edges(page, lines);
+        }
+        let p = self.pages.get(page).context("page")?;
+        let open: HashSet<_> = p.open_lines().into_iter().collect();
+        let edges: HashSet<_> = lines
+            .iter()
+            .copied()
+            .filter(|id| open.contains(id))
+            .collect();
+        self.remove_selection(page, nodes)?;
         self.pages[page]
             .edges
             .retain(|e| e.locked || !edges.contains(&e.id));

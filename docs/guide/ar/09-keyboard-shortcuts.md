@@ -26,7 +26,10 @@
 | <kbd>Ctrl+K</kbd> | تحويل الكلمات المحددة إلى رابط أثناء الكتابة على الشكل |
 | <kbd>Ctrl+G</kbd> | تجميع |
 | <kbd>Ctrl+Shift+G</kbd> | فك التجميع |
-| <kbd>Ctrl+A</kbd> | تحديد الكل |
+| <kbd>Ctrl+A</kbd> | تحديد كل الأشكال |
+| <kbd>Ctrl+Shift+J</kbd> | تحديد المتصل |
+| <kbd>Ctrl+Shift+K</kbd> | تحديد النوع نفسه |
+| <kbd>Ctrl+Shift+N</kbd> | إضافة الشكل التالي باتجاه القراءة |
 | <kbd>Ctrl+Shift+E</kbd> | تحديد كل الموصلات |
 | <kbd>Ctrl+Shift+L</kbd> | قفل التحديد أو إلغاء قفله |
 | <kbd>Ctrl+Shift+C</kbd>، <kbd>Ctrl+Shift+V</kbd> | نسخ النمط، لصق النمط |

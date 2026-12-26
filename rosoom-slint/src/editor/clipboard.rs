@@ -188,9 +188,34 @@ impl Editor {
             }
             Command::Group => vec![self.session.group_selection(page, ids)?],
             Command::Ungroup => self.session.ungroup_selection(page, ids)?,
-            Command::SelectAll => self.active().selectable(),
-            Command::SelectLines => {
-                self.choose(self.open_edges());
+            Command::SelectAll
+            | Command::SelectLines
+            | Command::SelectKind
+            | Command::SelectConnected => {
+                let (nodes, lines) = match cmd {
+                    Command::SelectAll => (self.active().selectable(), Vec::new()),
+                    Command::SelectConnected => self.active().connected(ids, &edges),
+                    Command::SelectKind if !ids.is_empty() => {
+                        (self.active().same_kind(ids[ids.len() - 1]), Vec::new())
+                    }
+                    Command::SelectKind if edges.is_empty() => return Ok(()),
+                    _ => (Vec::new(), self.open_edges()),
+                };
+                tracing::debug!(
+                    ?cmd,
+                    shapes = nodes.len(),
+                    connectors = lines.len(),
+                    "selected diagram items"
+                );
+                if nodes.is_empty() {
+                    self.choose(lines);
+                } else {
+                    self.cursor = Cursor {
+                        nodes,
+                        more: lines,
+                        ..Default::default()
+                    };
+                }
                 return Ok(());
             }
             Command::StartArrow | Command::EndArrow => {

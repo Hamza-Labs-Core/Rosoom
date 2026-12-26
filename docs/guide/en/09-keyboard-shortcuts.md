@@ -26,7 +26,10 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Ctrl+K</kbd> | While writing on a shape, make the selected words a link |
 | <kbd>Ctrl+G</kbd> | Group |
 | <kbd>Ctrl+Shift+G</kbd> | Ungroup |
-| <kbd>Ctrl+A</kbd> | Select all |
+| <kbd>Ctrl+A</kbd> | Select all shapes |
+| <kbd>Ctrl+Shift+J</kbd> | Select connected |
+| <kbd>Ctrl+Shift+K</kbd> | Select same kind |
+| <kbd>Ctrl+Shift+N</kbd> | Add next shape in reading order |
 | <kbd>Ctrl+Shift+E</kbd> | Select all connectors |
 | <kbd>Ctrl+Shift+L</kbd> | Lock or unlock the selection |
 | <kbd>Ctrl+Shift+C</kbd>, <kbd>Ctrl+Shift+V</kbd> | Copy the style, paste the style |
