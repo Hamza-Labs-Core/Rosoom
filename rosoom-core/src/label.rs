@@ -171,6 +171,17 @@ impl std::fmt::Display for TooLong {
 }
 impl std::error::Error for TooLong {}
 
+/// The requested text would discard markup that cannot be reconstructed.
+#[derive(Clone, Copy, Debug)]
+pub struct UnsafeEdit;
+
+impl std::fmt::Display for UnsafeEdit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("cannot preserve the structure of this label")
+    }
+}
+impl std::error::Error for UnsafeEdit {}
+
 /// Is there more in the markup than `rich` reads?
 pub(crate) fn is_cut(raw: &str) -> bool {
     !read_all(&mut TextBox::default(), raw, &mut |_| {})
@@ -192,7 +203,7 @@ pub(crate) fn inside(raw: &str) -> Inside {
         if let Seen::Open(name, ..) = s {
             match name {
                 "li" => out.list = true,
-                "td" | "th" => out.table = true,
+                "table" | "td" | "th" => out.table = true,
                 "hr" => out.rule = true,
                 "img" => out.picture = true,
                 _ => {}
@@ -1132,11 +1143,14 @@ fn fits(html: String, text: &str) -> Option<Changed> {
     let mut parsed = TextBox::default();
     let mut numbers = Vec::new();
     let mut cells = false;
-    read_all(&mut parsed, &html, &mut |s| match s {
+    let whole = read_all(&mut parsed, &html, &mut |s| match s {
         Seen::Mark(at) => numbers.push(at),
         Seen::Open("td" | "th", ..) => cells = true,
         _ => {}
     });
+    if !whole {
+        return None;
+    }
     numbers.retain(|at| parsed.text[at.clone()].starts_with(|c: char| c.is_ascii_digit()));
     let end = reads_as(&parsed.text, &numbers, cells, text)?;
     cut(&mut parsed, end);

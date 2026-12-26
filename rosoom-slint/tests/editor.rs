@@ -999,6 +999,32 @@ fn save_keeps_background_tooltip_and_unknown_styles() {
 }
 
 #[test]
+fn an_unsafe_table_edit_is_refused_in_both_languages_before_save() {
+    i_slint_backend_testing::init_no_event_loop();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("cells.drawio");
+    let bytes = br#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="1" vertex="1" value="&lt;table&gt;&lt;tr&gt;&lt;td&gt;&lt;b&gt;To do&lt;/b&gt;&lt;/td&gt;&lt;td&gt;One&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;" style="html=1;"><mxGeometry x="100" y="100" width="140" height="60" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    fs::write(&path, bytes).unwrap();
+    let ui = editor(Some(&path)).unwrap();
+    click(&ui, 140., 130., false);
+    assert_eq!(ui.get_selection().label_holds, 1);
+    for (rtl, hint) in [(false, "one cell"), (true, "خلية")] {
+        speak(rtl);
+        ui.invoke_edit(Field::Label, "To do\nOne".into());
+        assert!(ui.get_error().contains(hint), "{}", ui.get_error());
+        assert_eq!(ui.get_selection().label, "To do One");
+        assert!(!ui.get_dirty() && !ui.get_can_undo());
+    }
+    speak(false);
+    ui.invoke_edit(Field::Label, "To do Two".into());
+    assert!(ui.get_error().is_empty() && ui.get_can_undo());
+    ui.invoke_quick_save(false);
+    assert!(ui.get_save_warning().is_empty());
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("&lt;table") && saved.contains("Two"));
+}
+
+#[test]
 fn only_warn_when_edited_formatting_would_be_lost() {
     i_slint_backend_testing::init_no_event_loop();
     let folder = tempfile::tempdir().unwrap();

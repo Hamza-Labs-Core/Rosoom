@@ -198,6 +198,15 @@ impl Drag {
     }
 }
 
+fn unsafe_label_edit(rtl: bool) -> &'static str {
+    tracing::debug!(reason = "markup_preservation", "label edit refused");
+    if rtl {
+        "تعذّر الحفاظ على تنسيق التسمية. بقيت كما هي. عدّل الكلمات داخل كل خلية على حدة."
+    } else {
+        "This edit would remove formatting. The label is unchanged. In a table, edit one cell at a time."
+    }
+}
+
 fn too_long(rtl: bool) -> &'static str {
     if rtl {
         "هذه التسمية أطول من أن يعدّلها رسوم، فبقيت كما هي."
@@ -2822,7 +2831,7 @@ fn editor_internal(
                         let result:Result<()>=match $state.flush() { Ok(()) => $body, Err(e) => Err(e) };
                         let long=result.as_ref().is_err_and(|e|e.is::<rosoom_core::label::TooLong>());
                         if $state.sync(&$window).is_err()||result.is_err(){
-                            $window.set_error(if long {too_long($window.get_rtl())} else if $window.get_rtl(){"تعذّر تنفيذ العملية. تحقّق من القيم أو اختر اسم ملف جديدًا."}else{"Could not complete the action. Check the values or choose a new filename."}.into());
+                            $window.set_error(if result.as_ref().is_err_and(|e| e.is::<rosoom_core::label::UnsafeEdit>()) {unsafe_label_edit($window.get_rtl())} else if long {too_long($window.get_rtl())} else if $window.get_rtl(){"تعذّر تنفيذ العملية. تحقّق من القيم أو اختر اسم ملف جديدًا."}else{"Could not complete the action. Check the values or choose a new filename."}.into());
                         }
                     }
                 });
@@ -3472,7 +3481,12 @@ fn editor_internal(
             clear_drag(&w);
             if s.sync(&w).is_err() || result.is_err() || refused {
                 w.set_error(
-                    if long {
+                    if result
+                        .as_ref()
+                        .is_err_and(|e| e.is::<rosoom_core::label::UnsafeEdit>())
+                    {
+                        unsafe_label_edit(w.get_rtl())
+                    } else if long {
                         too_long(w.get_rtl())
                     } else if w.get_rtl() {
                         "تعذّر تعديل الرسم"
