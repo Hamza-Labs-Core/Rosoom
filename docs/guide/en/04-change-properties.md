@@ -122,3 +122,11 @@ With two or more shapes selected, the inspector shows **N shapes selected**, **S
 ## When a value is refused
 
 A number that cannot be used shows **Invalid value**. The shape keeps its old value.
+
+## Comments on shapes and pages
+
+Select one shape and press **F8** or choose **Comments**. With no selection you start on **Page**. Switch between **Shape** and **Page** to choose where to post. Enter your name and comment. Press **Ctrl+Enter** to post or **Shift+Enter** for another line. The number beside a shape counts open discussions.
+
+Filter by **All**, **Open** or **Resolved**. Select a message or use **Previous** and **Next**. **Reply** reopens a resolved discussion. **Edit** keeps the original author and UTC creation time. **Resolve** hides the badge when no open discussions remain. **Reopen** brings it back. **Delete thread** removes the first comment and its replies. **Delete reply** removes just that reply. Tab moves between controls. Escape closes the window and discards unposted text. Use Undo or Redo after closing.
+
+Names and messages travel with the file. In draw.io they are custom data, visible in Edit data. Rosoom writes the `rosoomCommentsV1` attribute on the shape’s object or the page root object (cell 0). Its JSON is a list of `[resolved, messages]` pairs. Each message is `[name, UTC timestamp, plain text]`, oldest first. Keep this field intact when editing data. The limit is 16 KiB per shape or page, including JSON. In a Visio (.vsdx) drawing, press F8 to read page and shape comments by shape number.

@@ -4635,6 +4635,7 @@ mod tests {
 
 mod arrange;
 mod caption;
+pub mod comments;
 mod connect;
 mod data;
 mod find;

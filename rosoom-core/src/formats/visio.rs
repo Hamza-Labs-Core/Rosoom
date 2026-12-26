@@ -375,7 +375,7 @@ fn read(d: &mut Document, files: &Package) -> Result<(State, Left)> {
         let part = name.strip_prefix("visio/").unwrap_or("");
         matches!(
             part,
-            "document.xml" | "pages/pages.xml" | "masters/masters.xml"
+            "document.xml" | "comments.xml" | "pages/pages.xml" | "masters/masters.xml"
         ) || part.ends_with(".rels")
     };
     let texts: BTreeMap<&str, String> = files
@@ -447,7 +447,7 @@ fn read(d: &mut Document, files: &Package) -> Result<(State, Left)> {
         none: &none,
         loose: !files.names().any(|name| name == "visio/document.xml"),
     };
-    let state = draw(d, &file, &mut left)?;
+    let state = draw(d, &file, &mut left, docs.get("visio/comments.xml"))?;
     Ok((state, left))
 }
 
@@ -552,7 +552,53 @@ fn page_info<'a>(
     }
 }
 
-fn draw(d: &mut Document, file: &File, left: &mut Left) -> Result<State> {
+type Notes = HashMap<String, Vec<(Option<u32>, crate::edit::comments::Message)>>;
+
+fn read_comments(doc: &Xml) -> Notes {
+    let authors: HashMap<_, _> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("AuthorEntry"))
+        .filter_map(|n| {
+            Some((
+                n.attribute("ID")?,
+                n.attribute("Name").or_else(|| n.attribute("Initials"))?,
+            ))
+        })
+        .collect();
+    let mut notes = Notes::new();
+    // Bound repeated author names independently of the XML input size.
+    let mut room = TEXT_BYTES;
+    for n in doc
+        .descendants()
+        .filter(|n| n.has_tag_name("CommentEntry"))
+        .take(10000)
+    {
+        let Some(page) = n.attribute("PageID") else {
+            continue;
+        };
+        let id = n.attribute("AuthorID").unwrap_or_default();
+        let author = authors.get(id).copied().unwrap_or(id);
+        let date = n.attribute("Date").unwrap_or_default();
+        let body: String = n
+            .children()
+            .filter(|c| c.is_text())
+            .filter_map(|c| c.text())
+            .collect();
+        let Some(left) = room.checked_sub(author.len() + date.len() + body.len() + page.len())
+        else {
+            break;
+        };
+        room = left;
+        notes.entry(page.into()).or_default().push((
+            n.attribute("ShapeID").and_then(|s| s.parse().ok()),
+            (author.into(), date.into(), body),
+        ));
+    }
+    notes
+}
+
+fn draw(d: &mut Document, file: &File, left: &mut Left, comments: Option<&Xml>) -> Result<State> {
+    let mut notes = comments.map(read_comments).unwrap_or_default();
     let (files, pages) = (file.files, file.pages);
     let by_id: HashMap<&str, usize> = (0..pages.len())
         .rev()
@@ -652,6 +698,7 @@ fn draw(d: &mut Document, file: &File, left: &mut Left) -> Result<State> {
             state.name(missing, &info.name);
         }
         let mut out = Page::new(&page.name, page.width as f32, page.height as f32);
+        out.comments = notes.remove(&page.id).unwrap_or_default();
         out.items = std::mem::take(&mut state.items);
         state.shades = 0;
         push_page(d, out)?;
