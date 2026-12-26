@@ -69,12 +69,13 @@ Exporting is not saving. If your diagram had unsaved changes, they are still uns
 5. Choose the printer, copies, paper, margins, sides and color.
 6. Click **Print**, or click **Save as PDF** and choose a name.
 
+For posters, choose **Sheet labels** in English or Arabic and turn on **Cut marks** as needed. The letter names the row from the top and the number counts columns from the left. B2 is the second sheet in the second row. Set **Overlap for gluing** to none or 5, 10, 15 or 20 mm. Trim one edge at the marks and align the repeated strip before gluing. Labels and marks use only the margins, even with margins set to none. They appear in print and saved PDFs only when a drawing spans several sheets.
+
 The PDF keeps the text, so you can search and copy it, in Arabic too. Text inside a picture becomes shapes. The colors are those of the drawing, also when the page on screen is dark.
 
 Limits of printing:
 
 - A page that cannot be drawn is left out of **All pages**, and the window names it.
-- The sheets of a poster have no numbers and no cutting marks.
 - On Windows, each page goes to the printer as a picture of up to 600 dots per inch. A PDF you save keeps the text as text.
 - On macOS and Linux, a print job uses one paper size: that of the first page, or the usual paper of the printer if it does not have that size. A larger page becomes smaller to fit.
 - The PDF has no accessibility tags. A screen reader can read its words, but does not learn what is a shape and what is a line between shapes.
