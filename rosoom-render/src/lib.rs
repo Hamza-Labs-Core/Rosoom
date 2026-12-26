@@ -20,7 +20,7 @@ mod words;
 pub use nosos_text::{FontRegistry, Glyph, Line};
 pub use page::{Drawn, Ink, Pen, Surface, draw_page};
 pub use patch::{Parts, changed_places};
-pub use pdf::export_pdf;
+pub use pdf::{export_pdf, pdf_uri};
 pub use picture::{LONGEST_SIDE, picture, picture_png, picture_region};
 pub use text::LocalText;
 pub use words::page_words;

@@ -49,6 +49,7 @@ impl Default for Desktop {
 
 /// A page and the part of it that has something on it.
 struct Drawing {
+    id: Option<String>,
     page: Arc<Page>,
     area: Box2,
     /// The links of its shapes and words.
@@ -58,7 +59,12 @@ struct Drawing {
 impl Drawing {
     fn new(page: Arc<Page>, area: Box2, mut links: Vec<(Box2, String)>) -> Self {
         links.extend(word_links(&page));
-        Self { page, area, links }
+        Self {
+            id: None,
+            page,
+            area,
+            links,
+        }
     }
 }
 
@@ -90,7 +96,9 @@ impl Paper {
             .map(|index| {
                 let p = &*session.shown_page(index);
                 let page = p.lower_with_frame_ink(Some(options.frame_ink(p))).ok()?;
-                Some(Drawing::new(Arc::new(page), p.picture_bounds(), p.links()))
+                let mut drawing = Drawing::new(Arc::new(page), p.picture_bounds(), p.links());
+                drawing.id = p.diagram_id().map(str::to_owned);
+                Some(drawing)
             })
             .collect();
         let names = session.pages().iter().map(|p| p.name.clone()).collect();
@@ -371,6 +379,86 @@ struct Leaves<'a> {
     error: RefCell<Option<Error>>,
 }
 
+impl Leaves<'_> {
+    // Maktab-Kit only exposes URI actions. Add local destinations to its
+    // finished PDF once selection and retries have fixed the page order.
+    fn add_destinations(&self, bytes: &mut Vec<u8>) -> anyhow::Result<()> {
+        use lopdf::{Document, Object, dictionary};
+        let mut targets = std::collections::HashMap::new();
+        for (index, leaf) in self.leaves.iter().enumerate() {
+            if let Some(id) = self.paper.drawings[leaf.drawing]
+                .as_ref()
+                .and_then(|d| d.id.as_deref())
+            {
+                targets.entry(id).or_insert(index);
+            }
+        }
+        if targets.is_empty() {
+            return Ok(());
+        }
+        let mut document = None;
+        for (index, leaf) in self.leaves.iter().enumerate() {
+            let Some(drawing) = &self.paper.drawings[leaf.drawing] else {
+                continue;
+            };
+            let mut destinations = Vec::new();
+            for (b, link) in &drawing.links {
+                let Some(id) = link
+                    .strip_prefix("data:page/id,")
+                    .filter(|id| !id.is_empty())
+                else {
+                    continue;
+                };
+                let Some(&target) = targets.get(id) else {
+                    continue;
+                };
+                let v = leaf.view;
+                let x = |p: f32| leaf.at.0 + (p - v.x).clamp(0., v.w) * leaf.scale;
+                let y = |p: f32| leaf.size.1 - leaf.at.1 - (p - v.y).clamp(0., v.h) * leaf.scale;
+                let (l, bottom, r, t) = (x(b.x), y(b.y + b.h), x(b.x + b.w), y(b.y));
+                if !(l < r && bottom < t) {
+                    continue;
+                }
+                destinations.push((target, [l, bottom, r, t]));
+            }
+            if destinations.is_empty() {
+                continue;
+            }
+            if document.is_none() {
+                let pdf = Document::load_mem(bytes)?;
+                let ids: Vec<_> = pdf.page_iter().collect();
+                anyhow::ensure!(ids.len() == self.leaves.len(), "unexpected PDF page count");
+                document = Some((pdf, ids));
+            }
+            let (pdf, ids) = document.as_mut().context("missing PDF")?;
+            let annotations = destinations
+                .into_iter()
+                .map(|(target, rect)| {
+                    let annotation = pdf.add_object(dictionary! {
+                        "Type"=>"Annot", "Subtype"=>"Link",
+                        "Rect"=>Object::Array(rect.map(Object::from).to_vec()),
+                        "Border"=>vec![0.into(),0.into(),0.into()],
+                        "Dest"=>vec![ids[target].into(),Object::Name(b"Fit".to_vec())],
+                    });
+                    Object::Reference(annotation)
+                })
+                .collect::<Vec<_>>();
+            let page = pdf.get_dictionary_mut(ids[index])?;
+            if !page.has(b"Annots") {
+                page.set("Annots", Object::Array(annotations));
+            } else {
+                page.get_mut(b"Annots")?.as_array_mut()?.extend(annotations);
+            }
+        }
+        if let Some((mut pdf, ids)) = document {
+            bytes.clear();
+            pdf.save_to(bytes)?;
+            tracing::debug!(sheets = ids.len(), "wrote PDF page links");
+        }
+        Ok(())
+    }
+}
+
 impl Pages for Leaves<'_> {
     fn count(&self) -> usize {
         self.leaves.len()
@@ -395,6 +483,9 @@ impl Pages for Leaves<'_> {
             cancel.is_cancelled()
         });
         for (b, target) in links {
+            let Some(target) = rosoom_render::pdf_uri(target) else {
+                continue;
+            };
             let (x, y) = (b.x.max(v.x), b.y.max(v.y));
             let (w, h) = (
                 (b.x + b.w).min(v.x + v.w) - x,
@@ -497,6 +588,9 @@ impl Source for Paper {
                 missing.extend(failed);
                 continue;
             }
+            pages
+                .add_destinations(&mut printout.pdf)
+                .map_err(|_| Error::Document("could not write PDF page links".into()))?;
             printout.partial |= pages.partial.get() || !missing.is_empty();
             printout.notes.extend(self.left_out(&missing));
             let shown: BTreeSet<usize> = leaves.iter().map(|leaf| leaf.drawing).collect();

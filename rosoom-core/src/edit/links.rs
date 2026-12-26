@@ -31,6 +31,11 @@ pub(crate) fn capture(
 }
 
 impl DiagramPage {
+    /// The original draw.io diagram identifier used by data:page/id links.
+    pub fn diagram_id(&self) -> Option<&str> {
+        self.origin.diagram_id()
+    }
+
     /// Where the shapes with a link are that are shown, and their links.
     pub fn links(&self) -> Vec<(Box2, String)> {
         let links = self.origin.links().filter(|links| !links.is_empty());

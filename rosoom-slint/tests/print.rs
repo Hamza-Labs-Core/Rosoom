@@ -234,13 +234,16 @@ fn an_edited_drawing_keeps_its_links() {
     let cells = shape("a", "https://example.com/shape", 20)
         + &shape("b", "javascript:alert(1)", 160)
         + &shape("c", "file:///C:/secret.txt", 300)
+        + &shape("d", "data:text/html,unsafe", 440)
+        + &shape("e", "mailto:user@example.org", 580)
+        + &shape("f", "http://example.org", 720)
         + words;
     let xml = format!(
         r#"<mxfile><diagram id="p" name="Plan"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
     );
     let mut drawing = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
     let links = drawing.pages()[0].links();
-    assert_eq!(links.len(), 3);
+    assert_eq!(links.len(), 6);
     let first = drawing.pages()[0].nodes[0].bounds;
     assert_eq!(links[0], (first, "https://example.com/shape".to_string()));
     let pdf = |drawing: &DiagramSession| {
@@ -249,14 +252,82 @@ fn an_edited_drawing_keeps_its_links() {
         String::from_utf8_lossy(&job.pdf).into_owned()
     };
     let text = pdf(&drawing);
-    for link in ["https://example.com/shape", "https://example.com/words"] {
+    for link in [
+        "https://example.com/shape",
+        "https://example.com/words",
+        "mailto:user@example.org",
+        "http://example.org",
+    ] {
         assert_eq!(text.matches(link).count(), 1, "{link}");
     }
-    assert!(!text.contains("javascript") && !text.contains("secret"));
+    assert!(
+        !text.contains("javascript") && !text.contains("secret") && !text.contains("data:text")
+    );
     // A shape that is gone has no link.
     let id = drawing.pages()[0].nodes[0].id;
     drawing.delete_nodes(0, &[id]).unwrap();
     assert!(!pdf(&drawing).contains("https://example.com/shape"));
+}
+
+#[test]
+fn page_links_follow_the_selected_poster_sheets() -> anyhow::Result<()> {
+    print::use_fonts()?;
+    let page = |id: &str, target: &str| {
+        format!(
+            r#"<diagram id="{id}" name="{id}"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+        <mxCell id="2" value="التالي" link="data:page/id,{target}" vertex="1" parent="1"><mxGeometry x="-100" y="40" width="1600" height="80" as="geometry"/></mxCell>
+        <mxCell id="3" link="https://example.org" vertex="1" parent="1"><mxGeometry x="-100" y="150" width="1600" height="80" as="geometry"/></mxCell>
+        </root></mxGraphModel></diagram>"#
+        )
+    };
+    let xml = format!("<mxfile>{}{}</mxfile>", page("a", "b"), page("b", "a"));
+    let drawing = DiagramSession::from_drawio(xml.as_bytes())?;
+    let paper = Paper::new(&drawing, 0, "Poster")?;
+    let mut setup = Setup {
+        paper: Sized::A4,
+        ..Setup::default()
+    };
+    setup.options.insert("what", 1);
+    setup.options.insert("sheets", 1);
+    for (selection, targets) in [("", vec![3, 3, 1, 1]), ("2-3", vec![2, 1]), ("1", vec![0])] {
+        setup.pages = selection.into();
+        let job = build(&paper, &setup);
+        let pdf = lopdf::Document::load_mem(&job.pdf)?;
+        let pages = pdf.get_pages();
+        assert_eq!(pages.len(), targets.len());
+        for (i, target) in targets.into_iter().enumerate() {
+            let annotations = pdf.get_page_annotations(pages[&(i as u32 + 1)])?;
+            assert_eq!(annotations.len(), if target == 0 { 1 } else { 2 });
+            assert_eq!(
+                annotations.iter().filter(|a| a.has(b"Dest")).count(),
+                usize::from(target != 0)
+            );
+            let mut spans = Vec::new();
+            for link in annotations {
+                assert_eq!(link.get(b"Subtype")?.as_name()?, b"Link");
+                let rect = link.get(b"Rect")?.as_array()?;
+                let (l, b, r, t) = (
+                    rect[0].as_float()?,
+                    rect[1].as_float()?,
+                    rect[2].as_float()?,
+                    rect[3].as_float()?,
+                );
+                assert!(l >= 0. && l < r && r <= job.sheets[i].0 + 0.01);
+                assert!(b >= 0. && b < t && t <= job.sheets[i].1 + 0.01);
+                if let Ok(dest) = link.get(b"Dest") {
+                    assert_eq!(dest.as_array()?[0].as_reference()?, pages[&target]);
+                } else {
+                    assert_eq!(link.get(b"A")?.as_dict()?.get(b"S")?.as_name()?, b"URI");
+                }
+                spans.push((l, r));
+            }
+            if target != 0 {
+                assert!((spans[0].0 - spans[1].0).abs() < 0.01);
+                assert!((spans[0].1 - spans[1].1).abs() < 0.01);
+            }
+        }
+    }
+    Ok(())
 }
 
 static JOBS: Mutex<Vec<(usize, JobOptions)>> = Mutex::new(vec![]);
