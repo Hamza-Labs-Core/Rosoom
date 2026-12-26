@@ -80,7 +80,7 @@ A shape, a connector, the page and the file can each hold data: names with value
 
 - Choose **Shape**, **Page** or **File** at the top. For a connector the first one is **Connector**, or **Label** when you clicked one of its other labels. It works only with one shape or connector selected.
 - **Add entry** adds a row. <kbd>Enter</kbd> goes from the name to its value and on to the next row. <kbd>Shift+Enter</kbd> begins a new line in a value.
-- **Delete** removes the row.
+- Each delete button gives the row number. For example, **Delete entry 2** removes the second row.
 - Press <kbd>Ctrl+Enter</kbd> or **Apply** to use the changes, or <kbd>Esc</kbd> to leave everything as it was.
 
 A name has letters, digits, `_`, `-` and dots, in English or Arabic, without spaces, and begins with a letter. In the data of the file, a name can also have spaces and other signs, but labels cannot show those names. If a name or a value cannot be used, Rosoom tells you which one and changes nothing.

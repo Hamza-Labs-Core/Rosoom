@@ -235,7 +235,7 @@ fn data_is_changed_added_and_removed_with_the_keys() {
 
     // Escape leaves everything as it was.
     hand.open("m");
-    hand.press("Delete");
+    hand.press("Delete entry 2");
     assert_eq!(hand.rows(), old[..1]);
     // The keys go on with the row that is left.
     hand.with(&[Key::Control], "a");
@@ -267,7 +267,7 @@ fn data_works_in_arabic_for_the_shape_the_page_and_the_file() {
 
     hand.press("الملف");
     assert_eq!(hand.rows(), pairs(&[("client", "Acme"), ("year", "2027")]));
-    hand.press("حذف");
+    hand.press("حذف البيان 2");
     hand.press("تطبيق");
     assert!(!hand.0.get_data_open(), "{}", hand.0.get_data_problem());
 
@@ -282,6 +282,20 @@ fn data_works_in_arabic_for_the_shape_the_page_and_the_file() {
     hand.with(&[Key::Control], "z");
     assert!(!hand.0.get_dirty());
     hand.open("ة");
+}
+
+#[test]
+fn delete_buttons_identify_the_row_even_before_it_has_a_name() {
+    let hand = Hand::new(false);
+    hand.click(RED);
+    hand.open("m");
+    hand.press("Add entry");
+    hand.press("Delete entry 1");
+    assert_eq!(hand.rows(), pairs(&[("note", "two\nlines"), ("", "")]));
+    hand.press("Delete entry 2");
+    assert_eq!(hand.rows(), pairs(&[("note", "two\nlines")]));
+    hand.key(Key::Escape);
+    assert!(!hand.0.get_dirty());
 }
 
 #[test]
@@ -349,7 +363,7 @@ fn a_locked_shape_shows_its_data_and_keeps_it() {
     // The keys, the buttons and the switch leave it as it is.
     hand.write("x");
     hand.press("Add entry");
-    hand.press("Delete");
+    hand.press("Delete entry 2");
     assert_eq!(hand.rows(), old);
     // The page can still be changed.
     hand.press("Page");

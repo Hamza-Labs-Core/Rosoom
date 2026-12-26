@@ -3813,7 +3813,8 @@ export component EditorWindow inherits Window {
                                             entered => { if i + 1 < root.data-rows.length { root.data-go = i + 1; } else { root.add-data(); } }
                                         }
                                         IconButton { x:root.rtl ? 0px : parent.width - self.width; y:2px; size:28px;
-                                            icon:EditIcons.delete; text:root.rtl ? "حذف" : "Delete"; accessible-role:button; accessible-description:entry.name;
+                                            icon:EditIcons.delete; text:(root.rtl ? "حذف البيان " : "Delete entry ") + (i + 1);
+                                            accessible-role:button; accessible-description:entry.name;
                                             enabled:!root.data-frozen;
                                             clicked => {
                                                 let row = i;

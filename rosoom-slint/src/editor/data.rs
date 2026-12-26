@@ -172,6 +172,7 @@ impl Editor {
 
     pub(super) fn copy_data(&self) {
         if let Some(entries) = self.copyable() {
+            tracing::debug!(count = entries.len(), "copied data");
             COPIED.set(entries);
         }
     }
@@ -187,6 +188,7 @@ impl Editor {
             }
         };
         let done = self.session.paste_data(self.page, &cells, &entries);
+        tracing::debug!(targets = cells.len(), accepted = done.is_ok(), "paste data");
         if let Err(error) = &done
             && let Some(bad) = error.downcast_ref::<BadData>()
         {
@@ -211,6 +213,7 @@ impl Editor {
         let kind = cell.as_ref().map_or(0, |(_, kind)| *kind);
         let data = cell.map(|(data, _)| data).unwrap_or_default();
         let file = self.session.file_data();
+        tracing::debug!(kind, locked = locked.is_some(), "opened data editor");
         ui.set_data_kind(kind);
         ui.set_data_locked(locked.is_some());
         ui.set_data_fills(data.fills);
@@ -249,9 +252,15 @@ impl Editor {
         };
         let before = self.session.clone();
         let done = self.session.set_data(page, change.clone());
-        let Err(error) = done.and_then(|_| self.sync(ui)) else {
+        let Err(error) = done.and_then(|changed| {
+            self.sync(ui)?;
+            tracing::debug!(changed, "applied data");
+            Ok(())
+        }) else {
             return Ok(());
         };
+        // Only the validation category is safe to log, never the underlying error.
+        tracing::debug!(reason = ?error.downcast_ref::<BadData>(), "data not applied");
         self.session = before;
         let _ = self.sync(ui);
         let rtl = ui.get_rtl();

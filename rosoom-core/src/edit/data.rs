@@ -44,7 +44,7 @@ pub struct DataChange {
 }
 
 /// Why a list of names and values cannot be used.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum BadData {
     /// A name is empty, or has a sign that no file can hold there.
     Name(String),
@@ -60,6 +60,23 @@ pub enum BadData {
     TooManyParts,
     /// The file has values that cannot be read, so that they would be lost.
     Unreadable,
+}
+
+// The editor can name the offending field by matching the variant. Neither
+// display nor debug formatting should send a document's field names to logs.
+impl std::fmt::Debug for BadData {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Name(_) => "Name",
+            Self::Reserved(_) => "Reserved",
+            Self::Twice(_) => "Twice",
+            Self::Value(_) => "Value",
+            Self::TooMany => "TooMany",
+            Self::TooLarge => "TooLarge",
+            Self::TooManyParts => "TooManyParts",
+            Self::Unreadable => "Unreadable",
+        })
+    }
 }
 
 impl std::fmt::Display for BadData {
