@@ -397,6 +397,7 @@ fn a_table_works_with_the_keys_alone() {
     assert_eq!(hand.rows()[2], "FK|created_at|date");
     // Enter opens the cell with its words.
     hand.key(Key::Return);
+    assert!(hand.0.get_typing_open());
     assert_eq!(hand.0.get_typing_text(), "FK");
     hand.key(Key::Return);
     hand.with_control(Key::Return);
@@ -537,4 +538,119 @@ fn the_arrow_of_a_row_offers_a_shape_and_copies_nothing() {
     assert_eq!(from, row, "the line starts at the row");
     hand.0.invoke_command(Command::Undo);
     assert_eq!((hand.0.get_nodes(), hand.0.get_edges()), (nodes, 0));
+}
+
+fn grouped_navigation(keys: bool, list: bool, rtl: bool) {
+    thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
+    BACKEND.with(|()| ());
+    let (style, rows) = if list {
+        (
+            "childLayout=stackLayout;horizontalStack=0;",
+            r#"
+        <mxCell id="r" value="اسم" vertex="1" parent="t"><mxGeometry y="30" width="200" height="40" as="geometry"/></mxCell>"#,
+        )
+    } else {
+        (
+            "shape=table;childLayout=tableLayout;",
+            r#"
+        <mxCell id="r" style="shape=tableRow;" vertex="1" parent="t"><mxGeometry y="30" width="200" height="40" as="geometry"/></mxCell>
+        <mxCell id="a" value="A" vertex="1" parent="r"><mxGeometry width="100" height="40" as="geometry"/></mxCell>
+        <mxCell id="b" value="اسم" vertex="1" parent="r"><mxGeometry x="100" width="100" height="40" as="geometry"/></mxCell>"#,
+        )
+    };
+    let xml = format!(
+        r#"<mxGraphModel pageWidth="800" pageHeight="600"><root>
+        <mxCell id="0"/><mxCell id="1" parent="0"/>
+        <mxCell id="g" style="group;" vertex="1" parent="1"><mxGeometry x="100" y="100" width="300" height="170" as="geometry"/></mxCell>
+        <mxCell id="h" style="group;" vertex="1" parent="g"><mxGeometry width="250" height="120" as="geometry"/></mxCell>
+        <mxCell id="t" value="T" style="{style}startSize=30;" vertex="1" parent="h"><mxGeometry width="200" height="70" as="geometry"/></mxCell>
+        {rows}</root></mxGraphModel>"#
+    );
+    let path = std::env::temp_dir().join(format!(
+        "rosoom-group-{}-{keys}-{list}-{rtl}.drawio",
+        std::process::id()
+    ));
+    std::fs::write(&path, xml).unwrap();
+    let hand = Hand(editor(Some(&path)).unwrap());
+    std::fs::remove_file(path).unwrap();
+    hand.0.set_rtl(rtl);
+    hand.0.show().unwrap();
+    hand.0.window().set_size(LogicalSize::new(1360., 840.));
+    let at = (if rtl { 250. } else { 150. }, 150.);
+    let group = if rtl {
+        "شكل شكل بلا تسمية"
+    } else {
+        "Shape unlabeled shape"
+    };
+    let mut steps = vec![
+        (0, group),
+        (0, group),
+        (
+            1,
+            if rtl {
+                "جدول «T»، عدد الصفوف: 1"
+            } else {
+                "Table «T», rows: 1"
+            },
+        ),
+    ];
+    if list {
+        steps.push((
+            2,
+            if rtl {
+                "الصف 1 من 1 «اسم»"
+            } else {
+                "Row 1 of 1 «اسم»"
+            },
+        ));
+    } else if rtl {
+        steps.extend([(2, "الصف 1 من 1 «A اسم»"), (3, "الصف 1، العمود 1 «اسم»")]);
+    } else {
+        steps.extend([(2, "Row 1 of 1 «A اسم»"), (3, "Row 1, column 1 «A»")]);
+    }
+    let check = |(kind, said)| {
+        let selection = hand.0.get_selection();
+        assert_eq!(selection.has_group, kind == 0);
+        assert_eq!(selection.table, kind);
+        assert_eq!(hand.said(), said);
+    };
+    for (i, &step) in steps.iter().enumerate() {
+        if keys {
+            hand.key(if i == 0 { Key::RightArrow } else { Key::Return });
+        } else {
+            hand.click(at);
+        }
+        check(step);
+    }
+    hand.key(Key::Return);
+    assert!(hand.0.get_typing_open());
+    assert_eq!(
+        hand.0.get_typing_text(),
+        if list || rtl { "اسم" } else { "A" }
+    );
+    for &step in steps.iter().rev() {
+        hand.key(Key::Escape);
+        assert!(!hand.0.get_typing_open());
+        check(step);
+    }
+    hand.key(Key::Escape);
+    assert!(!hand.0.get_selection().node);
+}
+
+#[test]
+fn clicks_enter_grouped_tables_and_lists_one_level_at_a_time() {
+    for rtl in [false, true] {
+        for list in [false, true] {
+            grouped_navigation(false, list, rtl);
+        }
+    }
+}
+
+#[test]
+fn enter_and_escape_walk_grouped_tables_and_lists() {
+    for rtl in [false, true] {
+        for list in [false, true] {
+            grouped_navigation(true, list, rtl);
+        }
+    }
 }

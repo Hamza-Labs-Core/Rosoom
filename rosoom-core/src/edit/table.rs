@@ -239,6 +239,12 @@ impl DiagramPage {
         }
     }
 
+    /// Visible tables and lists in page order, excluding pools.
+    pub fn visible_tables(&self) -> impl Iterator<Item = &DiagramNode> {
+        self.visible_nodes()
+            .filter(|n| self.holds(n) != Holds::Loose)
+    }
+
     /// The table or list a shape belongs to.
     pub fn table_part(&self, id: u64) -> Option<TablePart> {
         let n = self.node(id)?;
