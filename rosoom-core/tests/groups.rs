@@ -884,6 +884,11 @@ fn a_file_that_is_refused_says_why() {
         ),
         (Refusal::SameId, shape("a", "1", "") + &shape("a", "1", "")),
         (Refusal::NoEnd, line(r#" source="gone""#)),
+        (
+            Refusal::OnConnector,
+            line("") + &shape("badge", "line", "") + &shape("inner", "badge", "")
+                + &line(r#" source="inner""#).replace("line", "second"),
+        ),
         (Refusal::BareEnd, bare("bare", "1", "") + &line(r#" source="bare""#)),
         (
             Refusal::BareLabel,

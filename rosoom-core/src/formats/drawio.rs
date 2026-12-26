@@ -2542,7 +2542,6 @@ fn editable_groups(
                     ensure!(matches!(id, "0" | "1"), "missing parent");
                     return Ok((x, y, 0));
                 };
-                ensure!(field(p, "edge") != Some("1"), Refusal::OnConnector);
                 if field(p, "vertex") == Some("1") {
                     let geom = p
                         .children()
@@ -2948,6 +2947,11 @@ fn editable_groups(
             let endpoint = |key: &str, terminal: &str, x: &str, y: &str| -> Result<_> {
                 if let Some(id) = field(c, key) {
                     let &(node, b) = ids.get(id).with_context(|| {
+                        // A decoration retained in the source has no editable
+                        // bounds where another connector could terminate.
+                        if indexed.get(id).is_some_and(|end| attached(*end).is_some()) {
+                            return Refusal::OnConnector;
+                        }
                         let raw = indexed.get(id).and_then(|end| field(*end, "style"));
                         match raw.map(crate::shapes::key) {
                             Some("group") => Refusal::BareEnd,
