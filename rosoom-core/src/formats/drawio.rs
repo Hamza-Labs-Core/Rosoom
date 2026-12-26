@@ -73,7 +73,10 @@ pub(super) fn load_cached(
 ) -> Result<()> {
     let mut images = crate::embedded::Budget::default();
     let vars = crate::placeholders::file_vars(root);
-    let count = root.children().filter(|n| tag(*n) == "diagram").count();
+    let count = root
+        .children()
+        .filter(|n| crate::preserve::is_page(*n))
+        .count();
     let mut number = 0;
     visit_models(root, &USUAL, |m, name| {
         number += 1;
@@ -92,11 +95,17 @@ fn visit_models(
     }
     ensure!(tag(root) == "mxfile", "expected mxfile");
     let mut total = 0;
-    for (index, n) in root.children().filter(|n| tag(*n) == "diagram").enumerate() {
+    for (index, n) in root
+        .children()
+        .filter(|n| crate::preserve::is_page(*n))
+        .enumerate()
+    {
         ensure!(index < 64, Refusal::Large);
 
-        let name = field(n, "name").unwrap_or("Diagram");
-        if let Some(m) = n.first_element_child() {
+        let name = n.attribute("name").unwrap_or("Diagram");
+        if let Some(m) = n.children().find(|c| {
+            c.has_tag_name("mxGraphModel") && c.tag_name().namespace() == n.tag_name().namespace()
+        }) {
             total += m.range().len();
             ensure!(total <= room.file, Refusal::Large);
             visit(m, name)?
@@ -2428,10 +2437,11 @@ fn editable_groups(
     let mut remaining = room.scene;
     let mut spare_text = room.text;
     let doc = document_xml(std::str::from_utf8(bytes)?, room)?;
+    let namespaces = crate::preserve::file_namespaces(doc.root_element());
     let mut diagrams = doc
         .root_element()
         .children()
-        .filter(|n| tag(*n) == "diagram");
+        .filter(|n| crate::preserve::is_page(*n));
     let mut pages = Vec::new();
     let mut next_id = 2;
     visit_models(doc.root_element(), room, |m, name| {
@@ -3123,9 +3133,10 @@ fn editable_groups(
         page.origin = crate::preserve::Origin::capture(
             m,
             diagrams.next(),
+            namespaces.clone(),
             crate::write::canonical_page(&page, pages.len(), false)?,
             keys,
-        );
+        )?;
         pages.push(page);
         Ok(())
     })

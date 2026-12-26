@@ -89,7 +89,7 @@ fn document_xml<'a>(s: &'a str, room: &Room) -> Result<Xml<'a>> {
     let compressed: usize = d
         .root_element()
         .children()
-        .filter(|n| tag(*n) == "diagram" && n.first_element_child().is_none())
+        .filter(|n| crate::preserve::is_page(*n) && n.first_element_child().is_none())
         .filter_map(|n| n.text())
         .map(str::len)
         .sum();

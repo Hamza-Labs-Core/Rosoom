@@ -245,6 +245,8 @@ impl Editor {
         };
         let file = self.session.file_data();
         let file = file.map(|old| entries(&ui.get_data_file(), &old));
+        // File data can contain private names and values. Trace only the count.
+        let file_entries = file.as_ref().map(Vec::len);
         let change = DataChange {
             cell,
             page: Some(own),
@@ -254,7 +256,7 @@ impl Editor {
         let done = self.session.set_data(page, change.clone());
         let Err(error) = done.and_then(|changed| {
             self.sync(ui)?;
-            tracing::debug!(changed, "applied data");
+            tracing::debug!(changed, ?file_entries, "applied data");
             Ok(())
         }) else {
             return Ok(());

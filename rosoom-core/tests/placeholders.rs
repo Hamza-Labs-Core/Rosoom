@@ -140,3 +140,82 @@ fn a_label_that_is_written_shows_its_names() {
     assert_eq!(shown.nodes[1].label, SHOWN[1]);
     assert!(s.has_values(0, ids[0]) && !s.has_values(0, ids[3]));
 }
+
+#[test]
+fn file_and_page_extensions_survive_label_and_variable_edits() {
+    use rosoom_core::edit::DataChange;
+    let settings = r#"grid="0" gridSize="15" page="1" pageScale="0.75" math="1" shadow="1" theme="dark" f:custom="keep""#;
+    let xml = format!(
+        r#"<mxfile xmlns:f="urn:file" host="old" locked="true" vars='{{"project":"ألف A"}}' printScale="2" theme="light">
+<diagram xmlns:p="urn:page" p:name="extra" name="One" id="one"><p:before/><mxGraphModel {settings}><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<object id="a" label="%project%" placeholders="1" p:tag="ع"><mxCell vertex="1" parent="1"><mxGeometry width="120" height="40" as="geometry"/></mxCell></object></root></mxGraphModel><p:after/></diagram>
+<f:diagram value="extension"/>
+<diagram name="Two" id="two"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel></diagram></mxfile>"#
+    );
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert_eq!(s.pages().len(), 2);
+    assert_eq!(s.pages()[0].name, "One");
+    assert_eq!(s.shown_page(0).nodes[0].label, "ألف A");
+    let id = s.pages()[0].nodes[0].id;
+    s.set_node_label(0, id, "ID %project%", None).unwrap();
+    let change = DataChange {
+        cell: None,
+        page: None,
+        file: Some(vec![("project".into(), "ب & B".into())]),
+    };
+    assert!(s.set_data(0, change).unwrap());
+    assert!(s.undo());
+    assert_eq!(s.shown_page(0).nodes[0].label, "ID ألف A");
+    assert!(s.redo());
+    for _ in 0..2 {
+        let saved = write_drawio(&s).unwrap();
+        for part in [
+            settings,
+            r#"host="Rosoom""#,
+            r#"printScale="2" theme="light""#,
+            r#"p:name="extra""#,
+            r#"p:tag="ع""#,
+            "ID %project%",
+            "<p:before/>",
+            "<p:after/>",
+            "<f:diagram",
+        ] {
+            assert_eq!(saved.matches(part).count(), 1, "{part}");
+        }
+        let at = |part: &str| saved.find(part).unwrap();
+        assert!(at("<p:before") < at("<mxGraphModel") && at("</mxGraphModel>") < at("<p:after"));
+        assert!(at("</diagram>") < at("<f:diagram") && at("<f:diagram") < at("id=\"two\""));
+        s = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+        assert!(s.locked());
+        assert_eq!(s.shown_page(0).nodes[0].label, "ID ب & B");
+        assert!(write_svg(&s, 0).unwrap().contains("ب &amp; B"));
+    }
+}
+
+#[test]
+fn namespace_declarations_can_contain_a_closing_angle_bracket() {
+    let xml = file().replacen("><diagram", " xmlns:x=\"urn:x>y\"><diagram", 1);
+    let s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let saved = write_drawio(&s).unwrap();
+    assert!(saved.contains(r#"xmlns:x="urn:x>y""#));
+}
+
+#[test]
+fn changing_page_count_keeps_each_extension_once() {
+    let xml = file()
+        .replace("</diagram><diagram", "</diagram><middle/><diagram")
+        .replace("</mxfile>", "<last/></mxfile>");
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    s.delete_page(1).unwrap();
+    let check = |s: &DiagramSession| {
+        let saved = write_drawio(s).unwrap();
+        for part in ["<middle/>", "<last/>"] {
+            assert_eq!(saved.matches(part).count(), 1);
+        }
+        assert!(saved.rfind("</diagram>").unwrap() < saved.find("<last/>").unwrap());
+    };
+    check(&s);
+    assert!(s.undo());
+    s.add_page("Third", 800., 600.).unwrap();
+    check(&s);
+}

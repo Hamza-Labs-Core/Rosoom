@@ -32,8 +32,7 @@ struct Wrapping {
     above: String,
     /// The opening tag, naming Rosoom.
     open: String,
-    before: String,
-    after: String,
+    gaps: Vec<String>,
     vars: crate::placeholders::Vars,
     locked: bool,
     below: String,
@@ -57,23 +56,17 @@ impl Around {
         let mut edits = vec![];
         attribute(&mut edits, root, "host", Some("Rosoom"));
         let whole = raw(root);
-        // A quoted value may hold `>`, so look for it after the last value.
-        let values = root
-            .attributes()
-            .map(|a| a.range().end - root.range().start)
-            .max()
-            .unwrap_or(0);
-        let end = values + whole[values..].find('>').context("missing first line")? + 1;
+        let end = opening_end(whole)?;
         for (range, _) in &mut edits {
             range.start -= root.range().start;
             range.end -= root.range().start;
         }
-        let (mut before, mut after, mut pages) = (String::new(), String::new(), false);
+        let mut gaps = vec![String::new()];
         for child in root.children() {
-            if child.has_tag_name("diagram") {
-                pages = true;
+            if is_page(child) {
+                gaps.push(String::new());
             } else if !child.is_text() {
-                let part = if pages { &mut after } else { &mut before };
+                let part = gaps.last_mut().unwrap();
                 part.push_str("  ");
                 part.push_str(raw(child));
                 part.push('\n');
@@ -92,8 +85,7 @@ impl Around {
         Ok(Self(Some(Arc::new(Wrapping {
             above,
             open: apply(&whole[..end], edits)?,
-            before,
-            after,
+            gaps,
             vars: crate::placeholders::file_vars(root),
             locked: matches!(root.attribute("locked"), Some("1" | "true")),
             below,
@@ -132,13 +124,27 @@ impl Around {
         out.push_str(&around.above);
         out.push_str(&apply(&around.open, edits)?);
         out.push('\n');
-        out.push_str(&around.before);
+        out.push_str(&around.gaps[0]);
         Ok(())
     }
 
-    pub(crate) fn close(&self, out: &mut String) {
+    /// Keep extensions between pages. Collect leftover gaps at the end
+    /// when pages are deleted, and keep trailing elements after added pages.
+    pub(crate) fn between(&self, index: usize, out: &mut String) {
+        if let Some(around) = &self.0
+            && index > 0
+            && index + 1 < around.gaps.len()
+        {
+            out.push_str(&around.gaps[index]);
+        }
+    }
+
+    pub(crate) fn close(&self, pages: usize, out: &mut String) {
         if let Some(around) = &self.0 {
-            out.push_str(&around.after);
+            let first = pages.min(around.gaps.len() - 1).max(1);
+            for gap in &around.gaps[first..] {
+                out.push_str(gap);
+            }
         }
         out.push_str("</mxfile>\n");
         if let Some(around) = &self.0 {
@@ -150,7 +156,9 @@ impl Around {
 #[derive(Debug)]
 struct Source {
     /// What stands beside the diagram inside its page.
+    preceding: String,
     beside: String,
+    namespaces: Arc<str>,
     kin: Option<crate::placeholders::Kin>,
     links: HashMap<String, String>,
     model: String,
@@ -192,6 +200,43 @@ fn attribute(changes: &mut Edits, node: Node, key: &str, value: Option<&str>) {
         changes.push((pos..pos, format!(" {key}=\"{encoded}\"")));
     }
 }
+pub(crate) fn is_page(node: Node) -> bool {
+    node.has_tag_name("diagram")
+        && node
+            .parent_element()
+            .is_some_and(|p| p.tag_name().namespace() == node.tag_name().namespace())
+}
+
+/// Namespace declarations are absent from Node::attributes(). A quoted '>'
+/// in a declaration must not truncate the opening tag.
+pub(crate) fn opening_end(xml: &str) -> Result<usize> {
+    let mut quote = None;
+    for (i, byte) in xml.bytes().enumerate() {
+        match (quote, byte) {
+            (None, b'>') => return Ok(i + 1),
+            (None, b'\'' | b'"') => quote = Some(byte),
+            (Some(q), b) if q == b => quote = None,
+            _ => {}
+        }
+    }
+    anyhow::bail!("missing opening tag")
+}
+
+/// Share file namespace bindings across pages, even for a large namespace URI.
+pub(crate) fn file_namespaces(root: Node) -> Arc<str> {
+    let mut attrs = String::new();
+    for ns in root.namespaces() {
+        if let Some(prefix) = ns.name() {
+            attrs.push_str(" xmlns:");
+            attrs.push_str(prefix);
+            attrs.push_str("=\"");
+            escape_xml_attr(ns.uri(), &mut attrs);
+            attrs.push('"');
+        }
+    }
+    attrs.into()
+}
+
 fn raw<'a>(node: Node<'_, 'a>) -> &'a str {
     &node.document().input_text()[node.range()]
 }
@@ -572,13 +617,14 @@ impl Origin {
         let Some(source) = self.0.as_ref() else {
             return HashMap::new();
         };
-        let Ok(doc) = Document::parse(&source.model) else {
+        let (xml, base) = source.scoped_model();
+        let Ok(doc) = Document::parse(&xml) else {
             return HashMap::new();
         };
         doc.descendants()
             .filter(|n| n.has_tag_name("mxCell"))
             .filter_map(|cell| {
-                let key = source.keys.get(&cell.range().start)?;
+                let key = source.keys.get(&(cell.range().start - base))?;
                 let id = key.strip_prefix('n')?.parse().ok()?;
                 let style = cell.attribute("style").unwrap_or_default();
                 wanted(id).then(|| (id, style.to_owned()))
@@ -588,24 +634,37 @@ impl Origin {
     pub(crate) fn capture(
         model: Node,
         diagram: Option<Node>,
+        namespaces: Arc<str>,
         before: String,
         keys: HashMap<usize, String>,
-    ) -> Self {
+    ) -> Result<Self> {
         let mut attrs = String::new();
+        let (mut preceding, mut beside) = (String::new(), String::new());
         if let Some(page) = diagram {
-            for a in page.attributes().filter(|a| a.name() != "name") {
-                attrs.push(' ');
-                attrs.push_str(&page.document().input_text()[a.range()]);
+            let xml = raw(page);
+            let end = opening_end(xml)? - 1;
+            let start = xml[..end].find(char::is_whitespace).unwrap_or(end);
+            if let Some(name) = page.attribute_node("name") {
+                let base = page.range().start;
+                attrs.push_str(xml[start..name.range().start - base].trim_end());
+                attrs.push_str(&xml[name.range().end - base..end]);
+            } else {
+                attrs.push_str(&xml[start..end]);
+            }
+            let mut part = &mut preceding;
+            for child in page.children() {
+                if child == model {
+                    part = &mut beside;
+                } else if !child.is_text() {
+                    part.push_str(raw(child));
+                    part.push('\n');
+                }
             }
         }
-        let beside = diagram
-            .into_iter()
-            .flat_map(|page| page.children())
-            .filter(|n| *n != model && !n.is_text())
-            .map(|n| format!("\n{}", raw(n)))
-            .collect();
-        Self(Some(Arc::new(Source {
+        Ok(Self(Some(Arc::new(Source {
+            preceding,
             beside,
+            namespaces,
             kin: crate::placeholders::Kin::capture(model, |cell| {
                 keys.get(&(cell.range().start - model.range().start))
             }),
@@ -633,7 +692,7 @@ impl Origin {
                 .filter_map(|k| k.strip_prefix('n')?.parse().ok())
                 .collect(),
             keys,
-        })))
+        }))))
     }
 
     pub(crate) fn is_some(&self) -> bool {
@@ -664,10 +723,14 @@ impl Origin {
             out,
         );
         out.push_str("\">\n");
+        out.push_str(&source.preceding);
         if source.before == generated {
             out.push_str(&source.model);
         } else {
             out.push_str(&source.overlay(&current)?);
+        }
+        if !source.beside.is_empty() {
+            out.push('\n');
         }
         out.push_str(&source.beside);
         out.push_str("\n  </diagram>\n");
@@ -675,10 +738,24 @@ impl Origin {
     }
 }
 impl Source {
+    /// A detached graph needs both ancestors' namespace bindings. Keep
+    /// cell offsets relative to the graph and never emit these parents.
+    fn scoped_model(&self) -> (std::borrow::Cow<'_, str>, usize) {
+        if self.namespaces.is_empty() && !self.diagram_attrs.contains("xmlns:") {
+            return (self.model.as_str().into(), 0);
+        }
+        let mut xml = format!("<mxfile{}><diagram{}>", self.namespaces, self.diagram_attrs);
+        let base = xml.len();
+        xml.push_str(&self.model);
+        xml.push_str("</diagram></mxfile>");
+        (xml.into(), base)
+    }
+
     fn overlay(&self, current: &Document) -> Result<String> {
-        let orig = Document::parse(&self.model)?;
+        let (scoped, base) = self.scoped_model();
+        let orig = Document::parse(&scoped)?;
         let before = Document::parse(&self.before)?;
-        let root = orig.root_element();
+        let root = model(&orig);
         let mut changes = vec![];
         fn model<'a>(d: &'a Document<'a>) -> Node<'a, 'a> {
             d.descendants()
@@ -700,7 +777,7 @@ impl Source {
             if let Some(id) = id {
                 used.insert(id.to_string());
             }
-            if let Some(k) = self.keys.get(&c.range().start) {
+            if let Some(k) = self.keys.get(&(c.range().start - base)) {
                 if let Some(id) = id {
                     ids.insert(k.as_str(), id.to_string());
                 }
@@ -734,14 +811,14 @@ impl Source {
         // A skipped group has no editor node to delete. Remove its wrapper
         // when the editable container holding it was deleted with its contents.
         for &c in cells.values().filter(|c| {
-            c.attribute("vertex") == Some("1") && !self.keys.contains_key(&c.range().start)
+            c.attribute("vertex") == Some("1") && !self.keys.contains_key(&(c.range().start - base))
         }) {
             let mut cursor = c;
             for _ in 0..64 {
                 let Some(&parent) = cursor.attribute("parent").and_then(|id| cells.get(id)) else {
                     break;
                 };
-                if let Some(k) = self.keys.get(&parent.range().start) {
+                if let Some(k) = self.keys.get(&(parent.range().start - base)) {
                     if !new.contains_key(k.as_str()) {
                         changes.push((container(c).range(), String::new()));
                     }
@@ -757,7 +834,7 @@ impl Source {
             let mut next = c.attribute("parent").and_then(|id| cells.get(id)).copied();
             for _ in 0..64 {
                 let Some(parent) = next else { break };
-                if self.keys.contains_key(&parent.range().start)
+                if self.keys.contains_key(&(parent.range().start - base))
                     || parent.attribute("vertex") != Some("1")
                 {
                     break;
@@ -833,10 +910,17 @@ impl Source {
                 .unwrap_or(root),
             &added,
         )?;
-        let xml = apply(&self.model, changes)?;
+        let xml = apply(&scoped, changes)?;
+        let unscoped = |mut xml: String| {
+            if base != 0 {
+                xml.truncate(xml.len() - "</diagram></mxfile>".len());
+                xml.drain(..base);
+            }
+            xml
+        };
         let (was, now) = (places(&before), places(current));
         if was == now {
-            return Ok(xml);
+            return Ok(unscoped(xml));
         }
         // Labels go with their connector, not with the order of shapes.
         let shapes = |cells: &[Place]| -> Vec<String> {
@@ -859,7 +943,7 @@ impl Source {
             .filter_map(|id| ids.get(id))
             .map(String::as_str)
             .collect();
-        raise_lines(xml, &lines)
+        raise_lines(xml, &lines).map(unscoped)
     }
 }
 

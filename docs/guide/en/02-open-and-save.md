@@ -119,3 +119,9 @@ Rosoom deletes the copy when you save, or when you choose **Discard changes**. T
 A drawing that opens view only cannot be saved or exported. To edit it, open it in draw.io, if draw.io can open it, and save it as `.drawio`.
 
 A draw.io file can also be marked as locked. The line at the top then says: “This file is locked for reading.” Choose **Edit** on the toolbar and confirm to edit it. The file stays locked after you save.
+
+## File variables and settings
+
+To change a value on every page, select a shape, press <kbd>Ctrl+M</kbd> and choose **File**. Add `project` with the value `مشروع A` and press <kbd>Ctrl+Enter</kbd>. Labels with **Show values in the label** turned on show that value wherever you wrote `%project%`, unless a closer value takes precedence. Exports show the value. The draw.io file keeps the placeholder. Undo and Redo apply to the whole change.
+
+Saving also keeps the print scale, embedded font settings, grid, page settings, math, shadows, theme and custom extensions for draw.io. Some settings only take effect when you reopen the file in draw.io.
