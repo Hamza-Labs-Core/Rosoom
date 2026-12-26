@@ -2193,8 +2193,13 @@ fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path, edit: bool) ->
         Ok(doc) if !doc.pages.is_empty() => (doc.pages, doc.unshown),
         _ => return Err(error),
     };
-    let cause = format!("{error:#}");
-    tracing::warn!(error = %cause, "the editor cannot take this drawing; showing it");
+    // Parser errors can quote the document. Only record counts for view-only imports.
+    tracing::debug!(
+        pages = pages.len(),
+        unshown = unshown.len(),
+        locked,
+        "opened view-only drawing"
+    );
     let pages = pages.into_iter().enumerate().map(|(at, page)| {
         let parts: Vec<_> = unshown.iter().filter(|part| part.page == at).collect();
         Viewed {

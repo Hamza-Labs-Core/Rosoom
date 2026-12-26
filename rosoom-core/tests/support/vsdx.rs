@@ -76,6 +76,8 @@ pub fn relations(list: &[(&str, &str)]) -> String {
 pub struct Drawing {
     pages: Vec<(String, String, String)>,
     masters: Vec<(u32, String)>,
+    /// Document colors and font names.
+    pub resources: String,
     /// The style sheets.
     pub styles: String,
     /// The part of the theme.
@@ -103,8 +105,8 @@ impl Drawing {
         let mut parts: Vec<(String, Vec<u8>)> = vec![(
             "visio/document.xml".into(),
             format!(
-                "<VisioDocument {head}><StyleSheets>{}</StyleSheets></VisioDocument>",
-                self.styles
+                "<VisioDocument {head}>{}<StyleSheets>{}</StyleSheets></VisioDocument>",
+                self.resources, self.styles
             )
             .into(),
         )];

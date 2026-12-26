@@ -109,6 +109,29 @@ fn outlines_look_like_the_same_ones_in_an_svg() {
     assert!(off < 60, "{off} values differ");
 }
 
+#[test]
+fn caps_reach_the_expected_pixels_at_the_end_of_a_visio_line() {
+    // At 96 dpi the line begins at (96, 96) and the pen is 24 pixels wide.
+    for (cap, center, corner) in [(0, true, false), (1, false, false), (2, true, true)] {
+        let xml = format!(
+            "<PageContents><Shapes><Shape ID='1'>
+            <Cell N='BeginX' V='1'/><Cell N='BeginY' V='10'/>
+            <Cell N='EndX' V='3'/><Cell N='EndY' V='10'/>
+            <Cell N='LineColor' V='RGB(200,0,0)'/><Cell N='LineWeight' V='0.25'/>
+            <Cell N='LineCap' V='{cap}'/></Shape></Shapes></PageContents>"
+        );
+        let doc = parse(xml.as_bytes()).unwrap();
+        let pix = render(&doc.pages[0], 816, 1056, &LocalText).unwrap();
+        let red = |x, y| {
+            let p = pix.pixel(x, y).unwrap();
+            [p.red(), p.green(), p.blue(), p.alpha()] == RED
+        };
+        assert!(red(110, 96));
+        assert_eq!(red(86, 96), center, "cap {cap}");
+        assert_eq!(red(86, 86), corner, "cap {cap}");
+    }
+}
+
 const RED: Color = [200, 0, 0, 255];
 const SAND: Color = [250, 240, 200, 255];
 

@@ -41,7 +41,7 @@ const THEME: &str = "<a:theme xmlns:a='a' xmlns:vt='vt'><a:themeElements>
     <a:noFill/>
   </a:fillStyleLst>
   <a:lnStyleLst>
-    <a:ln w='12700'><a:solidFill><a:schemeClr val='phClr'><a:shade val='50000'/></a:schemeClr></a:solidFill></a:ln>
+    <a:ln cap='rnd' w='12700'><a:solidFill><a:schemeClr val='phClr'><a:shade val='50000'/></a:schemeClr></a:solidFill><a:bevel/></a:ln>
     <a:ln w='25400'><a:solidFill><a:schemeClr val='phClr'/></a:solidFill></a:ln>
     <a:ln w='25400'><a:noFill/></a:ln>
   </a:lnStyleLst>
@@ -91,6 +91,7 @@ fn styles() -> String {
     ]);
     let themed = [
         "LineWeight",
+        "LineCap",
         "LineColor",
         "LinePattern",
         "Rounding",
@@ -229,6 +230,9 @@ fn a_text_has_the_font_of_its_theme() {
     };
     assert_eq!(text(IN_THEME, "", "Order").font, "Arial");
     assert_eq!(text(IN_THEME, "", "طلب").font, "Times New Roman");
+    let named = cells(&[("Font", "+mj-lt"), ("ComplexScriptFont", "+mn-cs")]);
+    assert_eq!(text(IN_THEME, &named, "Order").font, "Cambria");
+    assert_eq!(text(IN_THEME, &named, "طلب").font, "Times New Roman");
     let both = text(IN_THEME, "", "Order طلب");
     let fonts: Vec<_> = both.runs.iter().map(|r| r.font.as_deref()).collect();
     assert_eq!(both.font, "Arial");
@@ -307,6 +311,17 @@ fn lines_take_their_look_too() {
     ];
     let stroke = drawn(IN_THEME, &own).stroke.unwrap();
     assert_eq!(stroke.color, DARKEST);
+    assert_eq!(stroke.cap, LineCap::Round);
+    assert_eq!(stroke.join, LineJoin::Bevel);
+    for (code, cap) in [
+        ("0", LineCap::Round),
+        ("1", LineCap::Butt),
+        ("2", LineCap::Square),
+    ] {
+        let mut local = own.to_vec();
+        local.push(("LineCap", code));
+        assert_eq!(drawn(IN_THEME, &local).stroke.unwrap().cap, cap);
+    }
     assert!((stroke.width - 4. / 3.).abs() < 0.001, "{}", stroke.width);
     assert!(stroke.dash.is_empty());
 
@@ -502,7 +517,7 @@ fn a_theme_that_is_not_there_is_named_once() {
 }
 
 const FIRST_FILL: &str = "<a:solidFill><a:schemeClr val='phClr'/></a:solidFill>";
-const FIRST_LINE: &str = "<a:ln w='12700'><a:solidFill><a:schemeClr val='phClr'><a:shade val='50000'/></a:schemeClr></a:solidFill></a:ln>";
+const FIRST_LINE: &str = "<a:ln cap='rnd' w='12700'><a:solidFill><a:schemeClr val='phClr'><a:shade val='50000'/></a:schemeClr></a:solidFill><a:bevel/></a:ln>";
 /// The items of a drawing with one box, for another theme.
 fn with_theme(theme: &str, own: Cells, more: &str) -> Document {
     let mut drawing = drawing(IN_THEME, &themed_box(own, more));

@@ -103,6 +103,8 @@ pub(super) struct Line {
     /// The numbers that Visio has for them.
     pub pattern: f64,
     pub rounding: f64,
+    pub cap: Option<LineCap>,
+    pub join: Option<LineJoin>,
     /// The kind and the size of the arrowheads.
     pub ends: [[f64; 2]; 2],
 }
@@ -164,9 +166,9 @@ pub(super) const BACKGROUND: usize = 8;
 #[derive(Clone, Debug)]
 pub(super) struct Faces {
     id: Option<u32>,
-    pub latin: Option<String>,
-    /// For Arabic and the like.
-    pub complex: Option<String>,
+    /// Minor (body) and major (heading) faces, in that order.
+    latin: [Option<String>; 2],
+    complex: [Option<String>; 2],
 }
 
 #[derive(Default)]
@@ -504,6 +506,18 @@ impl Looks {
                 width: value(line, "w").unwrap_or(9525.) / 914_400.,
                 pattern: get("pattern", dash),
                 rounding: get("rndg", 0.),
+                join: line.children().find_map(|n| match tag(n) {
+                    "round" => Some(LineJoin::Round),
+                    "bevel" => Some(LineJoin::Bevel),
+                    "miter" => Some(LineJoin::Miter),
+                    _ => None,
+                }),
+                cap: match field(line, "cap") {
+                    Some("rnd") => Some(LineCap::Round),
+                    Some("sq") => Some(LineCap::Square),
+                    Some("flat") => Some(LineCap::Butt),
+                    _ => None,
+                },
                 ends: [("start", "startSize"), ("end", "endSize")]
                     .map(|(kind, size)| [get(kind, 0.), get(size, 2.)]),
             })
@@ -566,7 +580,6 @@ impl Faces {
         let name = |n: Node| face(field(n, "typeface")?).map(str::to_owned);
         // The text of shapes has the font for text, not the one for titles.
         let sets = ["minorFont", "majorFont"].map(|set| child(node, set));
-        let sets = || sets.into_iter().flatten();
         let arabic = |set: Node| {
             let own = child(set, "cs").and_then(name);
             own.or_else(|| {
@@ -577,9 +590,15 @@ impl Faces {
         };
         Self {
             id: id(extra(node, "schemeID")),
-            latin: sets().find_map(|set| child(set, "latin").and_then(name)),
-            complex: sets().find_map(arabic),
+            latin: sets.map(|set| child(set?, "latin").and_then(name)),
+            complex: sets.map(|set| set.and_then(arabic)),
         }
+    }
+
+    pub fn pick(&self, complex: bool, major: bool) -> Option<&str> {
+        let pair = if complex { &self.complex } else { &self.latin };
+        let at = usize::from(major);
+        pair[at].as_deref().or(pair[1 - at].as_deref())
     }
 }
 
