@@ -237,6 +237,16 @@ pub(crate) const NAMES: &[&str] = &[
     "umlLifeline",
     "wedgeCallout",
     "xor",
+    "mxgraph.arrows2.twoWayArrow",
+    "mxgraph.arrows2.stylisedArrow",
+    "mxgraph.arrows2.sharpArrow",
+    "mxgraph.infographic.ribbonSimple",
+    "mxgraph.infographic.flag",
+    "mxgraph.infographic.barCallout",
+    "mxgraph.signs.safety.no_entry",
+    "mxgraph.signs.safety.high_voltage_1",
+    "mxgraph.signs.safety.store_right_up_1",
+    "mxgraph.signs.safety.fragile",
     "mxgraph.arrows2.arrow",
     "mxgraph.flowchart.annotation_1",
     "mxgraph.flowchart.annotation_2",
@@ -772,6 +782,160 @@ pub(crate) fn draw<'a>(
                 points.extend([(s, z), (s, h), (0., h / 2.), (s, 0.), (s, a)]);
             }
             p.poly(&points, bend).fill();
+        }
+        ("mxgraph.signs.safety.no_entry", _) => {
+            p.oval(0., 0., w, h)
+                .round_rect(w * 0.097, h * 0.417, w * 0.807, h * 0.165, 0.)
+                .fill_ring();
+        }
+        ("mxgraph.signs.safety.store_right_up_1", _) => {
+            for x in [w * 0.26, w * 0.74] {
+                let a = w * 0.09;
+                let y = h * 0.235;
+                p.poly(
+                    &[
+                        (x, 0.),
+                        (x + 0.2 * w, y),
+                        (x + a, y),
+                        (x + a, 0.826 * h),
+                        (x - a, 0.826 * h),
+                        (x - a, y),
+                        (x - 0.2 * w, y),
+                    ],
+                    0.,
+                )
+                .fill();
+            }
+            p.round_rect(0., 0.873 * h, w, 0.127 * h, 0.).fill();
+        }
+        ("mxgraph.signs.safety.high_voltage_1", _) => {
+            p.poly(
+                &[
+                    (0.51 * w, 0.),
+                    (0., 0.63 * h),
+                    (0.716 * w, 0.51 * h),
+                    (0.53 * w, 0.855 * h),
+                    (0.41 * w, 0.806 * h),
+                    (0.47 * w, h),
+                    (0.75 * w, 0.838 * h),
+                    (0.58 * w, 0.858 * h),
+                    (w, 0.403 * h),
+                    (0.236 * w, 0.522 * h),
+                    (0.79 * w, 0.),
+                ],
+                0.,
+            )
+            .fill();
+        }
+        ("mxgraph.signs.safety.fragile", _) => {
+            p.from(0.05 * w, 0.)
+                .to(0.95 * w, 0.)
+                .to(w, 0.37 * h)
+                .quad((w, 0.68 * h), 0.56 * w, 0.71 * h)
+                .to(0.56 * w, 0.905 * h)
+                .to(0.94 * w, 0.905 * h)
+                .to(0.94 * w, h)
+                .to(0.05 * w, h)
+                .to(0.05 * w, 0.905 * h)
+                .to(0.44 * w, 0.905 * h)
+                .to(0.44 * w, 0.71 * h)
+                .quad((0., 0.68 * h), 0., 0.37 * h)
+                .close()
+                .fill();
+        }
+        ("mxgraph.infographic.flag" | "mxgraph.infographic.barCallout", _) => {
+            let flag = key.ends_with(".flag");
+            let x = num("dx", if flag { 30. } else { 100. }).clamp(0., w);
+            let d = num("dy", if flag { 20. } else { 30. }).clamp(0., h);
+            let (l, m, r) = if flag {
+                (0., x / 2., x)
+            } else {
+                ((x - d * 0.35).max(0.), x, (x + d * 0.35).min(w))
+            };
+            p.poly(
+                &[
+                    (0., 0.),
+                    (w, 0.),
+                    (w, h - d),
+                    (r, h - d),
+                    (m, h),
+                    (l, h - d),
+                    (0., h - d),
+                ],
+                0.,
+            )
+            .fill();
+            if flag {
+                p.poly(&[(0., 0.), (x, 0.), (x, h - d), (m, h), (0., h - d)], 0.)
+                    .face();
+            }
+        }
+        ("mxgraph.infographic.ribbonSimple", _) => {
+            let tail = num("notch1", 20.).clamp(0., w);
+            let tip = w - num("notch2", 20.).clamp(0., w);
+            p.poly(
+                &[
+                    (0., h),
+                    (tail, h / 2.),
+                    (0., 0.),
+                    (tip, 0.),
+                    (w, h / 2.),
+                    (tip, h),
+                ],
+                0.,
+            )
+            .fill();
+        }
+        ("mxgraph.arrows2.twoWayArrow", _) => {
+            let a = h / 2. * part("dy", 0.5);
+            let s = num("dx", 0.5).clamp(0., w / 2.);
+            p.poly(
+                &[
+                    (s, a),
+                    (w - s, a),
+                    (w - s, 0.),
+                    (w, h / 2.),
+                    (w - s, h),
+                    (w - s, h - a),
+                    (s, h - a),
+                    (s, h),
+                    (0., h / 2.),
+                    (s, 0.),
+                ],
+                0.,
+            )
+            .fill();
+        }
+        ("mxgraph.arrows2.stylisedArrow" | "mxgraph.arrows2.sharpArrow", _) => {
+            let sharp = key.ends_with(".sharpArrow");
+            let x = w - num(if sharp { "dx1" } else { "dx" }, 0.5).clamp(0., w);
+            let gap = part(if sharp { "dy1" } else { "dy" }, 0.5);
+            let y = h / 2. * gap;
+            let tail = if sharp {
+                y
+            } else {
+                h / 2. * part("feather", 0.5)
+            };
+            let notch = num("notch", 0.).clamp(0., w);
+            let edge = num("dx2", 0.5).clamp(0., w);
+            let inner = (x - if sharp { edge * gap } else { 10. }).max(0.);
+            let outer = if sharp { w - edge } else { inner };
+            p.poly(
+                &[
+                    (0., tail),
+                    (x, y),
+                    (inner, 0.),
+                    (outer, 0.),
+                    (w, h / 2.),
+                    (outer, h),
+                    (inner, h),
+                    (x, h - y),
+                    (0., h - tail),
+                    (notch, h / 2.),
+                ],
+                0.,
+            )
+            .fill();
         }
         ("mxgraph.arrows2.arrow", _) | (_, "transfer") => {
             let stencil = name.is_some();
@@ -1597,6 +1761,13 @@ pub(crate) fn tint(key: &str, raw: &str, index: usize, layer: &mut Shape) {
             .map(|(_, v)| v)
     };
     match (key, index) {
+        ("mxgraph.infographic.flag", 1) => {
+            if let Some(Fill::Solid(c)) = &mut layer.fill {
+                for channel in &mut c[..3] {
+                    *channel += (255 - *channel) / 5;
+                }
+            }
+        }
         ("cube", 1 | 2) => {
             // Two sides are darker, or lighter for a value below zero.
             let name = ["darkOpacity", "darkOpacity2"][index - 1];

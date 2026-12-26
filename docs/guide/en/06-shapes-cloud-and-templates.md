@@ -12,6 +12,14 @@ The shapes are in groups, such as **General**, **Arrows**, **Basic**, **Flowchar
 
 With the keyboard, use <kbd>↑</kbd> and <kbd>↓</kbd> in the search field and press <kbd>Enter</kbd> to add the result. The six shapes you used most recently are listed first under **Recent**. When nothing matches, choose **Clear search**. To go back, press <kbd>Esc</kbd> or choose **Close library**.
 
+## Make a three-step poster
+
+- In **All shapes**, search for **Step ribbon** under **Infographics**. Add one and type the first step. Press **Ctrl+D** twice, move the copies into a row and edit their labels.
+- Select one ribbon. Press **Ctrl+K** and choose **Adjust shape handles**. Drag a yellow diamond on the ribbon, or drag **Notch depth** or **Point depth** in the inspector, or use **Left** and **Right**. Press **Tab** for the next slider. Releasing the handle commits one change. Use **Undo** or **Redo** to revisit it.
+- For an Arabic poster, put the first step on the right. Select the ribbons and press **Ctrl+H** to flip them horizontally. The labels stay readable.
+- Try a **Feathered arrow** from **Arrows**, a **Flag** from **Infographics**, or a **T shape** from **Advanced**. Each has its own controls. **Signs** such as **Fragile** have fixed outlines. Resize them with the selection box.
+- Save as **.drawio** to keep the shapes, direction and adjustments editable.
+
 ## Tables
 
 A table shows an entity of a database: a name, and a row for each field with its key, its name and its type. Tables from draw.io work the same way, and draw.io can edit the tables you save.

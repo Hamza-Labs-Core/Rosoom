@@ -138,6 +138,9 @@ pub fn group_name(group: &str, rtl: bool) -> &str {
         "Chen" => "تشين",
         "Tables" => "الجداول",
         "Arrows" => "الأسهم",
+        "Infographics" => "رسوم معلوماتية",
+        "Signs" => "لافتات",
+        "Advanced" => "أشكال متقدمة",
         "Basic" => "أشكال أساسية",
         _ => group,
     }
@@ -323,6 +326,15 @@ fn style(key: &str) -> String {
             );
         }
         "line" => return "line;verticalLabelPosition=bottom;verticalAlign=top;".into(),
+        "mxgraph.arrows2.twoWayArrow" => "dx=35;dy=0.6;",
+        "mxgraph.arrows2.stylisedArrow" => "dx=32;dy=0.6;notch=12;feather=0.25;",
+        "mxgraph.arrows2.sharpArrow" => "dx1=28;dy1=0.6;dx2=36;notch=8;",
+        "mxgraph.infographic.ribbonSimple" => "notch1=16;notch2=28;",
+        "mxgraph.infographic.flag" => "dx=30;dy=20;",
+        "mxgraph.infographic.barCallout" => "dx=80;dy=20;",
+        k if k.starts_with("mxgraph.signs.") => {
+            "fillColor=#000000;strokeColor=none;verticalLabelPosition=bottom;verticalAlign=top;"
+        }
         "mxgraph.arrows2.arrow" => "dy=0.6;dx=40;notch=15;",
         // Room for a name inside the arrow.
         "singleArrow" => "arrowWidth=0.5;",
@@ -389,6 +401,9 @@ fn style(key: &str) -> String {
 /// The size a new shape gets when its usual one is not that of a box.
 pub fn size(key: &str) -> Option<(f32, f32)> {
     Some(match key {
+        "mxgraph.signs.safety.high_voltage_1" => (40., 80.),
+        "mxgraph.signs.safety.fragile" | "mxgraph.signs.safety.store_right_up_1" => (60., 80.),
+        "mxgraph.signs.safety.no_entry" => (80., 80.),
         "umlActorLife" => (60., 300.),
         "umlControlLife" => (60., 300.),
         "umlBoundaryLife" => (60., 300.),
@@ -565,7 +580,12 @@ impl Row<'_> {
             "cylinder3" => "size=5;",
             "cube" | "step" | "dataStorage" | "loopLimit" => "size=9;",
             "internalStorage" | "corner" | "tee" => "dx=9;dy=9;",
-            "mxgraph.arrows2.arrow" => "dx=18;notch=6;",
+            "mxgraph.arrows2.arrow" | "mxgraph.arrows2.stylisedArrow" => "dx=18;notch=6;",
+            "mxgraph.arrows2.twoWayArrow" => "dx=14;",
+            "mxgraph.arrows2.sharpArrow" => "dx1=12;dx2=15;notch=4;",
+            "mxgraph.infographic.ribbonSimple" => "notch1=6;notch2=11;",
+            "mxgraph.infographic.flag" => "dx=12;dy=8;",
+            "mxgraph.infographic.barCallout" => "dx=32;dy=8;",
             "wedgeCallout" => "base=9;tipY=0.95;",
             "mxgraph.basic.roundRectCallout" => "dx=14;dy=8;",
             "mxgraph.basic.donut" => "dx=9;",
