@@ -1384,6 +1384,32 @@ impl Editor {
         outcome
     }
 
+    fn apply_source(&mut self, ui: &EditorWindow, text: &str) -> std::result::Result<(), String> {
+        let rtl = ui.get_rtl();
+        let error = if rtl {
+            "راجع النص وحجم الرسم والأقفال. الحد الأقصى للنص ١٢ كيلوبايت."
+        } else {
+            "Check the syntax, diagram size and locks. Source limit is 12 KiB."
+        };
+        let before = self.session.clone();
+        let page = self.page;
+        let Ok(index) = self.session.generate_diagram(page, text, rtl) else {
+            tracing::debug!("text diagram refused");
+            return Err(error.into());
+        };
+        let cursor = std::mem::take(&mut self.cursor);
+        self.page = index;
+        if self.sync(ui).is_err() {
+            self.session = before;
+            self.page = page;
+            self.cursor = cursor;
+            let _ = self.sync(ui);
+            return Err(error.into());
+        }
+        tracing::debug!(replaced = index == page, "generated text diagram");
+        Ok(())
+    }
+
     fn command(&mut self, cmd: Command) -> Result<()> {
         use Command::*;
         let page = self.page;
@@ -3094,6 +3120,28 @@ fn editor_internal(
         let weak = ui.as_weak();
         let state = state.clone();
         let installing = installing.clone();
+        ui.on_open_source(move || {
+            let Some(w) = weak.upgrade() else { return };
+            if is_frozen(&installing, &w) {
+                return;
+            }
+            let mut editor = state.borrow_mut();
+            if editor.flush().and_then(|()| editor.sync(&w)).is_err() {
+                w.set_error(page_error(w.get_rtl()).into());
+                return;
+            }
+            let source = editor.session.diagram_source(editor.page);
+            w.set_diagram_mode(true);
+            w.set_replacing_page(source.is_some());
+            w.set_style_text(source.unwrap_or_default().into());
+            w.set_style_problem("".into());
+            w.set_style_open(true);
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let installing = installing.clone();
         ui.on_apply_style(move |text| {
             let Some(w) = weak.upgrade() else {
                 return false;
@@ -3101,7 +3149,11 @@ fn editor_internal(
             if is_frozen(&installing, &w) {
                 return false;
             }
-            let done = state.borrow_mut().apply_style(&w, &text);
+            let done = if w.get_diagram_mode() {
+                state.borrow_mut().apply_source(&w, &text)
+            } else {
+                state.borrow_mut().apply_style(&w, &text)
+            };
             w.set_style_problem(done.as_ref().err().cloned().unwrap_or_default().into());
             done.is_ok()
         });

@@ -1026,3 +1026,36 @@ fn a_large_drawing_with_two_lines_in_each_shape_opens_for_editing() {
     let selected = ui.get_selection();
     assert!(selected.node && selected.left == 10. && selected.top == 10.);
 }
+
+#[test]
+fn text_diagram_keyboard_and_accessible_actions() {
+    let ui = start(None);
+    ctrl(&ui, "k");
+    for c in "mermaid".chars() {
+        keys(&ui, &[c.to_string().into()]);
+    }
+    keys(&ui, &[Key::Return.into()]);
+    assert!(ui.get_style_open() && ui.get_diagram_mode());
+    assert!(!shown(&ui, "Generate").is_empty());
+    ui.set_style_text("CREATE TABLE private (".into());
+    keys(&ui, &[Key::Control.into(), Key::Return.into()]);
+    assert!(ui.get_style_open());
+    assert!(!ui.get_style_problem().is_empty());
+    assert!(!ui.get_style_problem().contains("private"));
+    let source = "graph LR; A --> B";
+    ui.set_style_text(source.into());
+    keys(&ui, &[Key::Control.into(), Key::Return.into()]);
+    finish_painting(&ui);
+    assert!(!ui.get_style_open());
+    assert_eq!(ui.get_nodes(), 2);
+    speak(true);
+    ui.invoke_open_source();
+    wait();
+    assert!(ui.get_replacing_page());
+    assert_eq!(ui.get_style_text(), source);
+    assert!(!shown(&ui, "إعادة الإنشاء").is_empty());
+    keys(&ui, &[Key::Escape.into()]);
+    assert!(!ui.get_style_open());
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_pages().row_count(), 1);
+}
