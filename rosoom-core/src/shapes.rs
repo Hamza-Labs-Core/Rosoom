@@ -1057,9 +1057,8 @@ pub(crate) fn body_fill(raw: &str) -> Option<crate::Color> {
         "default" => [255; 4],
         v => crate::formats::color(v)?,
     };
-    let share = get("fillOpacity").or_else(|| get("opacity"));
-    if let Some(share) = share.and_then(|v| v.parse::<f32>().ok()) {
-        c[3] = (share.clamp(0., 100.) / 100. * 255.).round() as u8;
+    if let Some(share) = crate::formats::drawio::paint_percent(get("opacity"), get("fillOpacity")) {
+        c[3] = (share / 100. * 255.).round() as u8;
     }
     Some(c)
 }

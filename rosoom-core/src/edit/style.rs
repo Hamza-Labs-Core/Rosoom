@@ -362,8 +362,13 @@ impl std::error::Error for LongStyle {}
 pub(crate) fn split_opacity(style: &mut String, from: &str) {
     for key in SHARES {
         if style_value(style, key).is_none() {
-            let own = style_value(from, key).or_else(|| style_value(from, "opacity"));
-            set_style(style, key, own);
+            let whole = if key == "textOpacity" {
+                None
+            } else {
+                style_value(from, "opacity")
+            };
+            let own = drawio::paint_percent(whole, style_value(from, key)).map(|n| n.to_string());
+            set_style(style, key, own.as_deref());
         }
     }
     set_style(style, "opacity", None);
@@ -811,9 +816,9 @@ fn written(page: &DiagramPage, role: &str) -> Result<String> {
     let cell = cells.find(|n| n.attribute(role) == Some("1"));
     let style = cell.and_then(|n| n.attribute("style")).context("cell")?;
     let mut text = tidy(style);
-    // One opacity for all of it says the same as three.
+    // Only fill and stroke share the canvas opacity.
     let [fill, stroke, label] = SHARES.map(|key| style_value(&text, key));
-    if fill.is_some() && fill == stroke && stroke == label {
+    if fill.is_some() && fill == stroke && matches!(label, None | Some("100")) {
         let whole = fill.map(str::to_owned);
         for key in SHARES {
             set_style(&mut text, key, None);

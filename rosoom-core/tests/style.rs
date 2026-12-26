@@ -355,6 +355,92 @@ fn said_once(style: &str) -> bool {
 }
 
 #[test]
+fn viewer_composes_paint_but_keeps_label_opacity_separate() {
+    use rosoom_core::{Fill, Item, parse};
+    let xml = FILE.replace(
+        "html=0;",
+        "html=0;opacity=50;fillOpacity=50;strokeOpacity=40;textOpacity=70;",
+    );
+    let doc = parse(xml.as_bytes()).unwrap();
+    let items = &doc.pages[0].items;
+    assert!(items.iter().any(|item| matches!(item, Item::Shape(s)
+        if matches!(&s.fill, Some(Fill::Solid([255, 204, 204, 64]))) && s.stroke.as_ref().is_some_and(|v| v.color[3] == 51))));
+    assert!(
+        items
+            .iter()
+            .any(|item| matches!(item, Item::Connector { stroke, .. } if stroke.color[3] == 51))
+    );
+    for label in ["Red", "Thick"] {
+        assert!(
+            items
+                .iter()
+                .any(|item| matches!(item, Item::Text(t) if t.text == label && t.color[3] == 179))
+        );
+    }
+}
+
+#[test]
+fn combined_opacity_survives_save_and_reopen() {
+    for (style, paint, text) in [
+        (
+            "opacity=50;fillOpacity=50;strokeOpacity=50;textOpacity=50;",
+            64,
+            128,
+        ),
+        ("opacity=0;fillOpacity=100;strokeOpacity=100;", 0, 255),
+        (
+            "opacity=100;fillOpacity=0;strokeOpacity=0;textOpacity=0;",
+            0,
+            0,
+        ),
+        (
+            "opacity=150;fillOpacity=50;strokeOpacity=50;textOpacity=-1;",
+            128,
+            0,
+        ),
+        ("opacity=50;fillOpacity=120;strokeOpacity=120;", 128, 255),
+        ("opacity=50;", 128, 255),
+        ("fillOpacity=50;strokeOpacity=50;", 128, 255),
+        ("", 255, 255),
+    ] {
+        let cells = boxed("Box", 0, style)
+            + &format!(
+                r#"<mxCell id="e" value="Line" style="{style}" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="0" y="200" as="sourcePoint"/><mxPoint x="300" y="200" as="targetPoint"/></mxGeometry></mxCell>"#
+            );
+        let s = open(&cells);
+        let xml = write_drawio(&s).unwrap();
+        let reopened = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        for session in [&s, &reopened] {
+            let node = shape(session, "Box");
+            let edge = line(session, "Line");
+            assert_eq!(node.fill.unwrap()[3], paint, "{style}");
+            assert_eq!(node.stroke[3], paint, "{style}");
+            assert_eq!(edge.stroke.color[3], paint, "{style}");
+            assert_eq!(node.text_color[3], text, "{style}");
+            assert_eq!(edge.label_color.unwrap()[3], text, "{style}");
+        }
+    }
+}
+
+#[test]
+fn changing_fill_preserves_combined_stroke_and_independent_label() {
+    let mut s = open(&boxed(
+        "Box",
+        0,
+        "opacity=50;fillOpacity=50;strokeOpacity=40;textOpacity=70;",
+    ));
+    let id = shape(&s, "Box").id;
+    s.set_node_style(0, id, Some(Some([0, 255, 0, 255])), None, None)
+        .unwrap();
+    let xml = write_drawio(&s).unwrap();
+    let again = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let node = shape(&again, "Box");
+    assert_eq!(node.fill.unwrap()[3], 255);
+    assert_eq!(node.stroke[3], 51);
+    assert_eq!(node.text_color[3], 179);
+}
+
+#[test]
 fn opacity_is_not_said_twice() {
     let cells = boxed("half", 0, "html=0;opacity=50;fillColor=#FF0000;custom=1;")
         + &boxed("bare", 200, "html=0;opacity=50;fillColor=none;")
@@ -383,7 +469,7 @@ fn opacity_is_not_said_twice() {
     for part in [
         "fillOpacity=100;",
         "strokeOpacity=50;",
-        "textOpacity=50;",
+        "textOpacity=100;",
         "custom=1;",
     ] {
         assert!(style.contains(part), "{part}: {style}");
