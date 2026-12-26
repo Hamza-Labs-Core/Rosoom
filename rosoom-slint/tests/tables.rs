@@ -397,6 +397,7 @@ fn a_table_works_with_the_keys_alone() {
     assert_eq!(hand.rows()[2], "FK|created_at|date");
     // Enter opens the cell with its words.
     hand.key(Key::Return);
+    assert!(hand.0.get_typing_open());
     assert_eq!(hand.0.get_typing_text(), "FK");
     hand.key(Key::Return);
     hand.with_control(Key::Return);

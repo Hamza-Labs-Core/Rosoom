@@ -216,6 +216,11 @@ impl Editor {
         let Some((id, part)) = self.chosen_part() else {
             return Ok(None);
         };
+        // Enter at the last level edits the cell or a list row in place.
+        if key == Nav::Accept && self.write_cell(id, None) {
+            tracing::trace!(list_row = part.cell.is_none(), "edit table selection");
+            return Ok(Some(true));
+        }
         let page = self.active();
         let step = |list: &[u64], by: isize| {
             let at = list.iter().position(|v| *v == id)?;
