@@ -245,6 +245,10 @@ impl Editor {
             .filter(|_| part.cell.is_some())
             .and_then(|row| self.active().table_cells(row).iter().position(|v| *v == id));
         let chosen = match cmd {
+            Command::RowSort => {
+                self.session.sort_members(page, id)?;
+                None
+            }
             Command::RowAdd => Some(self.session.add_table_row(page, id, true, false)?),
             Command::RowRemove => {
                 let row = part.row.context("select a row")?;
@@ -296,6 +300,12 @@ impl Editor {
         } else {
             1
         };
+        s.can_sort_members =
+            rows.len() > 1
+                && !self.is_shut(part.table)
+                && self.active().nodes.iter().any(|n| {
+                    n.id == part.table && n.source_style.contains("childLayout=stackLayout")
+                });
         s.can_add_row = !rows.is_empty() && !self.is_shut(part.table);
         s.writable = self.takes_text(id);
         if let Some(at) = part.row.and_then(|r| rows.iter().position(|v| *v == r)) {
@@ -341,6 +351,19 @@ impl Editor {
         let count = rows.len();
         let Some(row) = part.row else {
             let name = words(id).unwrap_or_default();
+            if let Some(role) = page
+                .nodes
+                .iter()
+                .find(|n| n.id == id)
+                .and_then(|n| rosoom_core::shapes::entry(&n.source_style))
+                .filter(|e| e.group == "UML")
+            {
+                return Some(if rtl {
+                    format!("{}{name}، عدد الأعضاء: {count}", role.ar)
+                } else {
+                    format!("{}{name}, members: {count}", role.en)
+                });
+            }
             return Some(if rtl {
                 format!("جدول{name}، عدد الصفوف: {count}")
             } else {
