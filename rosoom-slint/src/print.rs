@@ -27,8 +27,8 @@ use std::sync::Arc;
 const POINTS: f32 = 0.72;
 /// The edge of a chosen paper, 10 mm, which most printers cannot print on.
 const EDGE: f32 = 28.35;
-/// What neighbours of a poster share when they are glued together, 10 mm.
-const OVERLAP: f32 = 28.35;
+/// Width of each step in the glue overlap selector, in points.
+const FIVE_MM: f32 = 5. * 72. / 25.4;
 /// More sheets than this are a mistake, not a poster.
 const SHEETS: usize = 2000;
 
@@ -176,6 +176,26 @@ impl Paper {
         config.extras.push(Extra {
             id: "overlap",
             label: ("Overlap for gluing", "تداخل للصق الأوراق"),
+            choices: vec![
+                ("None", "بلا تداخل"),
+                ("5 mm", "٥ مم"),
+                ("10 mm", "١٠ مم"),
+                ("15 mm", "١٥ مم"),
+                ("20 mm", "٢٠ مم"),
+            ],
+        });
+        config.extras.push(Extra {
+            id: "labels",
+            label: ("Sheet labels", "ترقيم الأوراق"),
+            choices: vec![
+                ("Off", "بلا ترقيم"),
+                ("English", "الإنجليزية"),
+                ("Arabic", "العربية"),
+            ],
+        });
+        config.extras.push(Extra {
+            id: "marks",
+            label: ("Cut marks", "علامات القص"),
             choices: Vec::new(),
         });
         config
@@ -212,6 +232,102 @@ struct Leaf {
     /// The part shown, and where its corner lies on the sheet.
     view: Box2,
     at: (f32, f32),
+    /// Original row and column, before a page range is applied.
+    tile: Option<(usize, usize)>,
+}
+
+fn sheet_label(mut row: usize, col: usize, arabic: bool) -> String {
+    let alphabet = if arabic {
+        "أبتثجحخدذرزسشصضطظعغفقكلمنهوي"
+    } else {
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    };
+    let base = alphabet.chars().count();
+    let mut label = String::new();
+    loop {
+        label.insert(0, alphabet.chars().nth(row % base).unwrap());
+        if row < base {
+            break;
+        }
+        row = row / base - 1;
+    }
+    for d in (col + 1).to_string().bytes() {
+        label.push(if arabic {
+            char::from_u32('٠' as u32 + u32::from(d - b'0')).unwrap()
+        } else {
+            char::from(d)
+        });
+    }
+    label
+}
+
+impl Leaf {
+    fn content(&self) -> Box2 {
+        Box2::new(
+            self.at.0,
+            self.at.1,
+            self.view.w * self.scale,
+            self.view.h * self.scale,
+        )
+    }
+
+    fn crop_marks(&self) -> [Box2; 8] {
+        let b = self.content();
+        let (x, y, right, bottom) = (b.x, b.y, b.x + b.w, b.y + b.h);
+        // Leave a three-point gap between each hairline and the drawing.
+        [
+            Box2::new(x - 15., y - 0.25, 12., 0.5),
+            Box2::new(x - 15., bottom - 0.25, 12., 0.5),
+            Box2::new(right + 3., y - 0.25, 12., 0.5),
+            Box2::new(right + 3., bottom - 0.25, 12., 0.5),
+            Box2::new(x - 0.25, y - 15., 0.5, 12.),
+            Box2::new(right - 0.25, y - 15., 0.5, 12.),
+            Box2::new(x - 0.25, bottom + 3., 0.5, 12.),
+            Box2::new(right - 0.25, bottom + 3., 0.5, 12.),
+        ]
+    }
+
+    fn guides(&self, canvas: &mut Canvas<'_>, setup: &Setup, partial: &Cell<bool>) {
+        let Some((row, col)) = self.tile else { return };
+        let black = [0, 0, 0, 255];
+        if setup.option("marks") == 1 {
+            for m in self.crop_marks() {
+                canvas.fill_rect(m.x, m.y, m.w, m.h, &Paint::Solid(black));
+            }
+        }
+        let language = setup.option("labels");
+        if language == 0 {
+            return;
+        }
+        let arabic = language == 2;
+        let bounds = Box2::new(EDGE, 0., self.size.0 - 2. * EDGE, EDGE);
+        let label = rosoom_core::TextBox {
+            bounds,
+            text: sheet_label(row, col, arabic),
+            size: 10.,
+            rtl: Some(arabic),
+            no_wrap: true,
+            ..Default::default()
+        };
+        let Ok(lines) = label.shaped_lines() else {
+            partial.set(true);
+            return;
+        };
+        let Some(line) = lines.first() else {
+            partial.set(true);
+            return;
+        };
+        // Clip even overhanging glyphs to the top margin in paper coordinates.
+        canvas.push_clip_rect(bounds.x, bounds.y, bounds.w, bounds.h);
+        OnCanvas(canvas, partial).text(
+            &label.text,
+            line,
+            (self.size.0 - line.width) / 2.,
+            19.,
+            &|_| (black, 0.),
+        );
+        canvas.pop();
+    }
 }
 
 /// The sheets of a drawing. Its middle lies in the middle of one sheet; over
@@ -236,13 +352,11 @@ fn cut(area: Box2, drawing: usize, setup: &Setup) -> Vec<Leaf> {
             scale,
             view: area,
             at: (left, top),
+            tile: None,
         }];
     };
-    let overlap = if setup.option("overlap") == 1 {
-        OVERLAP
-    } else {
-        0.
-    };
+    let overlap = setup.option("overlap").min(4) as f32 * FIVE_MM;
+    let guides = setup.option("labels") != 0 || setup.option("marks") == 1;
     let upright = Orientation::Portrait.apply(paper);
     let lying = Orientation::Landscape.apply(paper);
     let layouts = match setup.orientation {
@@ -279,20 +393,28 @@ fn cut(area: Box2, drawing: usize, setup: &Setup) -> Vec<Leaf> {
         if margins.is_none() && asked.is_some_and(fills) {
             m = [0.; 4];
         }
+        let sheets = |length: f32, room: f32, step: f32| {
+            // A hair over the edge is rounding, not another sheet.
+            1 + ((length - room) / step - 0.001).ceil().max(0.) as usize
+        };
+        let step = |room: f32| (room - overlap).max(room / 2.);
+        // With borderless paper, reserve space only if tiling is already necessary.
+        if guides
+            && m == [0.; 4]
+            && asked.map_or(across > 1., |s| {
+                sheets(whole.0 * s, size.0, step(size.0)) > 1
+                    || sheets(whole.1 * s, size.1, step(size.1)) > 1
+            })
+        {
+            m = [EDGE; 4];
+        }
         let room = (size.0 - m[1] - m[3], size.1 - m[0] - m[2]);
-        let step = (
-            (room.0 - overlap).max(room.0 / 2.),
-            (room.1 - overlap).max(room.1 / 2.),
-        );
+        let step = (step(room.0), step(room.1));
         let scale = match asked {
             Some(scale) => scale,
             None if across > 1. => (room.0 + step.0 * (across - 1.)) / whole.0,
             // A small drawing stays small; only a poster is made larger.
             None => (room.0 / whole.0).min(room.1 / whole.1).min(1.),
-        };
-        let sheets = |length: f32, room: f32, step: f32| {
-            // A hair over the edge is rounding, not another sheet.
-            1 + ((length - room) / step - 0.001).ceil().max(0.) as usize
         };
         Grid {
             size,
@@ -354,6 +476,7 @@ fn cut(area: Box2, drawing: usize, setup: &Setup) -> Vec<Leaf> {
                     },
                 ),
                 at,
+                tile: (g.count != (1, 1)).then_some((row, col)),
             });
         }
     }
@@ -362,6 +485,7 @@ fn cut(area: Box2, drawing: usize, setup: &Setup) -> Vec<Leaf> {
 
 struct Leaves<'a> {
     paper: &'a Paper,
+    setup: &'a Setup,
     leaves: Vec<Leaf>,
     partial: Cell<bool>,
     /// The drawings in which some patterns became one color.
@@ -416,6 +540,7 @@ impl Pages for Leaves<'_> {
                 return Ok(());
             }
         };
+        leaf.guides(canvas, self.setup, &self.partial);
         self.partial.set(self.partial.get() | drawn.partial);
         if drawn.flat {
             self.flat.borrow_mut().insert(leaf.drawing);
@@ -460,6 +585,15 @@ impl Source for Paper {
             if sheets.is_empty() || leaves.len() + sheets.len() > SHEETS {
                 return Err(Error::TooManyPages);
             }
+            if sheets.len() > 1 {
+                tracing::debug!(
+                    sheets = sheets.len(),
+                    labels = setup.option("labels"),
+                    marks = setup.option("marks") == 1,
+                    overlap_mm = setup.option("overlap").min(4) * 5,
+                    "poster layout"
+                );
+            }
             leaves.extend(sheets);
         }
         if leaves.is_empty() {
@@ -480,6 +614,7 @@ impl Source for Paper {
         loop {
             let pages = Leaves {
                 paper: self,
+                setup,
                 leaves: leaves.clone(),
                 partial: Cell::new(false),
                 flat: RefCell::default(),
@@ -775,6 +910,62 @@ mod tests {
         assert!((right - area.x - area.w).abs() < 0.1);
         assert!((bottom - area.y - area.h).abs() < 0.1);
         leaves
+    }
+
+    #[test]
+    fn poster_guides_stay_outside_every_tile() {
+        let mut s = setup(1);
+        s.orientation = Orientation::Portrait;
+        s.margins = Margins::None;
+        s.options.insert("marks", 1);
+        s.options.insert("labels", 1);
+        let area = Box2::new(-5., 9., 1200., 1200.);
+        let single = whole(area, &s);
+        assert_eq!(single.len(), 1);
+        assert!(single[0].tile.is_none());
+        assert!(single[0].at.0 < 0.01);
+        s.options.insert("sheets", 1);
+        for (index, mm) in [0., 5., 10., 15., 20.].into_iter().enumerate() {
+            s.options.insert("overlap", index);
+            let pages = whole(area, &s);
+            assert_eq!(pages.len(), 4);
+            let first = pages[0];
+            let dx = first.view.x + first.view.w - pages[1].view.x;
+            let dy = first.view.y + first.view.h - pages[2].view.y;
+            for delta in [dx, dy] {
+                assert!((delta * first.scale - mm * 72. / 25.4).abs() < 0.01);
+            }
+            for (i, page) in pages.iter().enumerate() {
+                assert_eq!(page.tile, Some((i / 2, i % 2)));
+                let b = page.content();
+                assert!(b.y >= EDGE);
+                let marks = page.crop_marks();
+                assert_eq!(marks.len(), 8);
+                for m in marks {
+                    assert!(m.x >= 0. && m.y >= 0.);
+                    assert!(m.x + m.w <= page.size.0 && m.y + m.h <= page.size.1);
+                    assert!(
+                        m.x + m.w <= b.x
+                            || m.x >= b.x + b.w
+                            || m.y + m.h <= b.y
+                            || m.y >= b.y + b.h
+                    );
+                }
+            }
+        }
+        s.options.insert("sheets", 0);
+        s.scale = Scale::Actual;
+        assert!(whole(area, &s).iter().all(|p| p.tile.is_some()));
+    }
+
+    #[test]
+    fn poster_labels_use_row_letters_and_column_digits() {
+        assert_eq!(sheet_label(0, 0, false), "A1");
+        assert_eq!(sheet_label(1, 1, false), "B2");
+        assert_eq!(sheet_label(26, 10, false), "AA11");
+        assert_eq!(sheet_label(0, 0, true), "أ١");
+        assert_eq!(sheet_label(1, 11, true), "ب١٢");
+        assert_eq!(sheet_label(28, 0, true), "أأ١");
     }
 
     #[test]

@@ -170,6 +170,30 @@ fn placeholders_are_printed_as_their_values() {
 }
 
 #[test]
+fn poster_guides_describe_the_print_controls() {
+    let paper = Paper::new(&session("orders-en.drawio"), 0, "Orders").unwrap();
+    let config = paper.config(false);
+    for (arabic, guide, example) in [
+        (
+            false,
+            include_str!("../../docs/guide/en/02-open-and-save.md"),
+            "B2",
+        ),
+        (
+            true,
+            include_str!("../../docs/guide/ar/02-open-and-save.md"),
+            "ب٢",
+        ),
+    ] {
+        assert!(guide.contains(example));
+        for id in ["labels", "marks", "overlap"] {
+            let extra = config.extras.iter().find(|e| e.id == id).unwrap();
+            assert!(guide.contains(if arabic { extra.label.1 } else { extra.label.0 }));
+        }
+    }
+}
+
+#[test]
 fn sheets_follow_the_choices() {
     let drawing = session("orders-ar.drawio");
     let paper = Paper::new(&drawing, 0, "الطلبات").unwrap();
@@ -187,6 +211,30 @@ fn sheets_follow_the_choices() {
     assert_eq!(fonts(&one.pdf), ["Alexandria-Regular"]);
     assert_eq!(fonts(&poster.pdf), fonts(&one.pdf));
     keep("poster-ar", &poster, &[]);
+    let render = |job: &Printout| {
+        Preview::open(Arc::new(job.pdf.clone()))
+            .unwrap()
+            .page(0, 1., &Cancel::default())
+            .unwrap()
+    };
+    let plain = render(&poster);
+    setup.options.insert("marks", 1);
+    setup.pages = "1".into();
+    let cuts = render(&build(&paper, &setup));
+    assert!(plain.rgba != cuts.rgba, "missing cut marks");
+    for (language, expected) in [(1, "A1"), (2, "أ١")] {
+        setup.options.insert("labels", language);
+        let marked = build(&paper, &setup);
+        assert_eq!(marked.sheets.len(), 1);
+        let labeled = render(&marked);
+        let top = 29 * labeled.width as usize * 4;
+        assert!(cuts.rgba[..top] != labeled.rgba[..top], "missing label");
+        assert!(
+            cuts.rgba[top..] == labeled.rgba[top..],
+            "label outside margin"
+        );
+        keep(&format!("poster-label-{language}"), &marked, &[&[expected]]);
+    }
     setup.pages = "999".into();
     let cancel = Cancel::default();
     assert_eq!(paper.build(&setup, &cancel), Err(Error::NoPages));
@@ -339,6 +387,9 @@ fn the_window_speaks_the_chosen_language() {
     let check = |arabic: bool| {
         // The window reads its rows again by itself.
         i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(50));
+        for id in ["labels", "marks", "overlap"] {
+            assert_eq!(state.get_rows().iter().filter(|r| r.id == id).count(), 1);
+        }
         let mut words = vec![state.get_position()];
         for row in state.get_rows().iter() {
             words.extend([row.heading, row.label, row.hint]);
