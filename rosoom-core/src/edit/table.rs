@@ -894,6 +894,48 @@ impl DiagramSession {
         Ok(made.last().copied())
     }
 
+    /// Stable, case-insensitive member order. A separator in an imported
+    /// list stays between its original compartments.
+    pub fn sort_members(&mut self, page: usize, id: u64) -> Result<bool> {
+        let (p, part) = self.part_of(page, id)?;
+        let table = p.node(part.table).context("class")?;
+        ensure!(p.holds(table) == Holds::List, "select a list");
+        let mut rows = p.table_rows(part.table);
+        let original = rows.clone();
+        let members: HashMap<_, _> = p
+            .nodes
+            .iter()
+            .filter(|n| n.group_id == Some(part.table))
+            .map(|n| (n.id, n))
+            .collect();
+        ensure!(members.values().all(|n| !n.locked), "locked member");
+        for section in rows.split_mut(|id| crate::shapes::key(&members[id].source_style) == "line")
+        {
+            section.sort_by_cached_key(|id| {
+                let label = members[id]
+                    .label
+                    .trim()
+                    .trim_start_matches(['+', '-', '#', '~'])
+                    .trim_start();
+                (label.contains('('), label.to_lowercase())
+            });
+        }
+        if rows == original {
+            return Ok(false);
+        }
+        let heights: Vec<_> = rows.iter().map(|id| (*id, members[id].bounds.h)).collect();
+        let mut next = p.stacked(
+            part.table,
+            members[&original[0]].bounds.y,
+            &heights,
+            table.bounds.h,
+        )?;
+        next.sort_rows(&rows);
+        self.checkpoint();
+        self.pages[page] = next;
+        Ok(true)
+    }
+
     /// Give a row another place among the rows. False when it is there already.
     pub fn move_table_row(&mut self, page: usize, id: u64, place: usize) -> Result<bool> {
         let (p, part) = self.part_of(page, id)?;

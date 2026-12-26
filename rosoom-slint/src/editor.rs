@@ -1403,7 +1403,21 @@ impl Editor {
                 }
                 self.cursor = Cursor::default();
             }
-            RowAdd | RowRemove | RowUp | RowDown => return self.row_command(cmd),
+            UmlAssociation => return self.apply_uml(rosoom_core::edit::UmlLine::Association),
+            UmlDirected => return self.apply_uml(rosoom_core::edit::UmlLine::Directed),
+            UmlAggregation => return self.apply_uml(rosoom_core::edit::UmlLine::Aggregation),
+            UmlComposition => return self.apply_uml(rosoom_core::edit::UmlLine::Composition),
+            UmlGeneralization => return self.apply_uml(rosoom_core::edit::UmlLine::Generalization),
+            UmlRealization => return self.apply_uml(rosoom_core::edit::UmlLine::Realization),
+            UmlDependency => return self.apply_uml(rosoom_core::edit::UmlLine::Dependency),
+            UmlCall => return self.apply_uml(rosoom_core::edit::UmlLine::Call),
+            UmlAsync => return self.apply_uml(rosoom_core::edit::UmlLine::Async),
+            UmlReply => return self.apply_uml(rosoom_core::edit::UmlLine::Reply),
+            UmlTransition => return self.apply_uml(rosoom_core::edit::UmlLine::Transition),
+            UmlFlow => return self.apply_uml(rosoom_core::edit::UmlLine::Flow),
+            UmlLink => return self.apply_uml(rosoom_core::edit::UmlLine::Link),
+            UmlContainment => return self.apply_uml(rosoom_core::edit::UmlLine::Containment),
+            RowAdd | RowRemove | RowUp | RowDown | RowSort => return self.row_command(cmd),
             Front | Forward | Backward | Back => {
                 let order = match cmd {
                     Front => Order::Front,

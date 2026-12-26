@@ -114,3 +114,14 @@ A diagram has at least one page and at most 64.
 ## Run a command by name
 
 Press <kbd>Ctrl+K</kbd>. The command field also has **Insert rounded rectangle**, **Insert cylinder**, **Insert parallelogram**, **Add page**, **Delete current page**, **Show or hide grid** and more.
+
+## UML diagrams
+
+Search **UML** in Shapes. Each entry has an English and Arabic name. Select a shape and press **Enter** to go into its rows. Use **Esc** to return to its parent.
+
+- **Class** starts with a field and a method. Use **Ctrl+Enter** to add a row. Select a row and press **Up** or **Down** to move it. Choose **Sort members** in the inspector or with **Ctrl+K** to alphabetize fields and then methods. A separator in an imported list keeps the sections apart.
+- **Sequence diagram** inserts a client, a service, two activation bars and a call and reply. In Arabic the client starts on the right. Move a lifeline by its head to carry its activation. **Lifeline** adds one participant with an activation.
+- For a **use case**, put ovals inside a system boundary and actors outside. For an **activity**, connect actions through a choice, fork or join. For a **state machine**, connect an initial node, states and a final node.
+- For **components**, use ports and provided or required interfaces. For **deployment**, use deployment nodes, artifacts and communication paths.
+
+Select a connector, press **Ctrl+K**, type **UML** and choose a relationship. Aggregation puts a hollow diamond at the source and composition fills it. Generalization points a hollow triangle at the parent. Realization uses a dashed line. Use **Undo** or **Redo** to change the whole relationship in one step. Save as **.drawio** to keep the shapes, member rows and message ends editable.

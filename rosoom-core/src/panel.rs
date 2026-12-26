@@ -39,6 +39,21 @@ fn aliases(key: &str) -> &'static str {
         "rhombus" => "flowchart decision مخططات التدفق قرار",
         "cylinder3" => "db storage database قاعدة بيانات",
         "umlActor" => "uml actor user stickman",
+        "umlClass" | "umlInterface" | "umlEnumeration" => {
+            "class members methods attributes فئات خصائص دوال"
+        }
+        "umlActorLife" | "umlControlLife" | "umlBoundaryLife" | "umlEntityLife" | "umlSequence"
+        | "umlLifeline" | "umlActivation" | "umlDestroy" => {
+            "sequence message participant تسلسل تتابع رسالة"
+        }
+        "umlUseCase" | "umlSystem" => "use case حالات الاستخدام",
+        "umlChoice" => "activity state decision merge نشاط حالة قرار",
+        "umlFork" | "umlJoin" | "umlInitial" | "endState" | "umlFlowFinal" => {
+            "activity state نشاط حالة"
+        }
+        "module" | "umlPort" | "requiredInterface" | "umlProvided" => "component مكونات",
+        "umlNode" | "note2" | "umlSpecification" => "deployment device artifact نشر جهاز",
+        k if k.starts_with("mxgraph.uml25.") => "activity نشاط",
         "callout" => "speech bubble",
         "note" => "sticky",
         "swimlane" => "pool lane container",
@@ -179,7 +194,97 @@ pub fn search<'a>(
     }
     rows
 }
+pub(crate) fn uml_style(key: &str) -> Option<String> {
+    let native = match key {
+        "umlActorLife" => {
+            "umlLifeline;participant=umlActor;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;outlineConnect=0;verticalAlign=top;spacingTop=42;size=40;"
+        }
+        "umlControlLife" => {
+            "umlLifeline;participant=umlControl;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;outlineConnect=0;verticalAlign=top;spacingTop=42;size=40;"
+        }
+        "umlBoundaryLife" => {
+            "umlLifeline;participant=umlBoundary;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;outlineConnect=0;verticalAlign=top;spacingTop=42;size=40;"
+        }
+        "umlEntityLife" => {
+            "umlLifeline;participant=umlEntity;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;outlineConnect=0;verticalAlign=top;spacingTop=42;size=40;"
+        }
+        "component" => "component;",
+        "providedRequiredInterface" => "providedRequiredInterface;",
+        "umlBlock" => "rectangle;",
+        "umlProperty" => "rectangle;align=left;",
+        "umlQualifier" => "rectangle;",
+        "umlTrigger" => "rectangle;rounded=1;",
+        "umlOpaque" => "rectangle;rounded=1;",
+        "umlCallOperation" => "rectangle;rounded=1;",
+        "umlValue" => "rectangle;rounded=1;",
+        "umlStructured" => "rectangle;rounded=1;container=1;dashed=1;verticalAlign=top;",
+        "umlComment" => "note2;size=18;",
+        "umlStereotype" => "rectangle;dashed=1;",
+        "umlExecution" => "rectangle;points=[];perimeter=orthogonalPerimeter;",
+        "umlComposite" => "umlState;rounded=1;umlStateSymbol=collapseState;container=1;",
+
+        "umlClass" => {
+            "swimlane;startSize=30;container=1;childLayout=stackLayout;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;fontStyle=1;"
+        }
+        "umlInterface" => {
+            "swimlane;startSize=30;container=1;childLayout=stackLayout;horizontalStack=0;resizeParent=1;resizeLast=0;collapsible=1;fontStyle=1;"
+        }
+        "umlEnumeration" => {
+            "swimlane;startSize=30;container=1;childLayout=stackLayout;horizontalStack=0;resizeParent=1;resizeLast=0;collapsible=1;fontStyle=1;"
+        }
+        "umlObject" => "rectangle;fontStyle=4;",
+        "process2" => "process2;fixedSize=1;size=5;",
+        "umlSequence" => {
+            "umlLifeline;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;outlineConnect=0;size=40;"
+        }
+        "umlLifeline" => {
+            "umlLifeline;perimeter=lifelinePerimeter;container=1;collapsible=0;recursiveResize=0;outlineConnect=0;size=40;"
+        }
+        "umlActivation" => "rectangle;points=[];perimeter=orthogonalPerimeter;",
+        "umlDestroy" => "umlDestroy;",
+        "umlBoundary" => "umlBoundary;",
+        "umlControl" => "umlControl;",
+        "umlEntity" => "umlEntity;",
+        "umlUseCase" => "ellipse;perimeter=ellipsePerimeter;",
+        "umlSystem" => "rectangle;container=1;verticalAlign=top;",
+        "umlInitial" => "startState;perimeter=ellipsePerimeter;aspect=fixed;",
+        "endState" => "endState;",
+        "umlFlowFinal" => "sumEllipse;",
+        "umlChoice" => "rhombus;perimeter=rhombusPerimeter;",
+        "umlFork" => "rectangle;",
+        "umlJoin" => "rectangle;",
+        "umlState" => "umlState;rounded=1;arcSize=15;",
+        "umlHistory" => "ellipse;perimeter=ellipsePerimeter;",
+        "umlDeepHistory" => "ellipse;perimeter=ellipsePerimeter;",
+        "umlEntry" => "ellipse;perimeter=ellipsePerimeter;",
+        "umlJunction" => "ellipse;perimeter=ellipsePerimeter;",
+        "umlTime" => "collate;",
+        "mxgraph.uml25.action" => "mxgraph.uml25.action;rounded=1;",
+        "mxgraph.uml25.actionParams" => "mxgraph.uml25.actionParams;rounded=1;",
+        "mxgraph.uml25.behaviorAction" => "mxgraph.uml25.behaviorAction;rounded=1;",
+        "mxgraph.uml25.inputPin" => "mxgraph.uml25.inputPin;",
+        "umlOutputPin" => "mxgraph.uml25.inputPin;flipH=1;",
+        "umlSend" => "step;",
+        "umlAccept" => "mxgraph.basic.indent;",
+        "umlRegion" => "rectangle;rounded=1;dashed=1;container=1;",
+        "umlPartition" => "swimlane;startSize=30;container=1;",
+        "module" => "module;jettyWidth=20;jettyHeight=12;",
+        "folder" => "folder;container=1;",
+        "umlPort" => "rectangle;",
+        "requiredInterface" => "requiredInterface;",
+        "umlProvided" => "ellipse;perimeter=ellipsePerimeter;",
+        "umlNode" => "cube;boundedLbl=1;container=1;",
+        "note2" => "note2;size=18;",
+        "umlSpecification" => "rectangle;",
+        "umlTemplate" => "rectangle;dashed=1;",
+        _ => return None,
+    };
+    Some(format!("shape={native}rosoomUml={key};whiteSpace=wrap;"))
+}
 fn style(key: &str) -> String {
+    if let Some(style) = uml_style(key) {
+        return style;
+    }
     // Keep the diagram editable without a stencil library in draw.io.
     let chen = match key {
         "mxgraph.er.entity" => "rectangle;rounded=0;",
@@ -284,6 +389,70 @@ fn style(key: &str) -> String {
 /// The size a new shape gets when its usual one is not that of a box.
 pub fn size(key: &str) -> Option<(f32, f32)> {
     Some(match key {
+        "umlActorLife" => (60., 300.),
+        "umlControlLife" => (60., 300.),
+        "umlBoundaryLife" => (60., 300.),
+        "umlEntityLife" => (60., 300.),
+        "component" => (130., 84.),
+        "providedRequiredInterface" => (60., 40.),
+        "umlBlock" => (120., 60.),
+        "umlProperty" => (140., 30.),
+        "umlQualifier" => (70., 28.),
+        "umlTrigger" => (90., 36.),
+        "umlOpaque" => (160., 56.),
+        "umlCallOperation" => (150., 60.),
+        "umlValue" => (110., 44.),
+        "umlStructured" => (240., 160.),
+        "umlComment" => (160., 88.),
+        "umlStereotype" => (130., 34.),
+        "umlExecution" => (14., 100.),
+        "umlComposite" => (160., 90.),
+
+        "umlClass" => (180., 90.),
+        "umlInterface" => (200., 90.),
+        "umlEnumeration" => (150., 90.),
+        "umlObject" => (130., 52.),
+        "process2" => (140., 50.),
+        "umlSequence" => (320., 300.),
+        "umlLifeline" => (100., 300.),
+        "umlActivation" => (12., 90.),
+        "umlDestroy" => (28., 28.),
+        "umlBoundary" => (60., 50.),
+        "umlControl" => (52., 60.),
+        "umlEntity" => (52., 52.),
+        "umlUseCase" => (140., 70.),
+        "umlSystem" => (300., 210.),
+        "umlInitial" => (24., 24.),
+        "endState" => (32., 32.),
+        "umlFlowFinal" => (30., 30.),
+        "umlChoice" => (50., 50.),
+        "umlFork" => (150., 10.),
+        "umlJoin" => (10., 150.),
+        "umlState" => (144., 60.),
+        "umlHistory" => (40., 40.),
+        "umlDeepHistory" => (48., 48.),
+        "umlEntry" => (22., 22.),
+        "umlJunction" => (16., 16.),
+        "umlTime" => (36., 48.),
+        "mxgraph.uml25.action" => (140., 56.),
+        "mxgraph.uml25.actionParams" => (160., 72.),
+        "mxgraph.uml25.behaviorAction" => (160., 64.),
+        "mxgraph.uml25.inputPin" => (30., 30.),
+        "umlOutputPin" => (30., 30.),
+        "umlSend" => (152., 60.),
+        "umlAccept" => (132., 60.),
+        "umlRegion" => (220., 140.),
+        "umlPartition" => (180., 240.),
+        "module" => (140., 90.),
+        "folder" => (160., 110.),
+        "umlPort" => (20., 20.),
+        "requiredInterface" => (24., 48.),
+        "umlProvided" => (34., 34.),
+        "umlNode" => (180., 120.),
+        "note2" => (140., 80.),
+        "umlSpecification" => (180., 70.),
+        "umlTemplate" => (140., 36.),
+
         "mxgraph.er.entity" | "mxgraph.er.weak_entity" => (140., 60.),
         "mxgraph.er.attribute" => (120., 56.),
         "mxgraph.er.relationship" => (144., 88.),
@@ -389,7 +558,10 @@ impl Row<'_> {
         let mut preview = style(e.key);
         // The same holds for other sizes that do not grow with the shape.
         preview.push_str(match e.key {
-            "note" | "card" => "size=12;",
+            "umlActorLife" | "umlControlLife" | "umlBoundaryLife" | "umlEntityLife"
+            | "umlSequence" | "umlLifeline" => "size=9;",
+            "umlClass" | "umlInterface" | "umlEnumeration" | "umlPartition" => "startSize=8;",
+            "note" | "note2" | "card" => "size=12;",
             "cylinder3" => "size=5;",
             "cube" | "step" | "dataStorage" | "loopLimit" => "size=9;",
             "internalStorage" | "corner" | "tee" => "dx=9;dy=9;",
@@ -475,7 +647,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(keys("flowchart"), keys("مخطط"));
-        assert_eq!(keys("decision"), vec!["rhombus"]);
+        assert_eq!(keys("decision"), vec!["rhombus", "umlChoice"]);
         assert_eq!(keys("قَرَار"), keys("decision"));
     }
     #[test]
@@ -568,7 +740,7 @@ mod tests {
         assert!(
             matches!(search("mxgraph.basic.star",None,&[],&[]).as_slice(),[Row::Shape(e)] if e.key == "star")
         );
-        assert_eq!(search("AcTor", Some("UML"), &[], &[]).len(), 1);
+        assert_eq!(search("AcTor", Some("UML"), &[], &[]).len(), 2);
         for row in search("", None, &[], &[]) {
             for dark in [false, true] {
                 assert!(row.preview(dark).unwrap().is_some())
