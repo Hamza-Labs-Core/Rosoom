@@ -381,7 +381,9 @@ impl DiagramEdge {
                 .and_then(|v| v.parse::<f32>().ok())
                 .filter(|v| (1.0..=100000.).contains(v))
         {
-            text.bounds.w = width;
+            // Shaping caps the line count at the box height. Measure with the
+            // same vertical room as TextBox::fit_lines before anchoring the label.
+            text.bounds = Box2::new(0., 0., width, 100000.);
             (width, h.max(text.lines_height() + 8.))
         } else {
             (w, h)

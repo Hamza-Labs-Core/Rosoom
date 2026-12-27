@@ -341,9 +341,13 @@ pub(crate) fn architecture(key: &str) -> Option<Architecture> {
         "dfdEntity" => ("rectangle;", "Receives the receipt", "يتلقى الإيصال"),
         "dfdProcess" => ("ellipse;", "Calculates the total", "يحسب المجموع"),
         "dfdStore" => ("cylinder3;size=12;", "Stores orders", "يحفظ الطلبات"),
-        "dfdFlow" => ("singleArrow;", "Order details", "تفاصيل الطلب"),
+        "dfdFlow" => (
+            "singleArrow;arrowWidth=0.55;arrowSize=0.3;",
+            "Order details",
+            "تفاصيل الطلب",
+        ),
         "threatBoundary" => (
-            "rectangle;dashed=1;dashPattern=3 3;verticalAlign=top;",
+            "rectangle;rounded=1;arcSize=8;dashed=1;dashPattern=3 3;verticalAlign=top;",
             "Internal network",
             "الشبكة الداخلية",
         ),
@@ -782,7 +786,7 @@ mod tests {
         ));
         assert!(matches!(
             search("حاوية", None, &icons, &[]).as_slice(),
-            [Row::Cloud(_)]
+            [Row::Shape(entry), Row::Cloud(found)] if entry.key == "c4Container" && found.id == icon.id
         ));
         let sets = [AvailableSet {
             id: "storage",

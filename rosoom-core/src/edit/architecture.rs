@@ -121,6 +121,7 @@ mod tests {
         assert_eq!(text.align, Align::Right);
         assert!(!text.no_wrap);
         assert!((190.0..=200.0).contains(&text.bounds.w));
+        assert!(text.shaped_lines().unwrap().len() > 2);
         assert!(text.bounds.h > 40.);
     }
 }
