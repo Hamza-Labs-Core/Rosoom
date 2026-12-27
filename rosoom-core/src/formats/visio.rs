@@ -561,7 +561,7 @@ fn page_info<'a>(
             .unwrap_or("Page")
             .to_owned(),
         part,
-        has_rel: page.children().any(|n| tag(*n) == "Rel"),
+        has_rel: page.children().any(|n| tag(n) == "Rel"),
         rels,
         width,
         height,

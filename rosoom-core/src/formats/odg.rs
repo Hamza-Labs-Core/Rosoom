@@ -496,8 +496,8 @@ struct LocalTransform {
     skewed: bool,
 }
 
-impl Default for LocalTransform {
-    fn default() -> Self {
+impl LocalTransform {
+    fn identity() -> Self {
         Self {
             matrix: Transform::identity(),
             rotation_deg: 0.,
@@ -843,6 +843,7 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
         st
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn visit_children(
         &mut self,
         container: Node<'a, 'a>,
@@ -1031,7 +1032,7 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                 let geom = n.children().find(|c| tag(*c) == "enhanced-geometry");
                 let kind = geom.and_then(|g| field(g, "type")).unwrap_or("rectangle");
                 let has_equations =
-                    geom.is_some_and(|g| g.children().any(|c| tag(*c) == "equation"));
+                    geom.is_some_and(|g| g.children().any(|c| tag(c) == "equation"));
                 let mirror_h = geom
                     .is_some_and(|g| matches!(field(g, "mirror-horizontal"), Some("true" | "1")));
                 let mirror_v =
@@ -2023,7 +2024,7 @@ fn has_odf_macros_in_package(pkg: &Package) -> bool {
 
 fn has_odf_macros_in_xml(root: Node) -> bool {
     root.descendants()
-        .any(|n| tag(n) == "scripts" && n.children().any(Node::is_element))
+        .any(|n| tag(n) == "scripts" && n.children().any(|c| c.is_element()))
 }
 
 impl DiagramSession {
@@ -2269,7 +2270,7 @@ fn convert_odg_pages<'p>(
             &default_layer_id,
             (0., 0.),
             None,
-            LocalTransform::default(),
+            LocalTransform::identity(),
             None,
             0,
         )?;

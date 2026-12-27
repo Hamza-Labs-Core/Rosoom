@@ -106,7 +106,7 @@ fn build_cfb_v3(streams: &[(&str, bool, &[u8])]) -> Vec<u8> {
         for &entry in &mini_fat {
             mf_bytes.extend_from_slice(&entry.to_le_bytes());
         }
-        while mf_bytes.len() % 512 != 0 {
+        while !mf_bytes.len().is_multiple_of(512) {
             mf_bytes.extend_from_slice(&FREESECT.to_le_bytes());
         }
         let cnt = (mf_bytes.len() / 512) as u32;

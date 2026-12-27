@@ -179,7 +179,7 @@ impl<'a> CompoundFile<'a> {
             );
             let name_len = u16::from_le_bytes([raw_entry[64], raw_entry[65]]) as usize;
             ensure!(
-                name_len <= 64 && name_len % 2 == 0,
+                name_len <= 64 && name_len.is_multiple_of(2),
                 "invalid CFB directory name length"
             );
             let mut units = Vec::with_capacity(name_len / 2);

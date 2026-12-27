@@ -1334,13 +1334,13 @@ impl<'a> VsdReader<'a> {
                 let is_utf16 = self.is_v11();
                 if let Some(sh) = &mut self.current_shape {
                     sh.names.insert(hdr.id, (raw, is_utf16));
-                } else if self.in_page_sheet
-                    && let Some(page) = &mut self.current_page
-                    && let Some(layer) = page.layers.last_mut()
-                {
+                } else if self.in_page_sheet {
                     let cp = self.default_codepage();
                     let decoded = self.decode_raw_string(&raw, is_utf16, cp);
-                    if !decoded.trim().is_empty() {
+                    if !decoded.trim().is_empty()
+                        && let Some(page) = &mut self.current_page
+                        && let Some(layer) = page.layers.last_mut()
+                    {
                         layer.name = decoded;
                     }
                 }
@@ -3239,18 +3239,15 @@ impl<'a> PageLowerer<'a> {
                 if end_byte > start_byte {
                     runs.push(Run {
                         range: start_byte..end_byte,
+                        bold: ch_prop.bold,
+                        italic: ch_prop.italic,
+                        underline: ch_prop.underline,
                         font: ch_prop
                             .font_id
                             .and_then(|fid| self.model.fonts.get(&(fid as u32)))
                             .map(|f| f.name.clone()),
                         size: ch_prop.size_in.map(|s| (s * DPI).clamp(1.0, 512.0) as f32),
                         color: ch_prop.color,
-                        background: None,
-                        bold: ch_prop.bold,
-                        italic: ch_prop.italic,
-                        underline: ch_prop.underline,
-                        strike: false,
-                        script: None,
                         link: None,
                     });
                 }
