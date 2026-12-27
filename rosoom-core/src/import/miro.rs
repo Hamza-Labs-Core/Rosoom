@@ -105,8 +105,9 @@ fn array_looks_like_miro(arr: &[Value]) -> bool {
     })
 }
 
-pub(super) fn import_svg(root: Node<'_, '_>) -> Result<Option<ImportedDiagram>> {
-    // 1. Check `<metadata>` or `<script type="application/json">` carrying Miro board JSON.
+pub(super) fn import_svg(raw_xml: &str, root: Node<'_, '_>) -> Result<Option<ImportedDiagram>> {
+    // 1. Check `<metadata>` or `<script type="application/json">` carrying Miro board JSON
+    // (supporting plain text, XML-escaped JSON, CDATA sections, and inline HTML fragments).
     for node in root.descendants().filter(|n| n.is_element()) {
         let tag = node.tag_name().name();
         let is_meta = tag == "metadata"
@@ -114,9 +115,18 @@ pub(super) fn import_svg(root: Node<'_, '_>) -> Result<Option<ImportedDiagram>> 
                 && node
                     .attribute("type")
                     .is_some_and(|t| t.eq_ignore_ascii_case("application/json")));
-        if is_meta
-            && let Some(txt) = node.text().map(str::trim)
-            && txt.starts_with('{')
+        if !is_meta {
+            continue;
+        }
+        let candidate = if node.first_element_child().is_none() {
+            node.text()
+        } else if let (Some(first), Some(last)) = (node.first_child(), node.last_child()) {
+            raw_xml.get(first.range().start..last.range().end)
+        } else {
+            None
+        };
+        if let Some(txt) = candidate.map(str::trim)
+            && (txt.starts_with('{') || txt.starts_with('['))
             && txt.len() <= MAX_IMPORT_JSON_BYTES
             && ensure_json_depth(txt.as_bytes(), MAX_JSON_DEPTH).is_ok()
             && let Ok(val) = serde_json::from_str::<Value>(txt)

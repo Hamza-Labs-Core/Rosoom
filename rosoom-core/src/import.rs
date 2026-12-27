@@ -272,7 +272,7 @@ pub(crate) fn import_miro_svg_node(
     if !looks_like_miro_svg(raw_xml) {
         return Ok(None);
     }
-    miro::import_svg(root)
+    miro::import_svg(raw_xml, root)
 }
 
 fn looks_like_graphml(text: &str) -> bool {

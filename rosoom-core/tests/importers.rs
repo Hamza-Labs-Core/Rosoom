@@ -758,7 +758,7 @@ fn imports_miro_board_json_rtb_zip_and_svg_with_metadata() {
     assert_eq!(imported_rtb.session.pages()[0].nodes.len(), 3);
     assert!(parse(&rtb_zip).is_ok());
 
-    // 3. Miro SVG-with-metadata
+    // 3. Miro SVG-with-metadata (both inline HTML inside <metadata> and <![CDATA[...]]>)
     let miro_svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><metadata id="miro-board-data">{}</metadata><rect width="10" height="10"/></svg>"#,
         std::str::from_utf8(miro_json).unwrap()
@@ -768,6 +768,15 @@ fn imports_miro_board_json_rtb_zip_and_svg_with_metadata() {
         .expect("Miro SVG-with-metadata must import as editable Miro session");
     assert_eq!(imported_svg.source, ImportSource::Miro);
     assert_eq!(imported_svg.session.pages()[0].nodes.len(), 3);
+
+    let miro_cdata_svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><metadata id="miro-board-data"><![CDATA[{}]]></metadata><rect width="10" height="10"/></svg>"#,
+        std::str::from_utf8(miro_json).unwrap()
+    );
+    let imported_cdata = import_diagram(miro_cdata_svg.as_bytes(), Some("board-cdata.svg"))
+        .unwrap()
+        .expect("Miro CDATA SVG-with-metadata must import as editable Miro session");
+    assert_eq!(imported_cdata.session.pages()[0].nodes.len(), 3);
 
     // Clean .drawio round-trip
     let xml = write_drawio(&imported.session).unwrap();
