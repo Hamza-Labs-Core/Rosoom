@@ -116,6 +116,9 @@ impl Shelf {
         let mut y = 0;
         let mut col = 0;
         for (section, e) in rows {
+            if ui.get_replacing_shape() && !rosoom_core::panel::replacement(e) {
+                continue;
+            }
             if section != group {
                 if col != 0 {
                     y += 86;
