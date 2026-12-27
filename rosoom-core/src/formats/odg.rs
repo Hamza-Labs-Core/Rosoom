@@ -759,6 +759,9 @@ struct PendingEdge<'a> {
     link: Option<String>,
 }
 
+type GluePoints = HashMap<String, (f32, f32)>;
+type OdgShapeRecord = (String, Box2, GluePoints);
+
 struct PageBuilder<'a, 'p> {
     page_idx: usize,
     pkg: Option<&'a Package<'p>>,
@@ -767,7 +770,7 @@ struct PageBuilder<'a, 'p> {
     unshown: &'a mut Vec<Unshown>,
     layer_ids: HashMap<String, String>,
     default_layer_id: String,
-    shape_map: HashMap<String, (String, Box2, HashMap<String, (f32, f32)>)>,
+    shape_map: HashMap<String, OdgShapeRecord>,
     pending_edges: Vec<PendingEdge<'a>>,
     cells_xml: String,
     next_cell: usize,
