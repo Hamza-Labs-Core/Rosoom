@@ -6,7 +6,9 @@ Both commands are at the bottom of the inspector, and in the command field.
 
 Select two or more shapes to arrange only those shapes. Select a single group, container or swimlane to arrange its contents in place. With no selection or one ordinary shape, **Arrange** uses the whole page.
 
-1. Open **Arrange** and use <kbd>↑</kbd> and <kbd>↓</kbd> to preview a layout. Choose **Left to right**, **Right to left**, **Top to bottom**, **Tree** or **Organization chart** for a hierarchy.
+Press <kbd>Ctrl+Shift+A</kbd> or choose **Auto layout with layered flow** in the command field to apply it immediately. Flow starts on the right when the diagram or interface is Arabic.
+
+1. Open **Arrange** and use <kbd>↑</kbd> and <kbd>↓</kbd> to preview a layout. Choose **Tree** to center parents over their branches or **Layered flow** to group steps into ranks and reduce crossings. Press <kbd>D</kbd> to cycle through left to right, right to left, top to bottom and bottom to top.
 2. Try **Circle** for peers, **Concentric rings** for levels around a root, **Organic** for a network, **Mind map** for branches or **Compact grid** to pack shapes into rows.
 3. Press <kbd>S</kbd> to cycle through 16, 32 and 64 units of spacing. Press <kbd>D</kbd> to change direction. Arabic windows and diagrams start from the right. In **Mind map**, press <kbd>B</kbd> to switch between balanced branches and one direction.
 4. Press <kbd>C</kbd> to toggle **Arrange contents**. By default containers move as units. Turn this on to arrange each container separately before placing it. A container can grow to fit.

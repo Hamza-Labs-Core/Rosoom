@@ -31,7 +31,7 @@ export struct ShapeTile { key:string, label:string, art:image, top:int, col:int 
 export struct CloudTile { pinnable:bool, starred:bool, label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, select-kind, select-connected, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, reroute, next-start, next-end, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, row-sort, column-add, column-remove, column-left, column-right, cell-merge, cell-split, row-header, row-fill, column-fill, uml-association, uml-directed, uml-aggregation, uml-composition, uml-generalization, uml-realization, uml-dependency, uml-call, uml-async, uml-reply, uml-transition, uml-flow, uml-link, uml-containment, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, paint-style, keep-painting, give-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find, comments, create-subpage }
+export enum Command { undo, redo, select, connect, add-page, delete-page, rename-page, copy-page, page-up, page-down, replace-one, replace-all, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, select-kind, select-connected, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, reroute, next-start, next-end, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, row-sort, column-add, column-remove, column-left, column-right, cell-merge, cell-split, row-header, row-fill, column-fill, uml-association, uml-directed, uml-aggregation, uml-composition, uml-generalization, uml-realization, uml-dependency, uml-call, uml-async, uml-reply, uml-transition, uml-flow, uml-link, uml-containment, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, paint-style, keep-painting, give-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find, comments, create-subpage }
 /// Where a shape is dragged from, and which one it is there.
 export enum DragFrom { preset, shape, cloud }
 export struct DragItem { from:DragFrom, key:string, index:int }
@@ -1329,13 +1329,15 @@ export component EditorWindow inherits Window {
     in property <bool> file-locked;
     private property <bool> unlocking;
     callback edit-locked();
+    in property <bool> visio-copy-available;
+    callback copy-visio();
     public function ask-to-edit() {
-        if root.file-locked && !root.update-installing && !root.confirm-close && !root.dialog-open { root.file-menu = false; root.unlocking = true; }
+        if (root.file-locked || root.visio-copy-available) && !root.update-installing && !root.confirm-close && !root.dialog-open { root.file-menu = false; root.unlocking = true; }
     }
     function end-unlocking(edit: bool) {
         root.unlocking = false;
         root.focus-editor();
-        if edit { root.edit-locked(); }
+        if edit { if root.visio-copy-available { root.copy-visio(); } else { root.edit-locked(); } }
     }
     /// A style was copied and can be pasted.
     in property <bool> style-copied;
@@ -1406,6 +1408,26 @@ export component EditorWindow inherits Window {
         if adding && root.comment-error == "" { root.comment-index = max(0,root.comment-rows.length - 1); }
         root.comment-index = max(0,min(root.comment-index,root.comment-rows.length - 1));
     }
+    in-out property <string> page-draft;
+    private property <bool> naming-page;
+    function finish-name() {
+        if root.page-draft == "" { return; }
+        root.naming-page = false;
+        root.command(Command.rename-page);
+        root.focus-editor();
+    }
+    in-out property <bool> replace-mode;
+    in-out property <bool> current-only;
+    in-out property <bool> whole-word;
+    in-out property <bool> exact-marks;
+    in-out property <bool> match-case;
+    in-out property <string> replacement;
+    private property <bool> label-search: root.replace-mode && !root.outline-open && !root.view-only;
+    function step-match(delta:int) {
+        if root.found.length == 0 { return; }
+        root.found-row = Math.mod(root.found-row + delta + root.found.length,root.found.length);
+        root.go-to(root.found[root.found-row].key);
+    }
     in-out property <bool> find-open;
     in-out property <bool> outline-open;
     private property <string> outline-query;
@@ -1445,14 +1467,14 @@ export component EditorWindow inherits Window {
     callback find(string);
     callback go-to(string);
     function close-find() {
-        root.find-open = false; root.outline-open = false;
+        root.find-open = false; root.replace-mode = false; root.outline-open = false;
         root.focus-editor();
     }
     function choose-found(row:int) {
         if root.update-installing || row < 0 || row >= root.found.length { return; }
         let key = root.found[row].key;
         root.found-row = row;
-        root.close-find();
+        if !root.label-search { root.close-find(); }
         root.go-to(key);
     }
     /// The names and values of what is selected (its kind: 1 a shape, 2 a
@@ -1499,7 +1521,7 @@ export component EditorWindow inherits Window {
         if !root.update-installing && root.apply-data() { root.close-data(); }
     }
     /// A question or a text is open over the drawing.
-    out property <bool> asking: recovered.open || root.link-prompt != "" || root.unlocking || root.style-open || root.data-open || root.comments-open || root.find-open;
+    out property <bool> asking: root.naming-page || recovered.open || root.link-prompt != "" || root.unlocking || root.style-open || root.data-open || root.comments-open || root.find-open;
     /// The session ends: have a copy of the unsaved work when this returns, after no longer
     /// than this. False when something is missing in it.
     callback keep-now(duration) -> bool;
@@ -1593,7 +1615,7 @@ export component EditorWindow inherits Window {
     public function open-dropped(path:string) { root.ask-open(path,false); }
     /// Nothing is in front of the drawing that a dropped file would change.
     public pure function takes-files() -> bool {
-        return !root.recent-open && !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && !recovered.open && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.data-open && !root.comments-open && !root.find-open && root.save-warning == "";
+        return !root.naming-page && !root.recent-open && !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && !recovered.open && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.data-open && !root.comments-open && !root.find-open && root.save-warning == "";
     }
     // Pictures to insert, by their files.
     callback pick-picture();
@@ -1643,7 +1665,7 @@ export component EditorWindow inherits Window {
         root.renaming = -1; root.more-tools = false; root.file-menu = false; root.heads-open = 0; root.fonts-open = false;
         root.templates-open = false; root.template-pending = -1; root.design-open = false;
         root.dialog-open = false; root.dialog-path = "";
-        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false; root.style-open = false; root.style-problem = ""; root.data-open = false; root.data-problem = ""; root.comments-open = false; root.find-open = false; root.outline-open = false; root.find-query = ""; root.writing = 0; root.then-do = 0;
+        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false; root.style-open = false; root.style-problem = ""; root.data-open = false; root.data-problem = ""; root.comments-open = false; root.find-open = false; root.replace-mode = false; root.outline-open = false; root.find-query = ""; root.replacement = ""; root.naming-page = false; root.writing = 0; root.then-do = 0;
         actions-menu.close(); root.duplicate-drag = false;
         root.paste-x = root.doc-width / 2; root.paste-y = root.doc-height / 2;
         root.fit();
@@ -1695,7 +1717,7 @@ export component EditorWindow inherits Window {
         root.data-open = false;
         root.data-problem = "";
         root.comments-open = false;
-        root.find-open = false; root.outline-open = false;
+        root.find-open = false; root.replace-mode = false; root.outline-open = false;
         root.save-warning = "";
         root.recovery = false;
         root.opening = false;
@@ -1797,6 +1819,7 @@ export component EditorWindow inherits Window {
         if root.start-template(index,confirmed) {
             root.dialog-path = "";
             root.close-templates();
+            root.route-status = root.rtl ? "تم فتح القالب" : "Template opened";
             root.fit();
         } else {root.template-error = true; root.template-pending = -1; search.focus();}
     }
@@ -1814,21 +1837,38 @@ export component EditorWindow inherits Window {
     private property <bool> last-balanced;
     private property <bool> last-contents;
     private property <[string]> layout-names: root.rtl
-        ? ["من اليسار إلى اليمين","من اليمين إلى اليسار","من الأعلى إلى الأسفل","شجرة","هيكل تنظيمي","دائرة","حلقات متحدة المركز","عضوي","خريطة ذهنية","شبكة مدمجة","الموصلات فقط"]
-        : ["Left to right","Right to left","Top to bottom","Tree","Organization chart","Circle","Concentric rings","Organic","Mind map","Compact grid","Connectors only"];
+        ? ["من اليسار إلى اليمين","من اليمين إلى اليسار","من الأعلى إلى الأسفل","شجرة","هيكل تنظيمي","دائرة","حلقات متحدة المركز","عضوي","خريطة ذهنية","شبكة مدمجة","الموصلات فقط","تدفق طبقي"]
+        : ["Left to right","Right to left","Top to bottom","Tree","Organization chart","Circle","Concentric rings","Organic","Mind map","Compact grid","Connectors only","Layered flow"];
+    private property <string> direction-name: root.layout-direction == 3 ? (root.rtl ? "من الأسفل إلى الأعلى" : "Bottom to top") : root.layout-names[root.layout-direction];
     private property <[string]> layout-options: [
         (root.rtl ? "التباعد (S) " : "Spacing (S) ") + root.layout-spacing,
-        "(D) " + root.layout-names[root.layout-direction],
+        "(D) " + root.direction-name,
         (root.rtl ? "ترتيب المحتوى (C) " : "Arrange contents (C) ") + (root.layout-contents ? (root.rtl ? "نعم" : "On") : (root.rtl ? "لا" : "Off")),
         root.layout-balanced ? (root.rtl ? "متوازنة (B)" : "Balanced (B)") : (root.rtl ? "اتجاه واحد (B)" : "One direction (B)")
     ];
     public function change-layout-option(i:int) {
         if root.design-theme || root.design-index == 10 { return; }
         if i == 0 { root.layout-spacing = root.layout-spacing == 64 ? 16 : root.layout-spacing * 2; }
-        if i == 1 { root.layout-direction = mod(root.layout-direction + 1,3); }
+        if i == 1 { root.layout-direction = mod(root.layout-direction + 1,4); }
         if i == 2 { root.layout-contents = !root.layout-contents; }
         if i == 3 && root.design-index == 8 { root.layout-balanced = !root.layout-balanced; }
-        root.preview-design(root.design-index < 3 ? root.layout-direction : root.design-index,root.design-dark);
+        root.preview-design(root.design-index < 3 ? (root.layout-direction == 3 ? 11 : root.layout-direction) : root.design-index,root.design-dark);
+    }
+    function quick-layout() {
+        if root.view-only || root.update-installing || root.dialog-open || root.confirm-close || recovered.open || !root.flush-composition() {return;}
+        root.design-theme = false;
+        root.design-index = 11;
+        root.design-was = 11;
+        root.design-was-dark = root.dark;
+        root.layout-direction = root.rtl || root.diagram-rtl ? 1 : 0;
+        root.layout-spacing = 32;
+        root.layout-balanced = true;
+        root.layout-contents = false;
+        root.design-dark = root.dark;
+        root.design-open = true;
+        root.design-ready = true;
+        root.apply-design();
+        if root.design-open { keys.focus(); }
     }
     public function repeat-layout() {
         if root.last-layout < 0 { root.open-design(false); return; }
@@ -1877,7 +1917,7 @@ export component EditorWindow inherits Window {
     callback page-design(bool,int,bool,bool) -> bool;
     public function preview-design(index:int, dark:bool) {
         if !root.design-open || root.update-installing {return;}
-        if !root.design-theme && index >= 3 && root.design-index < 3 {
+        if !root.design-theme && index >= 3 && root.design-index < 3 && root.layout-direction != 3 {
             root.layout-direction = root.rtl || root.diagram-rtl ? 1 : 0;
         }
         root.design-index = index;
@@ -1910,6 +1950,7 @@ export component EditorWindow inherits Window {
             if root.page-design(root.design-theme,root.design-index,root.design-dark,true) {
                 root.close-design();
                 if !root.design-theme {
+                    root.route-status = (root.rtl ? "تم الترتيب · " : "Applied layout · ") + root.layout-names[root.design-index] + (root.design-index == 3 || root.design-index == 11 ? " · " + root.direction-name : "");
                     root.last-layout = root.design-index;
                     root.last-direction = root.layout-direction;
                     root.last-spacing = root.layout-spacing;
@@ -2598,6 +2639,7 @@ export component EditorWindow inherits Window {
     private property <[PaletteItem]> palette: [
 
         { id: 40, ar: "فتح ملف", en: "Open file", keys: "Ctrl+O" },
+        { id: 201, ar: "جديد من قالب", en: "New from template", keys: "Ctrl+N" },
         { id: 164, ar: "الملفات الأخيرة", en: "Recent files", keys: "Ctrl+Shift+O" },
         { id: 102, ar: "تحرير الملف المقفل", en: "Edit the locked file", keys: "" },
         { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S" },
@@ -2628,7 +2670,7 @@ export component EditorWindow inherits Window {
         { id: 75, ar: "الحجم نفسه", en: "Same size", keys: "Alt+Shift+S" },
         { id: 125, ar: "أنماط سريعة", en: "Quick styles", keys: "" },
         { id: 124, ar: "تعديل مقابض الشكل", en: "Adjust shape handles", keys: "" },
-        { id: 76, ar: "قلب أفقي", en: "Flip horizontally", keys: "Ctrl+H" },
+        { id: 76, ar: "قلب أفقي", en: "Flip horizontally", keys: "Ctrl+Shift+H" },
         { id: 77, ar: "قلب عمودي", en: "Flip vertically", keys: "Ctrl+J" },
         { id: 78, ar: "تدوير إلى اليسار", en: "Turn left", keys: "Ctrl+L" },
         { id: 79, ar: "تدوير إلى اليمين", en: "Turn right", keys: "Ctrl+R" },
@@ -2701,12 +2743,18 @@ export component EditorWindow inherits Window {
         { id: 108, ar: "رسم من نص SQL أو PlantUML أو Mermaid", en: "Diagram from text · SQL, PlantUML, Mermaid", keys: "" },
         { id: 142, ar: "قراءة الرسم وفحص إمكانية الوصول", en: "Read diagram and check accessibility", keys: "Shift+F9" },
         { id: 99, ar: "التعليقات", en: "Comments", keys: "F8" },
+        { id: 169, ar: "بحث واستبدال", en: "Find and replace", keys: "Ctrl+H" },
+        { id: 165, ar: "تغيير اسم الصفحة", en: "Rename page", keys: "" },
+        { id: 166, ar: "نسخ الصفحة", en: "Copy page", keys: "" },
+        { id: 167, ar: "نقل الصفحة لأعلى", en: "Move page up", keys: "" },
+        { id: 168, ar: "نقل الصفحة لأسفل", en: "Move page down", keys: "" },
         { id: 98, ar: root.view-only ? "بحث في نصوص الرسم" : "بحث في التسميات والبيانات", en: root.view-only ? "Find text" : "Find in labels and data", keys: "Ctrl+F" },
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
         { id: 48, ar: root.page-white ? "صفحة داكنة" : "صفحة بيضاء", en: root.page-white ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
         { id: 33, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
         { id: 36, ar: "الحجم الفعلي", en: "Actual size", keys: "Ctrl+0" },
         { id: 37, ar: "ترتيب الأشكال", en: "Arrange", keys: "" },
+        { id: 202, ar: "ترتيب تلقائي بتدفق طبقي", en: "Auto layout with layered flow", keys: "Ctrl+Shift+A" },
         { id: 151, ar: "تكرار آخر ترتيب", en: "Repeat last layout", keys: "Ctrl+Shift+Space" },
         { id: 150, ar: "إعداد الصفحة والمسطرة", en: "Page setup and ruler", keys: "" },
         { id: 38, ar: "ألوان المخطط", en: "Diagram theme", keys: "" },
@@ -2859,7 +2907,12 @@ export component EditorWindow inherits Window {
         }
         else if id == 142 { root.show-outline(true); }
         else if id == 99 { root.command(Command.comments); }
-        else if id == 98 { root.command(Command.find); }
+        else if id == 98 { root.replace-mode = false; root.command(Command.find); }
+        else if id == 169 && !root.view-only { root.replace-mode = true; root.command(Command.find); }
+        else if id == 165 && !root.view-only { root.page-draft = root.pages[root.page]; root.naming-page = true; }
+        else if id == 166 && !root.view-only { root.command(Command.copy-page); }
+        else if id == 167 && !root.view-only && root.page > 0 { root.command(Command.page-up); }
+        else if id == 168 && !root.view-only && root.page + 1 < root.pages.length { root.command(Command.page-down); }
         else if id >= 50 && id <= 55 {
             if root.selection.edge { root.command([Command.route-straight,Command.route-angled,Command.route-curved,Command.route-rounded,Command.route-jumps,Command.route-reset][id - 50]); }
         }
@@ -2876,6 +2929,8 @@ export component EditorWindow inherits Window {
         else if id == 38 { root.open-design(true); }
         else if id == 39 { root.open-about(); }
         else if id == 40 { root.open-document(); }
+        else if id == 201 { root.open-templates(); }
+        else if id == 202 { root.quick-layout(); }
         else if id == 164 { root.show-recent(); }
         else if id == 200 { root.request-print(); }
     }
@@ -3039,7 +3094,16 @@ export component EditorWindow inherits Window {
                     if e.text == Key.Return && e.modifiers.control { root.post-comment(); return accept; }
                     return reject;
                 }
+                if root.naming-page {
+                    if e.text == Key.Escape { root.naming-page = false; root.focus-editor(); return accept; }
+                    return reject;
+                }
                 if root.find-open {
+                    if !root.outline-open && !root.view-only {
+                        if e.text == Key.F3 { root.step-match(e.modifiers.shift ? -1 : 1); return accept; }
+                        if e.modifiers.control && (e.text == "h" || e.text == "H" || e.text == "ا") { root.replace-mode = true; root.find(root.find-query); return accept; }
+                        if e.text == Key.Tab || e.text == Key.Backtab || e.text == Key.Return { return reject; }
+                    }
                     if e.text == Key.Escape {root.close-find(); return accept;}
                     if e.text == Key.Return {root.choose-found(root.found-row); return accept;}
                     if e.text == Key.PageDown {root.found-row = max(0,min(root.found-row + 7,root.found.length - 1)); return accept;}
@@ -3086,7 +3150,7 @@ export component EditorWindow inherits Window {
                     }
                     return reject;
                 }
-                if e.modifiers.control && !e.modifiers.shift && (e.text == "n" || e.text == "N") {root.open-templates();return accept;}
+                if e.modifiers.control && !e.modifiers.shift && (e.text == "n" || e.text == "N" || e.text == "ى") {root.open-templates();return accept;}
                 if e.modifiers.control && e.modifiers.shift && (e.text == "o" || e.text == "O" || e.text == "خ" || e.text == "÷") {root.show-recent();return accept;}
                 if e.modifiers.control && (e.text == "o" || e.text == "O") {root.open-document();return accept;}
                 if e.modifiers.control && !e.modifiers.shift && (e.text == "p" || e.text == "P" || e.text == "ح") {root.request-print();return accept;}
@@ -3102,7 +3166,7 @@ export component EditorWindow inherits Window {
                     else if !root.design-theme && (e.text == "b" || e.text == "B" || e.text == "لا") {root.change-layout-option(3);}
                     else if e.text == Key.Return {root.apply-design();}
                     else if e.text == Key.UpArrow || e.text == Key.DownArrow || e.text == Key.Tab {
-                        root.preview-design(mod(root.design-index + ((e.text == Key.UpArrow || e.modifiers.shift) ? (root.design-theme ? 2 : 10) : 1),root.design-theme ? 3 : 11),root.design-dark);
+                        root.preview-design(mod(root.design-index + ((e.text == Key.UpArrow || e.modifiers.shift) ? (root.design-theme ? 2 : root.layout-names.length - 1) : 1),root.design-theme ? 3 : root.layout-names.length),root.design-dark);
                     } else if root.design-theme && (e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == " ") {
                         root.preview-design(root.design-index,!root.design-dark);
                     }
@@ -3304,11 +3368,13 @@ export component EditorWindow inherits Window {
                         if !(e.modifiers.control && (e.text == "s" || e.text == "S")) { return reject; }
                     }
                     if !root.confirm-close && !root.dialog-open && !root.has-inline-focus && !root.has-composition {
-                        if root.renaming < 0 && canvas.button == PointerEventButton.other && !e.modifiers.control {
-                            if e.modifiers.control && e.modifiers.shift && e.text == " " && !root.view-only {
-                                if !e.repeat { root.palette-run(151); }
+                        if root.renaming < 0 && canvas.button == PointerEventButton.other && !root.view-only && e.modifiers.control && e.modifiers.shift && !e.modifiers.alt {
+                            if e.text == " " || e.text == "a" || e.text == "A" || e.text == "ش" || e.text == "ِ" {
+                                if !e.repeat { root.palette-run(e.text == " " ? 151 : 202); }
                                 return accept;
                             }
+                        }
+                        if root.renaming < 0 && canvas.button == PointerEventButton.other && !e.modifiers.control {
                             if root.view-only && e.modifiers.alt && e.text == Key.F8 { root.next-target(); return accept; }
                             if e.modifiers.alt && e.text == Key.Return && root.focus-link != "" { root.palette-run(163); return accept; }
                             if e.text == Key.F11 || (root.full-screen && e.text == Key.Escape) {
@@ -3351,8 +3417,12 @@ export component EditorWindow inherits Window {
                                 if e.text == "i" || e.text == "I" || e.text == "ه" { root.command(Command.italic);return accept; }
                                 if e.text == "u" || e.text == "U" || e.text == "ع" { root.command(Command.underline);return accept; }
                             }
+                            if e.modifiers.control && !e.modifiers.alt && !root.view-only && (e.text == "h" || e.text == "H" || e.text == "ا" || e.text == "أ") {
+                                if e.modifiers.shift { if root.selection.node { root.palette-run(76); } }
+                                else { root.palette-run(169); }
+                                return accept;
+                            }
                             if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && root.selection.node {
-                                if e.text == "h" || e.text == "H" || e.text == "ا" { root.palette-run(76);return accept; }
                                 if e.text == "j" || e.text == "J" || e.text == "ت" { root.palette-run(77);return accept; }
                                 if e.text == "l" || e.text == "L" || e.text == "م" { root.palette-run(78);return accept; }
                                 if e.text == "r" || e.text == "R" || e.text == "ق" { root.palette-run(79);return accept; }
@@ -3401,6 +3471,7 @@ export component EditorWindow inherits Window {
                     if e.text == Key.Escape { root.renaming = -1; root.confirm-close = false; root.dialog-open = false; root.command(Command.cancel); self.focus(); return accept; }
                     if root.confirm-close || root.dialog-open { return reject; }
                     if e.text == Key.F8 { root.palette-run(99); return accept; }
+                    if e.text == Key.F12 && root.visio-copy-available { root.ask-to-edit(); return accept; }
                     if e.text == Key.F12 && !root.view-only { root.save-as(); return accept; }
                     if !e.modifiers.control { return reject; }
                     if e.text == "0" { root.actual-size(); return accept; }
@@ -3528,6 +3599,11 @@ export component EditorWindow inherits Window {
                                 text:root.rtl ? root.refused-ar : root.refused;
                             }
                             Rectangle { horizontal-stretch:1; }
+                            if root.visio-copy-available: IconButton {
+                                icon:EditIcons.edit; text:root.rtl ? "إنشاء نسخة draw.io" : "Make draw.io copy";
+                                accessible-description:root.rtl ? "اضغط F12 لنسخ الرسم مع طبقاته وبياناته." : "Press F12 to copy the drawing with its layers and data.";
+                                enabled:!root.update-installing; clicked => {root.ask-to-edit();}
+                            }
                             if root.file-locked: IconButton { icon:EditIcons.edit; text:root.rtl ? "تحرير" : "Edit"; enabled:!root.update-installing; clicked => {root.ask-to-edit();} }
                             if root.dark: IconButton {
                                 icon:AppIcons.night-paper; enabled:!root.page-own-look && !root.update-installing;
@@ -3943,7 +4019,7 @@ export component EditorWindow inherits Window {
                             }
                             }
                             if root.page-tab || root.view-only: Flickable {
-                                y: 51px; height: parent.height - (root.view-only ? 51px : 101px); content-width: self.width; content-height: max(self.height,root.pages.length * 40px + 20px);
+                                y: 51px; height: parent.height - (root.view-only ? 51px : 177px); content-width: self.width; content-height: max(self.height,root.pages.length * 40px + 20px);
                                 for page-caption[i] in root.pages: Rectangle {
                                     x: 10px; width: 166px; height: 36px; y: 10px + i * 40px; border-radius: 6px;
                                     background: i == root.page ? Tokens.control : area.has-hover ? Tokens.surface : transparent;
@@ -3953,7 +4029,22 @@ export component EditorWindow inherits Window {
                                     area := TouchArea { enabled: !root.update-installing; clicked => { root.switch-page(i); } }
                                 }
                             }
-                            if root.page-tab && !root.view-only: HorizontalLayout {
+                            if root.page-tab && !root.view-only: VerticalLayout {
+                                x:10px; y:parent.height - 116px; width:166px; height:68px; spacing:4px;
+                                FlexboxLayout {
+                                    flex-direction:root.rtl ? row-reverse : row; spacing:4px;
+                                    Tool { width:81px; label:root.rtl ? "تسمية" : "Rename"; enabled:!root.update-installing;
+                                        clicked => { root.palette-run(165); } }
+                                    Tool { width:81px; label:root.rtl ? "نسخ" : "Copy"; enabled:!root.update-installing; clicked => { root.command(Command.copy-page); } }
+                                }
+                                FlexboxLayout {
+                                    flex-direction:root.rtl ? row-reverse : row; spacing:4px;
+                                    Tool { width:81px; label:root.rtl ? "لأعلى" : "Move up"; enabled:!root.update-installing && root.page > 0; clicked => { root.command(Command.page-up); } }
+                                    Tool { width:81px; label:root.rtl ? "لأسفل" : "Move down"; enabled:!root.update-installing && root.page + 1 < root.pages.length; clicked => { root.command(Command.page-down); } }
+                                }
+                            }
+                            if root.page-tab && !root.view-only: FlexboxLayout {
+                                flex-direction:root.rtl ? row-reverse : row;
                                 x: 10px; y: parent.height - 40px; width: 166px; height: 30px; spacing: 8px;
                                 IconButton { icon: EditIcons.new; text: root.rtl ? "صفحة جديدة" : "New page"; enabled: !root.update-installing; clicked => { root.command(Command.add-page); } }
                                 IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "حذف الصفحة" : "Delete page"; enabled: !root.update-installing && root.pages.length > 1; clicked => { root.command(Command.delete-page); } }
@@ -4870,6 +4961,8 @@ export component EditorWindow inherits Window {
                 }
             }
             picker := Rectangle {
+                accessible-role:AccessibleRole.groupbox;
+                accessible-label:root.file-names[0];
                 visible:root.templates-open;
                 y:titlebar.height; height:parent.height - self.y;
                 background:root.dark ? #1b1e24 : #eceff4;
@@ -4881,7 +4974,7 @@ export component EditorWindow inherits Window {
                         width:min(parent.width - 256px,470px); height:35px; x:(parent.width - self.width)/2; y:8px;
                         background:Look.field; border-color:search.has-focus ? Tokens.focus : Look.field-border; border-radius:7px; border-width:1px;
                         if search.text == "": Text {x:14px;width:parent.width - 28px;color:Tokens.ink-secondary; font-size:13px; horizontal-alignment:root.rtl ? right : left; text:root.rtl ? "البحث في القوالب" : "Search templates";}
-                        search := TextField {x:14px;width:parent.width - 28px; height:parent.height; single-line:true; font-size:13px; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; vertical-alignment:center; edited => {root.filter-templates(root.template-group);} }
+                        search := TextField {accessible-label:root.rtl ? "البحث في القوالب" : "Search templates"; x:14px;width:parent.width - 28px; height:parent.height; single-line:true; font-size:13px; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; vertical-alignment:center; edited => {root.filter-templates(root.template-group);} }
                     }
                 }
                 Text { x:root.rtl ? parent.width * 0.96 - self.width : parent.width * 0.04; y:68px; width:154px; height:38px; horizontal-alignment:root.rtl ? right : left; color:Tokens.ink; font-size:24px;font-weight:700; text:root.rtl ? "القوالب" : "Templates"; }
@@ -4896,6 +4989,9 @@ export component EditorWindow inherits Window {
                     viewport-width:self.width;
                     viewport-height:max(self.height,ceil(root.template-cards.length / root.columns)*self.step);
                     for card[i] in root.template-cards: Rectangle {
+                        accessible-role:AccessibleRole.button;
+                        accessible-label:card.title;
+                        accessible-action-default => {root.template-index = i;root.choose-template(card.index,false);}
                         width:grid.tile; height:grid.step - 14px; y:floor(i / root.columns)*grid.step;
                         x:(root.rtl ? root.columns - 1 - mod(i,root.columns) : mod(i,root.columns))*(grid.tile + 22px);
                         Rectangle {
@@ -4910,7 +5006,9 @@ export component EditorWindow inherits Window {
                     }
                     if root.template-cards.length == 0: Text {width:grid.width; height:80px; horizontal-alignment:center; color:Tokens.ink; text:root.rtl ? "لا توجد قوالب مطابقة" : "No matching templates"; }
                 }
-                Text { x:20px;width:parent.width - 40px; y:parent.height - 30px; height:30px; horizontal-alignment:root.rtl ? left : right; color:Tokens.ink-body; font-size:12px; text:root.template-error ? (root.rtl ? "تعذر فتح القالب" : "Could not open template") : (root.rtl ? "متاح دون اتصال" : "Available offline"); }
+                Text { x:20px;width:parent.width - 40px; y:parent.height - 30px; height:30px; horizontal-alignment:root.rtl ? left : right; color:Tokens.ink-body; font-size:12px; accessible-role:AccessibleRole.text; accessible-live-region:AccessibleLiveness.polite;
+                    accessible-label:root.template-error ? self.text : root.template-cards.length == 0 ? (root.rtl ? "لا توجد قوالب مطابقة" : "No matching templates") : root.template-cards[root.template-index].title + " · " + (root.template-index + 1) + " / " + root.template-cards.length;
+                    text:root.template-error ? (root.rtl ? "تعذر فتح القالب" : "Could not open template") : (root.rtl ? "متاح دون اتصال" : "Available offline"); }
             }
 
             if root.design-open: Rectangle {
@@ -4928,8 +5026,8 @@ export component EditorWindow inherits Window {
                     }
                     Rectangle {
                         x:root.rtl ? parent.width - self.width - 20px : 20px; y:46px; width:180px; height:parent.height - 106px;
-                        property <length> pitch: root.design-theme ? 42px : min(40px,(self.height - 28px) / 11);
-                        for i in (root.design-theme ? 3 : 11): Tool {
+                        property <length> pitch: root.design-theme ? 42px : min(40px,(self.height - 28px) / root.layout-names.length);
+                        for i in (root.design-theme ? 3 : root.layout-names.length): Tool {
                             y:i * parent.pitch; width:parent.width; height:min(34px,parent.pitch - 2px);
                             active: root.design-index == i; ghost: !self.active;
                             label:root.design-theme ? (root.rtl ? ["فيروزي","نيلي","زمردي"][i] : ["Cyan","Indigo","Emerald"][i])
@@ -5292,12 +5390,37 @@ export component EditorWindow inherits Window {
                 }
                 FocusScope { x:0px; y:0px; width:1px; height:1px; focus-on-click:false; changed has-focus => { if self.has-focus { if shape-tab.enabled { shape-tab.take-focus(); } else { page-tab.take-focus(); } } } }
             }
+            if root.naming-page: Rectangle {
+                background:Tokens.scrim;
+                TouchArea {}
+                Rectangle {
+                    width:min(400px,parent.width - 24px); height:132px; x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+                    background:Tokens.popover; border-radius:10px;
+                    accessible-role:groupbox; accessible-label:rename-title.text;
+                    init => { rename-input.focus(); rename-input.select-all(); }
+                    Text { x:12px; y:8px; width:parent.width - 24px; height:28px; color:Tokens.ink; text:rename-title.text; horizontal-alignment:root.rtl ? right : left; }
+                    rename-title := Rectangle {
+                        property <string> text:root.rtl ? "تغيير اسم الصفحة" : "Rename page";
+                        x:12px; y:40px; width:parent.width - 24px; height:34px; background:Look.field; border-radius:5px; border-width:1px; border-color:Tokens.focus;
+                        rename-input := TextField {
+                            x:8px; width:parent.width - 16px; height:100%; single-line:true; text <=> root.page-draft;
+                            color:Tokens.ink; accessible-label:rename-title.text; horizontal-alignment:root.rtl ? right : left;
+                            accepted => { root.finish-name(); }
+                        }
+                    }
+                    FlexboxLayout { x:12px; y:86px; height:32px; width:parent.width - 24px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
+                        Tool { label:root.rtl ? "إلغاء" : "Cancel"; clicked => { root.naming-page = false; root.focus-editor(); } }
+                        Tool { label:root.rtl ? "حفظ" : "Save"; enabled:root.page-draft != ""; primary:true; clicked => { root.finish-name(); } }
+                    }
+                }
+            }
             if root.find-open: Rectangle {
                 init => { find-field.focus(); find-field.select-all(); }
                 TouchArea { clicked => { root.close-find(); } }
                 Rectangle {
                     width:min(460px,parent.width - 24px); x:(parent.width - self.width)/2; y:titlebar.height + 8px;
-                    height:52px + find-list.height + (root.found-count == "" ? 0px : 32px);
+                    property <length> controls-height:root.outline-open || root.view-only ? 0px : root.label-search ? 152px : 38px;
+                    height:52px + self.controls-height + find-list.height + (root.found-count == "" ? 0px : 32px);
                     background:Tokens.popover; border-radius:10px; border-width:1px; border-color:Tokens.border-control;
                     accessible-role:groupbox; accessible-label:root.outline-open && root.reader-open ? root.reader-title : root.outline-open ? root.outline-title : root.rtl ? "بحث" : "Find";
                     TouchArea {}
@@ -5306,14 +5429,40 @@ export component EditorWindow inherits Window {
                         background:Look.field; border-color:find-field.has-focus ? Tokens.focus : Look.field-border; border-radius:7px; border-width:1px;
                         Icon { x:root.rtl ? parent.width - 26px : 10px; y:10px; width:16px; height:16px; icon:DiagramIcons.find; color:Tokens.ink-secondary; }
                         if find-field.text == "": Text { x:root.rtl ? 12px : 36px; width:parent.width - 48px; height:100%; color:Tokens.ink-secondary; font-size:13px; vertical-alignment:center; horizontal-alignment:root.rtl ? right : left; accessible-role:none;
-                            text:root.outline-open && root.reader-open ? root.reader-title : root.outline-open ? (root.rtl ? "ابحث حسب الصفحة أو الطبقة أو الحاوية أو الشكل" : "Search by page, layer, container or shape") : root.rtl ? (root.view-only ? "ابحث في نصوص الرسم" : "ابحث في التسميات والبيانات") : (root.view-only ? "Search the text" : "Search labels and data"); }
+                            text:find-field.accessible-label; }
                         find-field := TextField { x:root.rtl ? 12px : 36px; width:parent.width - 48px; height:parent.height; single-line:true; font-size:13px; color:Tokens.ink; vertical-alignment:center; horizontal-alignment:root.rtl ? right : left;
-                            text:root.outline-open ? root.outline-query : root.find-query; accessible-label:root.outline-open && root.reader-open ? root.reader-title : root.outline-open ? (root.rtl ? "ابحث حسب الصفحة أو الطبقة أو الحاوية أو الشكل" : "Search by page, layer, container or shape") : root.rtl ? (root.view-only ? "ابحث في نصوص الرسم" : "ابحث في التسميات والبيانات") : (root.view-only ? "Search the text" : "Search labels and data");
+                            text:root.outline-open ? root.outline-query : root.find-query; accessible-label:root.label-search ? (root.rtl ? "بحث في التسميات" : "Find in labels") : root.outline-open && root.reader-open ? root.reader-title : root.outline-open ? (root.rtl ? "ابحث حسب الصفحة أو الطبقة أو الحاوية أو الشكل" : "Search by page, layer, container or shape") : root.rtl ? (root.view-only ? "ابحث في نصوص الرسم" : "ابحث في التسميات والبيانات") : (root.view-only ? "Search the text" : "Search labels and data");
+                            accepted => { root.choose-found(root.found-row); }
                             edited => { if root.outline-open { root.outline-query = self.text; } else { root.find-query = self.text; } root.find(self.text); find-list.content-y = 0px; } }
                     }
+                    if !root.view-only && !root.outline-open: VerticalLayout {
+                        x:8px; y:50px; width:parent.width - 16px; height:parent.controls-height - 4px; spacing:4px;
+                        FlexboxLayout { height:34px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
+                            Tool { label:root.rtl ? "بحث واستبدال" : "Find and replace"; active:root.replace-mode; tip:"Ctrl+H";
+                                clicked => { root.replace-mode = !root.replace-mode; root.find(root.find-query); } }
+                            Tool { label:root.rtl ? "السابق" : "Previous"; enabled:root.found.length > 0; clicked => { root.step-match(-1); } }
+                            Tool { label:root.rtl ? "التالي" : "Next"; enabled:root.found.length > 0; clicked => { root.step-match(1); } }
+                        }
+                        if root.label-search: FlexboxLayout { height:34px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
+                            CheckBox { text:root.rtl ? "الصفحة الحالية فقط" : "Current page only"; checked:root.current-only; toggled => { root.current-only = self.checked; root.find(root.find-query); } }
+                            CheckBox { text:root.rtl ? "مطابقة حالة الأحرف" : "Match case"; checked:root.match-case; toggled => { root.match-case = self.checked; root.find(root.find-query); } }
+                        }
+                        if root.label-search: FlexboxLayout { height:34px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
+                            CheckBox { text:root.rtl ? "كلمة كاملة" : "Whole word"; checked:root.whole-word; toggled => { root.whole-word = self.checked; root.find(root.find-query); } }
+                            CheckBox { text:root.rtl ? "مطابقة التشكيل" : "Match Arabic marks"; checked:root.exact-marks; toggled => { root.exact-marks = self.checked; root.find(root.find-query); } }
+                        }
+                        if root.label-search: FlexboxLayout { height:34px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
+                            Rectangle { width:parent.width - 228px; height:34px; background:Look.field; border-width:1px; border-color:replace-input.has-focus ? Tokens.focus : Look.field-border; border-radius:6px;
+                                replace-input := TextField { x:8px; width:parent.width - 16px; height:100%; text <=> root.replacement; single-line:true; color:Tokens.ink;
+                                    accessible-label:root.rtl ? "استبدال بـ" : "Replace with"; horizontal-alignment:root.rtl ? right : left; }
+                            }
+                            Tool { label:root.rtl ? "استبدال" : "Replace"; enabled:root.found.length > 0; clicked => { root.command(Command.replace-one); } }
+                            Tool { label:root.rtl ? "استبدال الكل" : "Replace all"; enabled:root.found.length > 0; clicked => { root.command(Command.replace-all); } }
+                        }
+                    }
                     find-list := Flickable {
-                        x:8px; y:52px; width:parent.width - 16px;
-                        height:min(min(7,root.found.length) * 48px,max(48px,root.height - titlebar.height - 120px));
+                        x:8px; y:52px + parent.controls-height; width:parent.width - 16px;
+                        height:min(min(7,root.found.length) * 48px,max(48px,root.height - titlebar.height - 120px - parent.controls-height));
                         content-width:self.width; content-height:root.found.length * 48px;
                         accessible-role:list; accessible-label:root.rtl ? "النتائج" : "Results";
                         // Keep the marked one in sight.
@@ -5324,7 +5473,7 @@ export component EditorWindow inherits Window {
                         init => { self.reveal(); }
                         changed marked => { self.reveal(); }
                         // Recycle a window of rows for outlines of very large pages.
-                        property <int> slots: root.outline-open ? min(9,root.found.length) : root.found.length;
+                        property <int> slots: root.outline-open || root.label-search ? min(9,root.found.length) : root.found.length;
                         property <int> first: clamp(floor(-self.content-y / 48px),0,root.found.length - self.slots);
                         for slot in find-list.slots: result-row := Rectangle {
                             property <int> i: find-list.first + slot;
@@ -5348,9 +5497,9 @@ export component EditorWindow inherits Window {
                     }
                     // Said again for each row that is marked, as the keys stay in the field.
                     if root.found-count != "": Text { x:18px; y:parent.height - 30px; width:parent.width - 36px; height:28px;
-                        text:root.found-count; color:Tokens.ink-secondary; font-size:12px; vertical-alignment:center; horizontal-alignment:root.rtl ? right : left;
+                        text:root.found-count + (root.label-search && root.found.length > 0 ? "  ·  " + (root.found-row + 1) + " / " + root.found.length : ""); overflow:elide; color:Tokens.ink-secondary; font-size:12px; vertical-alignment:center; horizontal-alignment:root.rtl ? right : left;
                         accessible-role:AccessibleRole.text; accessible-live-region:AccessibleLiveness.polite;
-                        accessible-label:root.found-row < root.found.length ? root.found-count + ". " + root.found[root.found-row].title + ". " + root.found[root.found-row].detail + ". " + root.found[root.found-row].page : root.found-count; }
+                        accessible-label:root.found-row < root.found.length ? root.found-count + ". " + (root.found-row + 1) + " / " + root.found.length + ". " + root.found[root.found-row].title + ". " + root.found[root.found-row].detail + ". " + root.found[root.found-row].page : root.found-count; }
                 }
             }
             if root.unlocking: Rectangle {
@@ -5365,13 +5514,13 @@ export component EditorWindow inherits Window {
                     unlock := VerticalLayout {
                         padding:16px; spacing:12px;
                         unlock-title := Text { font-size:13.5px; font-weight:600; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; wrap:word-wrap;
-                            text:root.rtl ? "هل تريد تحرير هذا الملف المقفل؟" : "Edit this locked file?"; }
+                            text:root.visio-copy-available ? (root.rtl ? "هل تريد إنشاء نسخة draw.io؟" : "Make a draw.io copy?") : root.rtl ? "هل تريد تحرير هذا الملف المقفل؟" : "Edit this locked file?"; }
                         Text { font-size:12.5px; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; wrap:word-wrap;
-                            text:root.rtl ? "قُفل الملف لمنع تغييره دون قصد. يبقى مقفلًا بعد الحفظ." : "It was locked to prevent accidental changes. It stays locked after you save."; }
+                            text:root.visio-copy-available ? (root.rtl ? "يصبح كل شكل صورة، فلا يمكن تحرير نصه أو صِيَغه أو توصيلاته. تُنسخ الخلفيات كطبقات مستقلة. تتحكم طبقة واحدة بكل شكل ويعمل الرابط الأول. تبقى العضويات والروابط الأخرى وإعداد الطباعة في البيانات. تُستبعد الأجزاء التي تعذّر عرضها." : "Each shape becomes a picture. Text, formulas and connections cannot be edited. Backgrounds become independent layers. One layer controls each shape and the first link is active. Extra memberships, links and print flags are metadata. Parts that could not be displayed are omitted.") : root.rtl ? "قُفل الملف لمنع تغييره دون قصد. يبقى مقفلًا بعد الحفظ." : "It was locked to prevent accidental changes. It stays locked after you save."; }
                         HorizontalLayout {
                             alignment:root.rtl ? start : end; spacing:8px;
                             cancel-unlock := Tool { ghost:true; label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.end-unlocking(false);} }
-                            Tool { primary:true; label:root.rtl ? "تحرير الملف" : "Edit file"; clicked => {root.end-unlocking(true);} }
+                            Tool { primary:true; label:root.visio-copy-available ? (root.rtl ? "إنشاء نسخة" : "Make copy") : root.rtl ? "تحرير الملف" : "Edit file"; clicked => {root.end-unlocking(true);} }
                         }
                     }
                 }

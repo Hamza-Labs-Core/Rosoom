@@ -47,7 +47,7 @@ pub(super) struct Sheet<'a, 'b> {
     sections: Sections<'a>,
     /// The shape, its shape in the master, and so on, with the links of the
     /// part that each of them is in.
-    chain: Vec<(Node<'a, 'b>, &'a HashMap<String, String>)>,
+    pub(super) chain: Vec<(Node<'a, 'b>, &'a HashMap<String, String>)>,
     pub ids: Vec<&'a str>,
     pub name: &'a str,
     pub kind: Option<&'a str>,
@@ -71,6 +71,10 @@ pub(super) struct Kept<'b> {
     size: [Option<f64>; 2],
     /// The masters that its shapes name.
     pub masters: Vec<String>,
+    /// An empty master cannot supply ink, cells or metadata to a bare reference.
+    empty: bool,
+    /// Shared across all instances after the referenced masters are loaded.
+    empty_children: OnceCell<bool>,
 }
 
 struct Master<'a, 'b> {
@@ -144,12 +148,19 @@ impl<'b> Kept<'b> {
             .filter_map(|n| Some((field(n, "ID")?.to_owned(), n.id())))
             .collect();
         let masters = named_masters(node);
+        let empty = tag(node) == "MasterContents"
+            && node
+                .children()
+                .filter(Node::is_element)
+                .all(|child| tag(child) == "Shapes" && !child.children().any(|n| n.is_element()));
         Self {
             doc,
             root,
             shapes,
             size,
             masters,
+            empty,
+            empty_children: OnceCell::new(),
         }
     }
 }
@@ -348,6 +359,30 @@ impl<'a, 'b> Book<'a, 'b> {
         sheet
     }
 
+    /// The shelf already followed and charged the master names. If the
+    /// last inherited list consists solely of references to empty parts,
+    /// there is no child to paint or retain, even on a hidden layer.
+    fn empty_children(&self, instance: Node, root: Node) -> bool {
+        let Some(master) = field(instance, "Master").and_then(|id| self.master(id)) else {
+            return false;
+        };
+        let kept = master.kept;
+        if kept.doc.get_node(kept.root) != Some(root) {
+            return false;
+        }
+        *kept.empty_children.get_or_init(|| {
+            shapes(root).all(|child| {
+                !child.has_children()
+                    && child
+                        .attributes()
+                        .all(|attr| matches!(attr.name(), "ID" | "Master"))
+                    && field(child, "Master")
+                        .and_then(|id| self.master(id))
+                        .is_some_and(|m| m.kept.empty)
+            })
+        })
+    }
+
     /// The shapes in a group. Those of its master that it does not mention are
     /// there too, unless it says that they are deleted. Those come with `true`.
     pub fn children(
@@ -358,6 +393,12 @@ impl<'a, 'b> Book<'a, 'b> {
         let mut out = vec![];
         let mut known: HashSet<&str> = HashSet::new();
         for (at, (node, rels)) in sheet.chain.iter().enumerate() {
+            if at > 0
+                && at + 1 == sheet.chain.len()
+                && self.empty_children(sheet.chain[at - 1].0, *node)
+            {
+                break;
+            }
             let lists = node.children().filter(|n| tag(*n) == "Shapes");
             *work += lists.map(|list| list.children().count()).sum::<usize>();
             let mut added = vec![];

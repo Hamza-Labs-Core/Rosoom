@@ -307,6 +307,31 @@ impl Editor {
                 return Ok(());
             }
             Command::PasteData => return self.paste_data(ui),
+            Command::RenamePage => return self.session.rename_page(page, &ui.get_page_draft()),
+            Command::CopyPage => {
+                let suffix = if self.rtl { " (نسخة)" } else { " (copy)" };
+                let mut name = self.active().name.clone();
+                while name.len() + suffix.len() > 128 {
+                    name.pop();
+                }
+                name.push_str(suffix);
+                self.page = self.session.copy_page(page, &name)?;
+                self.cursor = Cursor::default();
+                return Ok(());
+            }
+            Command::PageUp | Command::PageDown => {
+                let to = if cmd == Command::PageUp {
+                    page.checked_sub(1).context("first page")?
+                } else {
+                    page + 1
+                };
+                self.session.move_page(page, to)?;
+                self.page = to;
+                return Ok(());
+            }
+            Command::ReplaceOne | Command::ReplaceAll => {
+                return self.replace_found(ui, cmd == Command::ReplaceAll);
+            }
             Command::Find => {
                 self.open_find(ui);
                 return Ok(());

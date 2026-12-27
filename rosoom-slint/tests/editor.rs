@@ -1459,6 +1459,32 @@ fn arrange_and_theme_commands_preview_cancel_and_undo() {
         ui.invoke_command(Command::Undo);
         assert_eq!(initial, save(&format!("undo-{theme}.drawio")));
     }
+    run_command(&ui, "auto layout", true);
+    assert!(!ui.get_design_open());
+    assert!(ui.get_route_status().contains("Layered flow"));
+    ui.invoke_command(Command::Undo);
+    assert_eq!(initial, save("undo-auto.drawio"));
+    for text in ["A", " "] {
+        use slint::platform::WindowEvent;
+        for key in [Key::Control, Key::Shift] {
+            send(&ui, WindowEvent::KeyPressed { text: key.into() });
+        }
+        keys(&ui, text);
+        for key in [Key::Shift, Key::Control] {
+            send(&ui, WindowEvent::KeyReleased { text: key.into() });
+        }
+        assert_ne!(initial, save("shortcut.drawio"));
+        ui.invoke_command(Command::Undo);
+        assert_eq!(initial, save("shortcut-undo.drawio"));
+    }
+    ui.invoke_open_design(false);
+    key(Key::UpArrow);
+    assert_eq!(ui.get_design_index(), 11);
+    for direction in [1, 2, 3, 0] {
+        keys(&ui, "d");
+        assert_eq!(ui.get_layout_direction(), direction);
+    }
+    key(Key::Escape);
     ui.invoke_open_design(false);
     for index in 5..=10 {
         ui.invoke_preview_design(index, false);
@@ -1490,6 +1516,14 @@ fn arrange_and_theme_commands_preview_cancel_and_undo() {
     run_command(&ui, "ترتيب الأشكال", true);
     assert!(ui.get_design_open());
     assert_eq!(ui.get_design_index(), 1);
+    ui.invoke_preview_design(3, false);
+    assert_eq!(ui.get_layout_direction(), 1);
+    keys(&ui, "يي");
+    assert_eq!(ui.get_layout_direction(), 3);
+    key(Key::Return);
+    assert!(ui.get_route_status().contains("من الأسفل إلى الأعلى"));
+    ui.invoke_command(Command::Undo);
+    ui.invoke_open_design(false);
     ui.invoke_preview_design(8, false);
     assert_eq!(ui.get_layout_direction(), 1);
     keys(&ui, "س");
@@ -1506,7 +1540,7 @@ fn template_picker_preserves_unsaved_changes_until_confirmed() {
     let ui = window();
     speak(false);
     ui.invoke_insert(0);
-    ui.invoke_open_templates();
+    run_command(&ui, "new from template", true);
     assert!(ui.get_templates_open());
     assert!(ui.get_template_cards().row_count() >= 6);
     assert_eq!(ui.get_template_cards().row_data(0).unwrap().index, 0);
@@ -1520,8 +1554,10 @@ fn template_picker_preserves_unsaved_changes_until_confirmed() {
     ui.invoke_choose_template(hybrid.index, true);
     assert!(!ui.get_templates_open() && ui.get_dirty() && !ui.get_can_undo());
     assert!(ui.get_doc_name().is_empty());
+    assert_eq!(ui.get_route_status(), "Template opened");
     speak(true);
-    ui.invoke_open_templates();
+    run_command(&ui, "جديد من قالب", true);
+    assert!(ui.get_templates_open());
     ui.invoke_search_templates("pipeline".into(), 1);
     let c = ui.get_template_cards().row_data(0).unwrap();
     assert_eq!(c.title, "مسار البيانات");

@@ -228,7 +228,7 @@ fn masters_that_a_master_names_are_followed_once() {
         drawing = drawing.master(id, "");
     }
     let size = cells(&[("PageWidth", "10"), ("PageHeight", "10")]);
-    // The shape is on a hidden layer, so only the names are work.
+    // Keep the hidden group, but do not expand its empty children on every page.
     let hidden = "<Section N='Layer'><Row IX='0'><Cell N='Visible' V='0'/></Row></Section>";
     let one = "<Shape ID='1' Master='1'><Cell N='LayerMember' V='0'/></Shape>";
     for id in 0..10 {
@@ -237,6 +237,19 @@ fn masters_that_a_master_names_are_followed_once() {
     let (d, state, _) = read_file(&drawing.write());
     assert_eq!((d.pages.len(), d.unshown.len()), (10, 0));
     assert!((1_000..2_000).contains(&state.work), "{}", state.work);
+    assert_eq!(state.shapes, 10);
+}
+
+#[test]
+fn an_empty_master_does_not_hide_data_on_its_reference() {
+    let group = "<Shape ID='1' Type='Group'><Shapes><Shape ID='2' Master='2'><Section N='Property'><Row N='Owner'><Cell N='Value' V='Sara'/></Row></Section></Shape></Shapes></Shape>";
+    let drawing = page("<Shape ID='3' Master='1'/>")
+        .master(1, group)
+        .master(2, "");
+    let (doc, _, _) = read_file(&drawing.write());
+    let records = doc.pages[0].visio.as_ref().unwrap();
+    assert_eq!(records.shapes.len(), 2);
+    assert_eq!(records.shapes[1].data.value("visioValue1"), Some("Sara"));
 }
 
 #[test]

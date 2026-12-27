@@ -31,6 +31,7 @@ pub mod write;
 use anyhow::{Result, bail, ensure};
 use betteroffice_drawingml::{self as dml, GeometryPathCommand as C};
 pub use dml::PresetPathFill;
+pub use formats::visio::{VisioLayer, VisioPage, VisioShape};
 pub use formats::{office::parse_drawingml, parse, parse_as, svg::max_scale};
 pub use placeholders::{Now, Shown};
 pub use usvg::tiny_skia_path::{LineCap, LineJoin};
@@ -461,6 +462,8 @@ pub struct Page {
     pub background: Option<Color>,
     pub items: Vec<Item>,
     pub links: Vec<(Box2, String)>,
+    /// Present only on imported Visio pages.
+    pub visio: Option<std::sync::Arc<VisioPage>>,
     /// Read-only Visio notes, with optional shape number.
     pub comments: Vec<(Option<u32>, edit::comments::Message)>,
 }
@@ -475,6 +478,7 @@ impl Page {
             links: vec![],
             diagram_id: None,
             targets: vec![],
+            visio: None,
             comments: vec![],
         }
     }
@@ -504,6 +508,9 @@ pub struct Unshown {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Part {
+    VisioData,
+    VisioLink,
+    Background,
     /// A picture, with its format when the file says it.
     Picture(String),
     /// An object of another program.

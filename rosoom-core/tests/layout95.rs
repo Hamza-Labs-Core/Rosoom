@@ -32,6 +32,7 @@ fn new_layouts_are_deterministic_nonoverlapping_and_use_ordinary_geometry() -> R
     let (original, _) = graph()?;
     let before = write_drawio(&original)?;
     for layout in [
+        Layout::Layered,
         Layout::Circle,
         Layout::Rings,
         Layout::Organic,
@@ -76,6 +77,7 @@ fn rtl_direction_and_balanced_branches() -> Result<()> {
         Layout::Organization,
         Layout::MindMap,
         Layout::Compact,
+        Layout::Layered,
         Layout::Circle,
     ] {
         for direction in [Direction::LeftToRight, Direction::RightToLeft] {
@@ -207,23 +209,25 @@ fn swimlane_keeps_its_origin_children_and_outside_shapes() -> Result<()> {
     let before = bounds(&s);
     let lane = s.pages()[0].nodes[0].id;
     assert_eq!(s.pages()[0].below(vec![lane]).len(), 2);
-    assert!(s.layout_with_options(
-        0,
-        Layout::Compact,
-        &[lane],
-        None,
-        LayoutOptions {
-            direction: Direction::RightToLeft,
-            ..Default::default()
-        }
-    )?);
-    let after = bounds(&s);
-    assert_eq!(after[0], before[0]);
-    assert_eq!(after[3], before[3]);
-    assert_ne!(after[1..3], before[1..3]);
-    let opened = DiagramSession::from_drawio(write_drawio(&s)?.as_bytes())?;
-    assert_eq!(bounds(&opened), after);
-    assert!(s.undo());
-    assert_eq!(bounds(&s), before);
+    for layout in [Layout::Compact, Layout::Tree, Layout::Layered] {
+        assert!(s.layout_with_options(
+            0,
+            layout,
+            &[lane],
+            None,
+            LayoutOptions {
+                direction: Direction::RightToLeft,
+                ..Default::default()
+            }
+        )?);
+        let after = bounds(&s);
+        assert_eq!(after[0], before[0]);
+        assert_eq!(after[3], before[3]);
+        assert_ne!(after[1..3], before[1..3]);
+        let opened = DiagramSession::from_drawio(write_drawio(&s)?.as_bytes())?;
+        assert_eq!(bounds(&opened), after);
+        assert!(s.undo());
+        assert_eq!(bounds(&s), before);
+    }
     Ok(())
 }
