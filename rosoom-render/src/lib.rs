@@ -22,7 +22,8 @@ pub use page::{Drawn, Ink, Pen, Surface, draw_page};
 pub use patch::{Parts, changed_places};
 pub use pdf::{export_pdf, figure_start, pdf_uri};
 pub use picture::{
-    LONGEST_SIDE, picture, picture_encoded, picture_png, picture_region, png_with_diagram,
+    LONGEST_SIDE, picture, picture_encoded, picture_gif, picture_png, picture_region,
+    png_with_diagram,
 };
 pub use text::LocalText;
 

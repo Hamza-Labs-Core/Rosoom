@@ -177,6 +177,70 @@ pub fn picture_encoded(
     ready.write_rows(page, options, (w, h), text, &mut pixels)?;
     rosoom_core::picture::encode_picture(&pixels, (w, h), webp)
 }
+
+/// Multi-frame animated GIF export for `flowAnimation=1` connectors and stepped pages.
+pub fn picture_gif(
+    page: &DiagramPage,
+    options: PictureOptions,
+    view: Box2,
+    (w, h): (u32, u32),
+    text: &dyn TextEngine,
+) -> Result<Vec<u8>> {
+    const FLOW_FRAMES: usize = 10;
+    const MAX_GIF_TOTAL_PIXELS: u64 = 32 * 1024 * 1024;
+    ensure!(
+        (1..=LONGEST_SIDE).contains(&w) && (1..=LONGEST_SIDE).contains(&h),
+        "invalid raster"
+    );
+    // Composite over opaque paper so GIF's 1-bit transparency never leaves jagged fringes.
+    let mut opaque = page.clone();
+    if opaque.background_color().is_none_or(|c| c[3] != 255) {
+        let paper = if options.target == rosoom_core::picture::Background::Dark {
+            "#1b1e25"
+        } else {
+            "#ffffff"
+        };
+        opaque.background = Some(paper.to_owned());
+    }
+    let render_frame = |p: &DiagramPage| -> Result<Vec<u8>> {
+        let ready = Ready::new(p, options, view, w, h)?;
+        let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+        ready.write_rows(p, options, (w, h), text, &mut pixels)?;
+        Ok(pixels)
+    };
+    let one_pixels = u64::from(w) * u64::from(h);
+    if opaque.has_flow_animation() {
+        ensure!(
+            one_pixels * (FLOW_FRAMES as u64) <= MAX_GIF_TOTAL_PIXELS,
+            "animated GIF exceeds pixel budget"
+        );
+        let period = opaque.flow_period_ms();
+        let delay_ms = (period / FLOW_FRAMES as f32).round().clamp(20.0, 1000.0) as u32;
+        let mut frames = Vec::with_capacity(FLOW_FRAMES);
+        for k in 0..FLOW_FRAMES {
+            let phased = opaque.with_flow_phase(period * (k as f32) / (FLOW_FRAMES as f32));
+            frames.push(render_frame(&phased)?);
+        }
+        return rosoom_core::picture::encode_gif(&frames, (w, h), delay_ms);
+    }
+    let rtl = opaque.is_rtl_flow();
+    let (src, steps) = opaque.presentation_steps(rtl);
+    if matches!(
+        src,
+        rosoom_core::edit::StepSource::Explicit | rosoom_core::edit::StepSource::Layers
+    ) && steps.len() > 1
+        && steps.len() <= 24
+        && one_pixels * (steps.len() as u64) <= MAX_GIF_TOTAL_PIXELS
+    {
+        let mut frames = Vec::with_capacity(steps.len());
+        for idx in 0..steps.len() {
+            frames.push(render_frame(&opaque.at_step(idx, rtl))?);
+        }
+        return rosoom_core::picture::encode_gif(&frames, (w, h), 800);
+    }
+    let single = render_frame(&opaque)?;
+    rosoom_core::picture::encode_gif(&[single], (w, h), 500)
+}
 #[cfg(all(test, feature = "bundled-fonts"))]
 mod tests {
     use super::*;

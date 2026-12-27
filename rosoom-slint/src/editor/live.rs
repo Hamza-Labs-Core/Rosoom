@@ -177,7 +177,13 @@ pub(super) fn lowered(
     key: &PaintKey,
     lower: impl FnOnce(&DiagramPage) -> Result<rosoom_core::Page>,
 ) -> Result<rosoom_core::Page> {
-    let shown = session.shown_page_with(page, key.4);
+    let mut shown = session.shown_page_with(page, key.4);
+    if let Some((step, rtl)) = key.5 {
+        shown = std::borrow::Cow::Owned(shown.at_step(step, rtl));
+    }
+    if key.6 != 0 && shown.has_flow_animation() {
+        shown = std::borrow::Cow::Owned(shown.with_flow_phase(key.6 as f32 * 60.0).into_owned());
+    }
     let Some(look) = key.2 else {
         return lower(&shown);
     };

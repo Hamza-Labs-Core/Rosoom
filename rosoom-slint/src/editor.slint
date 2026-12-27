@@ -26,6 +26,14 @@ export struct DataRow { name:string, value:string }
 /// Something that was found: what stands for it, its label, the data with the
 /// words, and its page if there are several.
 export struct FoundRow { key:string, title:string, detail:string, page:string }
+/// One data-graphic rule linking a sheet column condition to a shape visual (#118).
+export struct SheetRuleRow {
+    column:string, condition:int, value:string, upper:string, graphic:int,
+    fill:string, stroke:string, template:string, min-val:string, max-val:string,
+    badge:int, label:string, summary:string,
+}
+/// One Flowchart or BPMN validation finding (#124).
+export struct RuleCheckRow { key:string, rule-code:string, title:string, detail:string, page:string }
 /// A difference between the active diagram and another version on disk.
 export struct CompareRow { kind:int, badge:string, title:string, detail:string, page:string, announcement:string }
 /// A visual diff highlight box on the active canvas page.
@@ -109,6 +117,8 @@ export struct Selection {
     can-copy-style:bool, can-edit-style:bool,
     // It has data that can be copied.
     can-copy-data:bool,
+    // Moving-dash connector flow animation and presentation step number (#117).
+    flow-animated:bool, step-number:int,
     letters:bool, font:string, text-size:string, bold:bool, italic:bool, underline:bool, aligns:bool, text-align:int, text-anchor:int
 }
 
@@ -322,6 +332,7 @@ component Inspector inherits Rectangle {
     callback commit() -> bool;
     callback paint(Field,color);
     callback command(Command);
+    callback step-action(int,int);
     /// The label (1) or its second line (2) began or ended to be written.
     callback writes(int,bool);
     callback link-words();
@@ -963,6 +974,36 @@ component Inspector inherits Rectangle {
                     }
                 }
                 Text { text: root.visual-notice; color: Tokens.ink-body; wrap: word-wrap; accessible-role: text; accessible-label: self.text; accessible-live-region: AccessibleLiveness.polite; }
+                if root.item.edge: Tool {
+                    ghost: true; quiet: true;
+                    enabled: !root.frozen; active: root.item.flow-animated;
+                    label: Tokens.rtl ? "تحريك التدفق" : "Flow animation";
+                    clicked => { root.step-action(5, 0); }
+                }
+                if !root.frozen: Rectangle {
+                    height: 30px;
+                    Caption {
+                        x: Tokens.rtl ? parent.width - 74px : 0px; width: 74px; height: parent.height;
+                        text: (Tokens.rtl ? "الخطوة " : "Step ") + (root.item.step-number > 0 ? ("" + root.item.step-number) : "—");
+                    }
+                    Tool {
+                        x: Tokens.rtl ? 72px : parent.width - 104px; width: 30px; ghost: true; quiet: true;
+                        label: "−"; hint: Tokens.rtl ? "الخطوة السابقة للشكل" : "Decrease step number";
+                        enabled: root.item.step-number > 1;
+                        clicked => { root.step-action(6, root.item.step-number - 1); }
+                    }
+                    Tool {
+                        x: Tokens.rtl ? 38px : parent.width - 70px; width: 30px; ghost: true; quiet: true;
+                        label: "+"; hint: Tokens.rtl ? "تعيين أو زيادة رقم الخطوة" : "Assign or increase step number";
+                        clicked => { root.step-action(6, root.item.step-number + 1); }
+                    }
+                    Tool {
+                        x: Tokens.rtl ? 0px : parent.width - 36px; width: 36px; ghost: true; quiet: true;
+                        label: "×"; hint: Tokens.rtl ? "مسح رقم الخطوة" : "Clear step number";
+                        enabled: root.item.step-number > 0;
+                        clicked => { root.step-action(6, 0); }
+                    }
+                }
             }
         }
     }
@@ -1376,6 +1417,543 @@ component PaperEntry inherits Rectangle {
             text:root.value; accessible-label:root.label; color:Tokens.ink; font-size:13px;
             vertical-alignment:center; horizontal-alignment:root.rtl ? right : left;
             edited => {root.edited(self.text);}
+        }
+    }
+}
+
+component StepPlaybackBar inherits Rectangle {
+    in property <bool> rtl;
+    in property <int> step-index;
+    in property <int> step-count;
+    in property <bool> step-rtl;
+    in property <string> status;
+    callback act(int, int);
+    height: 44px;
+    background: Tokens.popover;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Tokens.border-control;
+    accessible-role: groupbox;
+    accessible-label: root.rtl ? "عرض الخطوات تباعًا" : "Step-by-step playback";
+    TouchArea {}
+    FlexboxLayout {
+        padding-left: 10px; padding-right: 10px; spacing: 6px;
+        flex-direction: root.rtl ? row-reverse : row;
+        cross-axis-alignment: center; alignment: stretch;
+        Tool {
+            ghost: true;
+            enabled: root.step-index > 0;
+            label: root.rtl ? "السابقة" : "Previous";
+            hint: root.rtl ? "الخطوة السابقة" : "Previous step";
+            clicked => { root.act(1, 0); }
+        }
+        Text {
+            horizontal-stretch: 1;
+            color: Tokens.ink; font-size: 12.5px; font-weight: 600;
+            vertical-alignment: center; horizontal-alignment: center; overflow: elide;
+            text: root.status;
+            accessible-role: AccessibleRole.text;
+            accessible-label: root.status;
+            accessible-live-region: AccessibleLiveness.polite;
+        }
+        Tool {
+            primary: true;
+            enabled: root.step-index + 1 < root.step-count;
+            label: root.rtl ? "التالية" : "Next";
+            hint: root.rtl ? "الخطوة التالية" : "Next step";
+            clicked => { root.act(2, 0); }
+        }
+        Tool {
+            ghost: true; quiet: true;
+            label: root.step-rtl ? (root.rtl ? "من اليمين" : "RTL") : (root.rtl ? "من اليسار" : "LTR");
+            hint: root.rtl ? "تبديل اتجاه ترتيب الخطوات" : "Switch step reading direction";
+            clicked => { root.act(8, 0); }
+        }
+        Tool {
+            ghost: true; quiet: true;
+            label: root.rtl ? "ترقيم" : "Number";
+            hint: root.rtl ? "ترقيم الخطوات حسب اتجاه القراءة" : "Number steps in reading order";
+            clicked => { root.act(7, 0); }
+        }
+        IconButton {
+            size: 28px; icon: AppIcons.close;
+            text: root.rtl ? "إنهاء العرض" : "Exit playback";
+            shortcut: "Esc";
+            clicked => { root.act(4, 0); }
+        }
+    }
+}
+
+component SheetDataDialog inherits Rectangle {
+    in property <bool> rtl;
+    in property <bool> frozen;
+    in property <bool> can-refresh;
+    in-out property <string> shape-key;
+    in-out property <string> column-key;
+    in-out property <bool> show-legend;
+    in property <[SheetRuleRow]> rules;
+    in-out property <SheetRuleRow> draft;
+    in property <string> status;
+    in property <string> error;
+    callback link-file(string) -> bool;
+    callback refresh-sheet() -> bool;
+    callback rule-action(int, int) -> bool;
+    callback export-report(string, bool) -> bool;
+    callback close-dialog();
+
+    background: Tokens.scrim;
+    TouchArea {}
+    Rectangle {
+        width: min(720px, parent.width - 24px);
+        height: min(560px, parent.height - 24px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Tokens.popover;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Tokens.border-control;
+        accessible-role: groupbox;
+        accessible-label: title.text;
+        init => {
+            Palette.color-scheme = Tokens.dark ? ColorScheme.dark : ColorScheme.light;
+            key-input.focus();
+        }
+        VerticalLayout {
+            padding: 16px; spacing: 8px;
+            Rectangle {
+                height: 28px;
+                title := Text {
+                    x: root.rtl ? 34px : 0px; width: parent.width - 34px; height: 100%;
+                    font-size: 15px; font-weight: 600; color: Tokens.ink;
+                    vertical-alignment: center; horizontal-alignment: root.rtl ? right : left;
+                    text: root.rtl ? "بيانات من جدول والتقارير" : "Data from a sheet and reports";
+                }
+                IconButton {
+                    x: root.rtl ? 0px : parent.width - 28px; size: 28px;
+                    icon: AppIcons.close; text: root.rtl ? "إغلاق" : "Close";
+                    clicked => { root.close-dialog(); }
+                }
+            }
+            FlexboxLayout {
+                height: 34px; spacing: 8px; flex-direction: root.rtl ? row-reverse : row; cross-axis-alignment: center;
+                Text { color: Tokens.ink-body; font-size: 12px; text: root.rtl ? "مفتاح الشكل" : "Shape key"; }
+                Rectangle {
+                    width: 130px; height: 32px; background: Look.field; border-radius: 5px;
+                    border-width: 1px; border-color: key-input.has-focus ? Tokens.focus : Look.field-border;
+                    key-input := TextField {
+                        x: 8px; width: parent.width - 16px; height: 100%; single-line: true;
+                        color: Tokens.ink; font-size: 12.5px; text <=> root.shape-key;
+                        accessible-label: root.rtl ? "خاصية مفتاح الشكل" : "Shape key property";
+                        horizontal-alignment: root.rtl ? right : left;
+                    }
+                }
+                Text { color: Tokens.ink-body; font-size: 12px; text: root.rtl ? "عمود الجدول" : "Sheet column"; }
+                Rectangle {
+                    width: 140px; height: 32px; background: Look.field; border-radius: 5px;
+                    border-width: 1px; border-color: col-input.has-focus ? Tokens.focus : Look.field-border;
+                    col-input := TextField {
+                        x: 8px; width: parent.width - 16px; height: 100%; single-line: true;
+                        color: Tokens.ink; font-size: 12.5px; text <=> root.column-key;
+                        accessible-label: root.rtl ? "عمود المفتاح في الجدول" : "Sheet key column";
+                        horizontal-alignment: root.rtl ? right : left;
+                    }
+                }
+                CheckBox {
+                    text: root.rtl ? "إظهار مفتاح الإيضاح" : "Show legend on page";
+                    checked: root.show-legend;
+                    toggled => { root.show-legend = self.checked; }
+                }
+            }
+            Rule {}
+            Caption { text: root.rtl ? "قواعد التلوين وعرض البيانات" : "Data graphic rules"; }
+            FlexboxLayout {
+                height: 32px; spacing: 6px; flex-direction: root.rtl ? row-reverse : row; cross-axis-alignment: center;
+                Rectangle {
+                    width: 132px; height: 32px; background: Look.field; border-radius: 5px;
+                    border-width: 1px; border-color: rule-col.has-focus ? Tokens.focus : Look.field-border;
+                    rule-col := TextField {
+                        x: 8px; width: parent.width - 16px; height: 100%; single-line: true;
+                        color: Tokens.ink; font-size: 12px; text: root.draft.column;
+                        accessible-label: root.rtl ? "عمود القاعدة" : "Rule column";
+                        horizontal-alignment: root.rtl ? right : left;
+                        edited => { root.draft.column = self.text; }
+                    }
+                    if rule-col.text == "": Text {
+                        x: 8px; width: parent.width - 16px; height: 100%; color: Tokens.ink-secondary; font-size: 11.5px;
+                        vertical-alignment: center; horizontal-alignment: root.rtl ? right : left; accessible-role: none;
+                        text: root.rtl ? "العمود" : "Column";
+                    }
+                }
+                ComboBox {
+                    width: 136px; height: 32px;
+                    accessible-label: root.rtl ? "شرط القاعدة" : "Rule condition";
+                    model: root.rtl
+                        ? ["يساوي","لا يساوي","يحتوي","على الأقل ≥","أقل من <","بين","غير فارغ"]
+                        : ["Equals","Not equals","Contains","At least ≥","Below <","Between","Not empty"];
+                    current-index: root.draft.condition;
+                    selected(v) => { root.draft.condition = self.current-index; }
+                }
+                if root.draft.condition != 6: Rectangle {
+                    width: root.draft.condition == 5 ? 88px : 140px; height: 32px; background: Look.field; border-radius: 5px;
+                    border-width: 1px; border-color: rule-val.has-focus ? Tokens.focus : Look.field-border;
+                    rule-val := TextField {
+                        x: 8px; width: parent.width - 16px; height: 100%; single-line: true;
+                        color: Tokens.ink; font-size: 12px; text: root.draft.value;
+                        accessible-label: root.rtl ? "قيمة الشرط" : "Condition value";
+                        horizontal-alignment: root.rtl ? right : left;
+                        edited => { root.draft.value = self.text; }
+                    }
+                    if rule-val.text == "": Text {
+                        x: 8px; width: parent.width - 16px; height: 100%; color: Tokens.ink-secondary; font-size: 11.5px;
+                        vertical-alignment: center; horizontal-alignment: root.rtl ? right : left; accessible-role: none;
+                        text: root.rtl ? "القيمة" : "Value";
+                    }
+                }
+                if root.draft.condition == 5: Rectangle {
+                    width: 88px; height: 32px; background: Look.field; border-radius: 5px;
+                    border-width: 1px; border-color: rule-hi.has-focus ? Tokens.focus : Look.field-border;
+                    rule-hi := TextField {
+                        x: 8px; width: parent.width - 16px; height: 100%; single-line: true;
+                        color: Tokens.ink; font-size: 12px; text: root.draft.upper;
+                        accessible-label: root.rtl ? "الحد الأعلى" : "Upper bound";
+                        horizontal-alignment: root.rtl ? right : left;
+                        edited => { root.draft.upper = self.text; }
+                    }
+                }
+                ComboBox {
+                    width: 146px; height: 32px;
+                    accessible-label: root.rtl ? "نوع التمثيل البصري" : "Data graphic kind";
+                    model: root.rtl
+                        ? ["لون الشكل","نص الشكل","شريط بيانات","أيقونة حالة"]
+                        : ["Colour","Shape text","Data bar","Status icon"];
+                    current-index: root.draft.graphic;
+                    selected(v) => { root.draft.graphic = self.current-index; }
+                }
+            }
+            FlexboxLayout {
+                height: 32px; spacing: 6px; flex-direction: root.rtl ? row-reverse : row; cross-axis-alignment: center;
+                if root.draft.graphic != 1: Rectangle {
+                    width: 104px; height: 32px; background: Look.field; border-radius: 5px;
+                    border-width: 1px; border-color: fill-in.has-focus ? Tokens.focus : Look.field-border;
+                    fill-in := TextField {
+                        x: 8px; width: parent.width - 16px; height: 100%; single-line: true;
+                        color: Tokens.ink; font-size: 12px; text: root.draft.fill;
+                        accessible-label: root.rtl ? "لون التعبئة #RRGGBB" : "Fill colour #RRGGBB";
+                        edited => { root.draft.fill = self.text; }
+                    }
+                }
+                if root.draft.graphic == 0: Rectangle {
+                    width: 104px; height: 32px; background: Look.field; border-radius: 5px;
+                    border-width: 1px; border-color: stroke-in.has-focus ? Tokens.focus : Look.field-border;
+                    stroke-in := TextField {
+                        x: 8px; width: parent.width - 16px; height: 100%; single-line: true;
+                        color: Tokens.ink; font-size: 12px; text: root.draft.stroke;
+                        accessible-label: root.rtl ? "لون الحد #RRGGBB" : "Stroke colour #RRGGBB";
+                        edited => { root.draft.stroke = self.text; }
+                    }
+                }
+                if root.draft.graphic == 1: Rectangle {
+                    width: 214px; height: 32px; background: Look.field; border-radius: 5px;
+                    border-width: 1px; border-color: tpl-in.has-focus ? Tokens.focus : Look.field-border;
+                    tpl-in := TextField {
+                        x: 8px; width: parent.width - 16px; height: 100%; single-line: true;
+                        color: Tokens.ink; font-size: 12px; text: root.draft.template;
+                        accessible-label: root.rtl ? "قالب نص الشكل مثل %label%" : "Shape text template such as %label%";
+                        horizontal-alignment: root.rtl ? right : left;
+                        edited => { root.draft.template = self.text; }
+                    }
+                }
+                if root.draft.graphic == 2: Rectangle {
+                    width: 72px; height: 32px; background: Look.field; border-radius: 5px;
+                    border-width: 1px; border-color: min-in.has-focus ? Tokens.focus : Look.field-border;
+                    min-in := TextField {
+                        x: 6px; width: parent.width - 12px; height: 100%; single-line: true;
+                        color: Tokens.ink; font-size: 12px; text: root.draft.min-val;
+                        accessible-label: root.rtl ? "الحد الأدنى للشريط" : "Bar minimum";
+                        edited => { root.draft.min-val = self.text; }
+                    }
+                }
+                if root.draft.graphic == 2: Rectangle {
+                    width: 72px; height: 32px; background: Look.field; border-radius: 5px;
+                    border-width: 1px; border-color: max-in.has-focus ? Tokens.focus : Look.field-border;
+                    max-in := TextField {
+                        x: 6px; width: parent.width - 12px; height: 100%; single-line: true;
+                        color: Tokens.ink; font-size: 12px; text: root.draft.max-val;
+                        accessible-label: root.rtl ? "الحد الأقصى للشريط" : "Bar maximum";
+                        edited => { root.draft.max-val = self.text; }
+                    }
+                }
+                if root.draft.graphic == 3: ComboBox {
+                    width: 120px; height: 32px;
+                    accessible-label: root.rtl ? "نوع الأيقونة" : "Status badge";
+                    model: root.rtl ? ["صح","تحذير","خطأ","معلومة"] : ["Check","Warning","Error","Info"];
+                    current-index: root.draft.badge;
+                    selected(v) => { root.draft.badge = self.current-index; }
+                }
+                Rectangle {
+                    width: 150px; height: 32px; background: Look.field; border-radius: 5px;
+                    border-width: 1px; border-color: lbl-in.has-focus ? Tokens.focus : Look.field-border;
+                    lbl-in := TextField {
+                        x: 8px; width: parent.width - 16px; height: 100%; single-line: true;
+                        color: Tokens.ink; font-size: 12px; text: root.draft.label;
+                        accessible-label: root.rtl ? "عنوان القاعدة في مفتاح الإيضاح" : "Legend caption for rule";
+                        horizontal-alignment: root.rtl ? right : left;
+                        edited => { root.draft.label = self.text; }
+                    }
+                    if lbl-in.text == "": Text {
+                        x: 8px; width: parent.width - 16px; height: 100%; color: Tokens.ink-secondary; font-size: 11.5px;
+                        vertical-alignment: center; horizontal-alignment: root.rtl ? right : left; accessible-role: none;
+                        text: root.rtl ? "تسمية الإيضاح" : "Legend label";
+                    }
+                }
+                Tool {
+                    ghost: true; enabled: !root.frozen;
+                    label: root.rtl ? "إضافة قاعدة" : "Add rule";
+                    clicked => { root.rule-action(0, 0); }
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1; clip: true;
+                background: Look.field; border-radius: 6px; border-width: 1px; border-color: Look.field-border;
+                Flickable {
+                    x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 12px;
+                    content-width: self.width; content-height: max(self.height, root.rules.length * 32px);
+                    accessible-role: list;
+                    accessible-label: root.rtl ? "قواعد العرض الحالية" : "Active data graphic rules";
+                    if root.rules.length == 0: Text {
+                        width: parent.width; height: parent.height; color: Tokens.ink-secondary; font-size: 12px;
+                        vertical-alignment: center; horizontal-alignment: center;
+                        text: root.rtl ? "لا توجد قواعد عرض بعد. يمكنك ربط الجدول مباشرة أو إضافة قواعد أعلاه." : "No data graphic rules yet. Link a sheet directly or add rules above.";
+                    }
+                    for rule[i] in root.rules: Rectangle {
+                        y: i * 32px; width: parent.width; height: 30px; border-radius: 4px;
+                        accessible-role: list-item; accessible-label: rule.summary; accessible-item-index: i;
+                        Text {
+                            x: root.rtl ? 34px : 6px; width: parent.width - 40px; height: 100%;
+                            color: Tokens.ink; font-size: 12px; vertical-alignment: center; overflow: elide;
+                            horizontal-alignment: root.rtl ? right : left; text: rule.summary; accessible-role: none;
+                        }
+                        IconButton {
+                            x: root.rtl ? 2px : parent.width - 30px; y: 1px; size: 28px;
+                            icon: EditIcons.delete; enabled: !root.frozen;
+                            text: (root.rtl ? "حذف القاعدة " : "Remove rule ") + (i + 1);
+                            clicked => { root.rule-action(1, i); }
+                        }
+                    }
+                }
+            }
+            if root.error != "" || root.status != "": Text {
+                min-height: 18px; font-size: 12px; wrap: word-wrap;
+                color: Tokens.ink; horizontal-alignment: root.rtl ? right : left;
+                text: root.error != "" ? root.error : root.status;
+                accessible-role: AccessibleRole.text; accessible-label: self.text;
+                accessible-live-region: root.error != "" ? AccessibleLiveness.assertive : AccessibleLiveness.polite;
+            }
+            FlexboxLayout {
+                height: 32px; spacing: 6px; flex-direction: root.rtl ? row-reverse : row; cross-axis-alignment: center;
+                Tool {
+                    ghost: true; enabled: !root.frozen;
+                    label: root.rtl ? "اختيار جدول وربطه…" : "Choose sheet and link…";
+                    clicked => { root.link-file(""); }
+                }
+                Tool {
+                    ghost: true; enabled: !root.frozen && root.can-refresh;
+                    label: root.rtl ? "تحديث من الجدول" : "Refresh from sheet";
+                    clicked => { root.refresh-sheet(); }
+                }
+                Tool {
+                    ghost: true; enabled: !root.frozen;
+                    label: root.rtl ? "تصدير CSV…" : "Export CSV…";
+                    clicked => { root.export-report("", false); }
+                }
+                Tool {
+                    ghost: true; enabled: !root.frozen;
+                    label: root.rtl ? "تصدير XLSX…" : "Export XLSX…";
+                    clicked => { root.export-report("", true); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Tool {
+                    ghost: true;
+                    label: root.rtl ? "إغلاق" : "Close";
+                    clicked => { root.close-dialog(); }
+                }
+                Tool {
+                    primary: true; enabled: !root.frozen;
+                    label: root.rtl ? "تطبيق القواعد" : "Apply rules";
+                    clicked => { root.rule-action(2, 0); }
+                }
+            }
+        }
+    }
+}
+
+component RuleCheckerDialog inherits Rectangle {
+    in property <bool> rtl;
+    in property <bool> frozen;
+    in-out property <bool> current-only;
+    in property <[RuleCheckRow]> rows;
+    in-out property <int> current;
+    in property <string> summary;
+    in property <int> ignored-count;
+    callback act(int, int);
+    callback close-dialog();
+
+    background: Tokens.scrim;
+    TouchArea {}
+    Rectangle {
+        width: min(640px, parent.width - 24px);
+        height: min(520px, parent.height - 24px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Tokens.popover;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Tokens.border-control;
+        accessible-role: groupbox;
+        accessible-label: heading.text;
+        init => {
+            Palette.color-scheme = Tokens.dark ? ColorScheme.dark : ColorScheme.light;
+            list-scope.focus();
+        }
+        VerticalLayout {
+            padding: 16px; spacing: 10px;
+            Rectangle {
+                height: 28px;
+                heading := Text {
+                    x: root.rtl ? 34px : 0px; width: parent.width - 34px; height: 100%;
+                    font-size: 15px; font-weight: 600; color: Tokens.ink;
+                    vertical-alignment: center; horizontal-alignment: root.rtl ? right : left;
+                    text: root.rtl ? "فحص قواعد المخطط" : "Check diagram rules";
+                }
+                IconButton {
+                    x: root.rtl ? 0px : parent.width - 28px; size: 28px;
+                    icon: AppIcons.close; text: root.rtl ? "إغلاق" : "Close";
+                    clicked => { root.close-dialog(); }
+                }
+            }
+            FlexboxLayout {
+                height: 30px; spacing: 8px; flex-direction: root.rtl ? row-reverse : row; cross-axis-alignment: center;
+                CheckBox {
+                    text: root.rtl ? "الصفحة الحالية فقط" : "Current page only";
+                    checked: root.current-only;
+                    toggled => { root.current-only = self.checked; root.act(0, 0); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    color: Tokens.ink-body; font-size: 12.5px; vertical-alignment: center;
+                    text: root.summary;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: root.current >= 0 && root.current < root.rows.length
+                        ? root.summary + ". " + root.rows[root.current].title + ". " + root.rows[root.current].detail
+                        : root.summary;
+                    accessible-live-region: AccessibleLiveness.polite;
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1; clip: true;
+                background: Look.field; border-radius: 6px; border-width: 1px;
+                border-color: list-scope.has-focus ? Tokens.focus : Look.field-border;
+                list-scope := FocusScope {
+                    width: 100%; height: 100%;
+                    key-pressed(e) => {
+                        if e.text == Key.Return && root.rows.length > 0 {
+                            root.act(2, root.current);
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+                findings-list := Flickable {
+                    x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 12px;
+                    content-width: self.width; content-height: max(self.height, root.rows.length * 50px);
+                    accessible-role: list;
+                    accessible-label: root.rtl ? "نتائج فحص القواعد" : "Rule findings";
+                    property <int> marked: root.current;
+                    function reveal() {
+                        self.content-y = min(-max(0px, (self.marked + 1) * 50px - self.height), max(-self.marked * 50px, self.content-y));
+                    }
+                    init => { self.reveal(); }
+                    changed marked => { self.reveal(); }
+                    if root.rows.length == 0: Text {
+                        width: parent.width; height: parent.height; color: Tokens.ink-secondary; font-size: 13px;
+                        vertical-alignment: center; horizontal-alignment: center;
+                        text: root.rtl ? "لم يُعثر على أي مخالفة لقواعد المخططات الانسيابية أو BPMN." : "No Flowchart or BPMN rule issues found.";
+                    }
+                    for item[i] in root.rows: Rectangle {
+                        y: i * 50px; width: parent.width; height: 48px; border-radius: 5px;
+                        background: i == root.current ? Tokens.accent-soft : row-hit.has-hover ? Tokens.surface : transparent;
+                        accessible-role: list-item;
+                        accessible-label: item.title + ". " + item.detail + (item.page == "" ? "" : ". " + item.page);
+                        accessible-item-selectable: true;
+                        accessible-item-selected: i == root.current;
+                        accessible-item-index: i;
+                        accessible-action-default => { root.act(2, i); }
+                        property <length> page-w: item.page == "" ? 0px : min(pg.preferred-width, self.width * 0.28) + 12px;
+                        Text {
+                            x: root.rtl ? parent.page-w + 8px : 8px; y: 5px;
+                            width: parent.width - 16px - parent.page-w; height: 20px;
+                            color: Tokens.ink; font-size: 12.5px; font-weight: 600; overflow: elide;
+                            vertical-alignment: center; horizontal-alignment: root.rtl ? right : left;
+                            text: item.title; accessible-role: none;
+                        }
+                        Text {
+                            x: root.rtl ? parent.page-w + 8px : 8px; y: 25px;
+                            width: parent.width - 16px - parent.page-w; height: 18px;
+                            color: Tokens.ink-body; font-size: 11.5px; overflow: elide;
+                            vertical-alignment: center; horizontal-alignment: root.rtl ? right : left;
+                            text: item.detail; accessible-role: none;
+                        }
+                        Rectangle {
+                            width: parent.page-w; height: 100%; x: root.rtl ? 0px : parent.width - self.width;
+                            pg := Text {
+                                x: 6px; width: max(0px, parent.width - 12px); height: 100%;
+                                color: Tokens.ink-secondary; font-size: 11.5px; overflow: elide;
+                                vertical-alignment: center; horizontal-alignment: root.rtl ? left : right;
+                                text: item.page; accessible-role: none;
+                            }
+                        }
+                        row-hit := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { list-scope.focus(); root.act(1, i); }
+                            double-clicked => { root.act(2, i); }
+                        }
+                    }
+                }
+            }
+            FlexboxLayout {
+                height: 32px; spacing: 6px; flex-direction: root.rtl ? row-reverse : row; cross-axis-alignment: center;
+                Tool {
+                    primary: true; enabled: root.rows.length > 0;
+                    label: root.rtl ? "الانتقال إلى العنصر" : "Go to item";
+                    clicked => { root.act(2, root.current); }
+                }
+                Tool {
+                    ghost: true; enabled: !root.frozen && root.rows.length > 0;
+                    label: root.rtl ? "تجاهل هذا العنصر" : "Ignore item";
+                    clicked => { root.act(3, root.current); }
+                }
+                Tool {
+                    ghost: true; enabled: !root.frozen && root.rows.length > 0;
+                    label: root.rtl ? "تجاهل القاعدة" : "Ignore rule";
+                    clicked => { root.act(4, root.current); }
+                }
+                Tool {
+                    ghost: true; enabled: !root.frozen && root.ignored-count > 0;
+                    label: root.rtl ? "استعادة المتجاهل" : "Restore ignored";
+                    clicked => { root.act(5, 0); }
+                }
+                Tool {
+                    ghost: true;
+                    label: root.rtl ? "إعادة الفحص" : "Recheck";
+                    clicked => { root.act(0, 0); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Tool {
+                    ghost: true;
+                    label: root.rtl ? "إغلاق" : "Close";
+                    clicked => { root.close-dialog(); }
+                }
+            }
         }
     }
 }
@@ -1822,6 +2400,7 @@ export component EditorWindow inherits Window {
     callback pick-import-file();
     public function open-compare() {
         if root.view-only || root.update-installing || root.confirm-close || root.dialog-open || PrintState.open { return; }
+        if root.steps-open { root.close-steps(); }
         root.find-open = false;
         root.replace-mode = false;
         root.outline-open = false;
@@ -2099,8 +2678,61 @@ export component EditorWindow inherits Window {
     function use-data() {
         if !root.update-installing && root.apply-data() { root.close-data(); }
     }
+    // Moving-dash connectors and step-by-step presentation (#117).
+    in property <bool> has-flow-animation;
+    callback tick-flow();
+    Timer {
+        interval: 60ms;
+        running: root.has-flow-animation && !Tokens.reduced-motion && root.window-active && !root.view-only && !root.update-installing && !root.dialog-open && !root.confirm-close && !PrintState.open;
+        triggered => { root.tick-flow(); }
+    }
+    in-out property <bool> steps-open;
+    in-out property <int> step-index;
+    in-out property <int> step-count;
+    in-out property <bool> step-rtl;
+    in-out property <string> step-status;
+    callback step-action(int, int);
+    function close-steps() {
+        if root.steps-open {
+            root.step-action(4, 0);
+            root.focus-editor();
+        }
+    }
+    // Data from a sheet, data graphics, legend, and reports (#118).
+    in-out property <bool> sheet-open;
+    in-out property <string> sheet-shape-key: "label";
+    in-out property <string> sheet-column-key;
+    in-out property <bool> sheet-show-legend;
+    in-out property <bool> sheet-can-refresh;
+    in-out property <[SheetRuleRow]> sheet-rules;
+    in-out property <SheetRuleRow> sheet-draft;
+    in-out property <string> sheet-status;
+    in-out property <string> sheet-error;
+    callback open-sheet();
+    callback sheet-link-file(string) -> bool;
+    callback sheet-refresh() -> bool;
+    callback sheet-rule-action(int, int) -> bool;
+    callback sheet-export-report(string, bool) -> bool;
+    function close-sheet() {
+        root.sheet-open = false;
+        root.sheet-error = "";
+        root.focus-editor();
+    }
+    // Flowchart and BPMN diagram rule checker (#124).
+    in-out property <bool> rules-open;
+    in-out property <bool> rules-current-only;
+    in-out property <[RuleCheckRow]> rules-rows;
+    in-out property <int> rules-row;
+    in-out property <string> rules-summary;
+    in-out property <int> rules-ignored-count;
+    callback open-rules();
+    callback rules-action(int, int);
+    function close-rules() {
+        root.rules-open = false;
+        root.focus-editor();
+    }
     /// A question or a text is open over the drawing.
-    out property <bool> asking: root.tags-open || root.naming-page || recovered.open || root.link-prompt != "" || root.unlocking || root.style-open || root.data-open || root.comments-open || root.find-open;
+    out property <bool> asking: root.tags-open || root.naming-page || recovered.open || root.link-prompt != "" || root.unlocking || root.style-open || root.data-open || root.sheet-open || root.rules-open || root.comments-open || root.find-open;
     /// The session ends: have a copy of the unsaved work when this returns, after no longer
     /// than this. False when something is missing in it.
     callback keep-now(duration) -> bool;
@@ -2194,7 +2826,7 @@ export component EditorWindow inherits Window {
     public function open-dropped(path:string) { root.ask-open(path,false); }
     /// Nothing is in front of the drawing that a dropped file would change.
     public pure function takes-files() -> bool {
-        return !root.importing && !root.naming-page && !root.recent-open && !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && !recovered.open && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.data-open && !root.comments-open && !root.find-open && root.save-warning == "";
+        return !root.importing && !root.naming-page && !root.recent-open && !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && !recovered.open && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.tags-open && !root.data-open && !root.sheet-open && !root.rules-open && !root.steps-open && !root.comments-open && !root.find-open && root.save-warning == "";
     }
     // Pictures to insert, by their files.
     in property <bool> importing;
@@ -2246,7 +2878,7 @@ export component EditorWindow inherits Window {
         root.renaming = -1; root.more-tools = false; root.file-menu = false; root.heads-open = 0; root.fonts-open = false;
         root.templates-open = false; root.template-pending = -1; root.design-open = false;
         root.dialog-open = false; root.dialog-path = "";
-        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false; root.style-open = false; root.style-problem = ""; root.tags-open = false; root.data-open = false; root.data-problem = ""; root.comments-open = false; root.find-open = false; root.replace-mode = false; root.outline-open = false; root.find-query = ""; root.replacement = ""; root.naming-page = false; root.writing = 0; root.then-do = 0; root.compare-open = false;
+        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false; root.style-open = false; root.style-problem = ""; root.tags-open = false; root.data-open = false; root.data-problem = ""; root.sheet-open = false; root.sheet-error = ""; root.rules-open = false; root.steps-open = false; root.step-status = ""; root.comments-open = false; root.find-open = false; root.replace-mode = false; root.outline-open = false; root.find-query = ""; root.replacement = ""; root.naming-page = false; root.writing = 0; root.then-do = 0; root.compare-open = false;
         actions-menu.close(); root.duplicate-drag = false;
         root.paste-x = root.doc-width / 2; root.paste-y = root.doc-height / 2;
         root.fit();
@@ -2297,6 +2929,10 @@ export component EditorWindow inherits Window {
         root.style-problem = "";
         root.tags-open = false; root.data-open = false;
         root.data-problem = "";
+        root.sheet-open = false;
+        root.sheet-error = "";
+        root.rules-open = false;
+        if root.steps-open { root.step-action(4, 0); }
         root.comments-open = false;
         root.find-open = false; root.replace-mode = false; root.outline-open = false;
         root.save-warning = "";
@@ -3242,7 +3878,7 @@ export component EditorWindow inherits Window {
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
         { id: 301, ar: "الوسوم · تعيين وإخفاء وإظهار وتحديد", en: "Tags · assign, hide, show and select", keys: "" },
         { id: 302, ar: "تصدير صفحة ويب تفاعلية", en: "Export interactive web page (.html)", keys: "" },
-        { id: 1, ar: "تصدير نسخة (.drawio / .vsdx / .svg / .png)", en: "Export a copy (.drawio / .vsdx / .svg / .png)", keys: "" },
+        { id: 1, ar: "تصدير نسخة (.drawio / .vsdx / .svg / .png / .gif)", en: "Export a copy (.drawio / .vsdx / .svg / .png / .gif)", keys: "" },
         { id: 200, ar: "طباعة أو حفظ بصيغة PDF…", en: "Print or save as PDF…", keys: "Ctrl+P" },
         { id: 2, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
         { id: 3, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
@@ -3339,6 +3975,12 @@ export component EditorWindow inherits Window {
         { id: 96, ar: "نسخ البيانات", en: "Copy data", keys: "" },
         { id: 97, ar: "لصق البيانات", en: "Paste data", keys: "" },
         { id: 203, ar: "إدراج من نص أو جدول… CSV", en: "Insert from Text or Table… CSV", keys: "" },
+        { id: 206, ar: "بيانات من جدول والتقارير", en: "Data from a sheet and reports", keys: "Ctrl+Shift+M" },
+        { id: 207, ar: "تحديث بيانات الجدول المرتبط", en: "Refresh linked sheet data", keys: "" },
+        { id: 209, ar: "تحريك تدفق الموصل", en: "Connector flow animation", keys: "" },
+        { id: 204, ar: "عرض الخطوات تباعًا", en: "Step-by-step playback", keys: "F5" },
+        { id: 205, ar: "ترقيم الخطوات حسب اتجاه القراءة", en: "Number steps in reading order", keys: "" },
+        { id: 208, ar: "فحص قواعد المخطط", en: "Check diagram rules", keys: "Ctrl+F9" },
         { id: 108, ar: "رسم من نص SQL أو PlantUML أو Mermaid", en: "Diagram from text · SQL, PlantUML, Mermaid", keys: "" },
         { id: 142, ar: "قراءة الرسم وفحص إمكانية الوصول", en: "Read diagram and check accessibility", keys: "Shift+F9" },
         { id: 99, ar: "التعليقات", en: "Comments", keys: "F8" },
@@ -3503,6 +4145,12 @@ export component EditorWindow inherits Window {
         else if id == 96 { if root.selection.can-copy-data { root.command(Command.copy-data); } }
         else if id == 97 { if root.data-copied && (root.selection.node || root.selection.edge) { root.command(Command.paste-data); } }
         else if id == 203 { root.open-input(); }
+        else if id == 209 { if root.selection.edge && !root.view-only { root.step-action(5, 0); } }
+        else if id == 204 { if !root.view-only { root.step-action(0, 0); } }
+        else if id == 205 { if !root.view-only { root.step-action(7, 0); } }
+        else if id == 206 { if !root.view-only { root.open-sheet(); } }
+        else if id == 207 { if !root.view-only { root.sheet-refresh(); } }
+        else if id == 208 { if !root.view-only { root.open-rules(); } }
         else if id == 108 && !root.view-only {
             root.finish-composing();
             if root.settle-fields() { root.open-source(); }
@@ -3705,6 +4353,46 @@ export component EditorWindow inherits Window {
                     }
                     return reject;
                 }
+                if root.sheet-open {
+                    if e.text == Key.Escape { root.close-sheet(); return accept; }
+                    if e.text == Key.Return && e.modifiers.control {
+                        if root.sheet-rule-action(2, 0) { root.close-sheet(); }
+                        return accept;
+                    }
+                    return reject;
+                }
+                if root.rules-open {
+                    if e.text == Key.Escape { root.close-rules(); return accept; }
+                    if e.text == Key.DownArrow && root.rules-rows.length > 0 {
+                        root.rules-action(1, min(root.rules-rows.length - 1, root.rules-row + 1));
+                        return accept;
+                    }
+                    if e.text == Key.UpArrow && root.rules-rows.length > 0 {
+                        root.rules-action(1, max(0, root.rules-row - 1));
+                        return accept;
+                    }
+                    if e.text == Key.PageDown && root.rules-rows.length > 0 {
+                        root.rules-action(1, min(root.rules-rows.length - 1, root.rules-row + 6));
+                        return accept;
+                    }
+                    if e.text == Key.PageUp && root.rules-rows.length > 0 {
+                        root.rules-action(1, max(0, root.rules-row - 6));
+                        return accept;
+                    }
+                    if e.text == Key.Home && root.rules-rows.length > 0 {
+                        root.rules-action(1, 0);
+                        return accept;
+                    }
+                    if e.text == Key.End && root.rules-rows.length > 0 {
+                        root.rules-action(1, root.rules-rows.length - 1);
+                        return accept;
+                    }
+                    if e.text == Key.Delete && root.rules-rows.length > 0 && !e.repeat {
+                        root.rules-action(e.modifiers.shift ? 4 : 3, root.rules-row);
+                        return accept;
+                    }
+                    return reject;
+                }
                 if root.comments-open {
                     if e.text == Key.Escape { root.close-comments(); return accept; }
                     if e.text == Key.Return && e.modifiers.control { root.post-comment(); return accept; }
@@ -3828,6 +4516,20 @@ export component EditorWindow inherits Window {
                 if root.cloud-open {
                     if e.text == Key.Escape { root.close-cloud(); return accept; }
                     return reject;
+                }
+                if root.steps-open && !root.dialog-open {
+                    if e.text == Key.Escape || (e.text == Key.F5 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift) {
+                        if !e.repeat { root.close-steps(); }
+                        return accept;
+                    }
+                    if !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta {
+                        if e.text == Key.LeftArrow { root.step-action(root.step-rtl ? 2 : 1, 0); return accept; }
+                        if e.text == Key.RightArrow { root.step-action(root.step-rtl ? 1 : 2, 0); return accept; }
+                        if e.text == Key.DownArrow || e.text == Key.PageDown || e.text == " " { root.step-action(2, 0); return accept; }
+                        if e.text == Key.UpArrow || e.text == Key.PageUp || e.text == Key.Backspace { root.step-action(1, 0); return accept; }
+                        if e.text == Key.Home { root.step-action(3, 0); return accept; }
+                        if e.text == Key.End { root.step-action(3, 1); return accept; }
+                    }
                 }
                 if e.text == Key.Escape && root.dialog-open {
                     root.dialog-open = false;
@@ -4056,6 +4758,10 @@ export component EditorWindow inherits Window {
                                 if !e.repeat { root.toggle-map(); }
                                 return accept;
                             }
+                            if e.text == Key.F5 && !e.modifiers.shift && !e.modifiers.alt && !root.view-only && !root.mind-mode {
+                                if !e.repeat { root.palette-run(204); }
+                                return accept;
+                            }
                             if e.text == Key.F9 && !root.view-only { root.show-outline(e.modifiers.shift); return accept; }
                             if root.full-screen && e.text == Key.PageDown { root.turn-page(1); return accept; }
                             if root.full-screen && e.text == Key.PageUp { root.turn-page(-1); return accept; }
@@ -4100,12 +4806,17 @@ export component EditorWindow inherits Window {
                                 if e.text == "j" || e.text == "J" || e.text == "ت" || e.text == "ـ" { root.palette-run(104); return accept; }
                                 if e.text == "n" || e.text == "N" || e.text == "ى" || e.text == "آ" { root.palette-run(106); return accept; }
                             }
+                            if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && e.text == Key.F9 {
+                                if !e.repeat { root.palette-run(208); }
+                                return accept;
+                            }
                             if e.modifiers.control && !e.modifiers.alt && e.modifiers.shift {
                                 if e.text == "c" || e.text == "C" || e.text == "ؤ" || (e.text == "}" && root.key-place == "c") { root.palette-run(89); return accept; }
                                 if e.text == "v" || e.text == "V" || e.text == "ر" || (e.text == "{" && root.key-place == "v") { root.palette-run(90); return accept; }
                                 if e.text == "p" || e.text == "P" || e.text == "ح" || e.text == "؛" { root.palette-run(103); return accept; }
                                 if e.text == "d" || e.text == "D" || e.text == "ي" || (e.text == "]" && root.key-place == "d") { root.palette-run(91); return accept; }
                                 if e.text == "r" || e.text == "R" || e.text == "ق" || e.text == "ٌ" { root.palette-run(92); return accept; }
+                                if e.text == "m" || e.text == "M" || e.text == "ة" || e.text == "’" { if !e.repeat { root.palette-run(206); } return accept; }
                             }
                             if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && (e.text == "e" || e.text == "E" || e.text == "ث") { root.palette-run(94); return accept; }
                             if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && (e.text == "m" || e.text == "M" || e.text == "ة") { root.palette-run(95); return accept; }
@@ -4746,6 +5457,7 @@ export component EditorWindow inherits Window {
                             writes(field,focused) => { root.wrote(field,focused); }
                             paint(f,c) => { root.paint(f,c); if f == Field.ink { root.back-to-words(); } }
                             link-words => { root.open-address(); }
+                            step-action(op,arg) => { root.step-action(op,arg); }
                             command(c) => {
                                 root.command(c);
                                 if c == Command.bold || c == Command.italic || c == Command.underline || c == Command.bullets || c == Command.numbers { root.back-to-words(); }
@@ -5465,6 +6177,17 @@ export component EditorWindow inherits Window {
                                     accessible-role: none;
                                 }
                                 TouchArea { clicked => { root.error = ""; } }
+                            }
+                            if root.steps-open: StepPlaybackBar {
+                                width: min(680px, max(240px, parent.width - 24px));
+                                x: (parent.width - self.width) / 2;
+                                y: max(8px, parent.height - self.height - 12px);
+                                rtl: root.rtl;
+                                step-index: root.step-index;
+                                step-count: root.step-count;
+                                step-rtl: root.step-rtl;
+                                status: root.step-status;
+                                act(op, arg) => { root.step-action(op, arg); }
                             }
                         }
                     }
@@ -6485,7 +7208,7 @@ export component EditorWindow inherits Window {
                         }
                         if root.exporting: FlexboxLayout {
                             height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
-                            for kind in ["png","svg","jpeg","webp","drawio","html"]: Tool {
+                            for kind in ["png","svg","gif","jpeg","webp","drawio","html"]: Tool {
                                 accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
                                 label:kind; ghost:!self.active;
                                 active:root.export-format == kind || (kind == "jpeg" && root.export-format == "jpg");
@@ -6512,9 +7235,9 @@ export component EditorWindow inherits Window {
                             }
                             for fill-name[fill-index] in root.rtl ? ["الصفحة","شفافة","مصمتة"] : ["Page","Transparent","Solid"]: Tool {
                                 accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
-                                label:fill-name; active:(root.export-format == "jpg" || root.export-format == "jpeg" ? (root.picture-fill == 1 ? 2 : root.picture-fill) : root.picture-fill) == fill-index; ghost:!self.active;
+                                label:fill-name; active:(root.export-format == "jpg" || root.export-format == "jpeg" || root.export-format == "gif" ? (root.picture-fill == 1 ? 2 : root.picture-fill) : root.picture-fill) == fill-index; ghost:!self.active;
                                 hint:(root.rtl ? "الخلفية · " : "Background · ") + fill-name;
-                                enabled:fill-index != 1 || (root.export-format != "jpg" && root.export-format != "jpeg");
+                                enabled:fill-index != 1 || (root.export-format != "jpg" && root.export-format != "jpeg" && root.export-format != "gif");
                                 clicked => {root.picture-fill = fill-index;}
                             }
                         }
@@ -6591,6 +7314,34 @@ export component EditorWindow inherits Window {
                         }
                     }
                 }
+            }
+            if root.sheet-open: SheetDataDialog {
+                rtl: root.rtl;
+                frozen: root.update-installing || root.view-only;
+                can-refresh: root.sheet-can-refresh;
+                shape-key <=> root.sheet-shape-key;
+                column-key <=> root.sheet-column-key;
+                show-legend <=> root.sheet-show-legend;
+                rules: root.sheet-rules;
+                draft <=> root.sheet-draft;
+                status: root.sheet-status;
+                error: root.sheet-error;
+                link-file(p) => { return root.sheet-link-file(p); }
+                refresh-sheet => { return root.sheet-refresh(); }
+                rule-action(op, arg) => { return root.sheet-rule-action(op, arg); }
+                export-report(p, x) => { return root.sheet-export-report(p, x); }
+                close-dialog => { root.close-sheet(); }
+            }
+            if root.rules-open: RuleCheckerDialog {
+                rtl: root.rtl;
+                frozen: root.update-installing || root.view-only;
+                current-only <=> root.rules-current-only;
+                rows: root.rules-rows;
+                current <=> root.rules-row;
+                summary: root.rules-summary;
+                ignored-count: root.rules-ignored-count;
+                act(op, arg) => { root.rules-action(op, arg); }
+                close-dialog => { root.close-rules(); }
             }
             if root.importing: Rectangle {
                 y: Tokens.titlebar-height;

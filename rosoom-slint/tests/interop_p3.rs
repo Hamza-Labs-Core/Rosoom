@@ -360,9 +360,17 @@ fn story_115_visio_stencils_and_templates_ui_keyboard_accessibility_and_macro_no
         "Arabic stencil master tile must be exposed to screen readers"
     );
 
-    // Bilingual Arabic search + keyboard insertion (DownArrow + Enter in Search shapes)
+    // Bilingual Arabic search + keyboard insertion (DownArrow + Enter in Search shapes):
+    // custom stencil masters rank above built-in gateways/logic gates, and normalized
+    // multi-word Arabic search ("بوابه الدفع") narrows to the exact stencil master.
     ui.set_shape_query("بوابه".into());
     ui.invoke_search_shapes("بوابه".into());
+    assert_eq!(
+        ui.get_shape_tiles().row_data(0).unwrap().label.as_str(),
+        "بوابة الدفع"
+    );
+    ui.set_shape_query("بوابه الدفع".into());
+    ui.invoke_search_shapes("بوابه الدفع".into());
     assert_eq!(ui.get_shape_tiles().row_count(), 1);
     press_keys(&ui, &[Key::DownArrow.into()]);
     press_keys(&ui, &[Key::Return.into()]);
