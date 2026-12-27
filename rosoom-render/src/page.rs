@@ -402,6 +402,17 @@ impl Walker<'_> {
                 }
                 self.on.pop();
             }
+            Fill::Photo(photo) => {
+                self.on.push_clip(path, even_odd);
+                let area = Box2::new(b.x(), b.y(), b.width(), b.height());
+                if photo
+                    .with_pixels(|pixels, w, h| self.on.pixels(pixels, (w, h), area))
+                    .is_err()
+                {
+                    self.drawn.partial = true;
+                }
+                self.on.pop();
+            }
             Fill::Image {
                 width,
                 height,

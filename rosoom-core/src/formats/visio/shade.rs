@@ -132,7 +132,7 @@ fn casts(item: &Item) -> bool {
 
 fn is_filled(shape: &Shape) -> bool {
     match shape.fill {
-        None | Some(Fill::Image { .. }) => false,
+        None | Some(Fill::Image { .. } | Fill::Photo(_)) => false,
         Some(Fill::Solid(c)) => c[3] > 0,
         Some(_) => true,
     }

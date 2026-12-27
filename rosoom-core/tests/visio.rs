@@ -460,10 +460,10 @@ fn pictures_are_shown_in_their_place() {
     };
     let plain = place("");
     assert_sides(&plain, [4., 4.5, 6., 5.5]);
-    let Some(Fill::Image { width, height, .. }) = &path(&plain).fill else {
+    let Some(Fill::Photo(photo)) = &path(&plain).fill else {
         panic!("{plain:?}")
     };
-    assert_eq!((*width, *height), (4, 2));
+    assert_eq!(photo.size(), (4, 2));
 
     // Turned a quarter, its top left corner comes to the bottom left.
     let Item::Group {

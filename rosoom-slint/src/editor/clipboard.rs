@@ -42,7 +42,9 @@ pub(super) fn copy_version() -> Result<()> {
 /// What is on the clipboard.
 enum Copied {
     Drawing(Box<DiagramSession>),
+    Text(String),
     Files(Vec<PathBuf>),
+    NativeImage,
     Image(ImageData<'static>),
 }
 
@@ -53,7 +55,7 @@ pub(super) fn can_paste() -> bool {
             .first()
             .is_some_and(|p| !p.nodes.is_empty() || !p.edges.is_empty()),
         // Reading a large picture takes time, so that waits for Paste.
-        Ok(Copied::Files(_) | Copied::Image(_)) => true,
+        Ok(Copied::Files(_) | Copied::Image(_) | Copied::NativeImage | Copied::Text(_)) => true,
         // Paste says why it cannot take this drawing.
         Err(error) => Refusal::of(&error).is_some(),
     }
@@ -64,6 +66,13 @@ fn read_clipboard() -> Result<Copied> {
     if let Some(source) = TEST_TEXT.with_borrow(|text| text.as_deref().map(text_source)) {
         return Ok(Copied::Drawing(Box::new(source?)));
     }
+    match clipboard_source()? {
+        Copied::Text(s) => Ok(Copied::Drawing(Box::new(text_source(&s)?))),
+        item => Ok(item),
+    }
+}
+
+fn clipboard_source() -> Result<Copied> {
     native(|c| {
         // A copied file may also come with its name as text.
         if let Ok(mut files) = c.get().file_list() {
@@ -73,22 +82,40 @@ fn read_clipboard() -> Result<Copied> {
             }
         }
         match c.get_text() {
-            Ok(s) if !s.is_empty() => Ok(Copied::Drawing(Box::new(text_source(&s)?))),
-            _ => Ok(Copied::Image(c.get_image()?)),
+            Ok(s) if !s.is_empty() => Ok(Copied::Text(s)),
+            _ => Ok(Copied::NativeImage),
         }
     })
 }
 
+pub(super) fn picture_paste(
+    ui: &EditorWindow,
+    state: &Rc<RefCell<Editor>>,
+    installing: &Arc<AtomicBool>,
+) -> bool {
+    // Keep native selection ownership on the window thread. Fetch the bitmap
+    // only on the worker, never while constructing the context menu.
+    #[cfg(test)]
+    if TEST_TEXT.with_borrow(Option::is_some) {
+        return false;
+    }
+    let files = match clipboard_source() {
+        Ok(Copied::Files(files)) => files,
+        Ok(Copied::NativeImage) => Vec::new(),
+        _ => return false,
+    };
+    picture::start(ui, state, installing, files, None);
+    true
+}
+
+pub(super) fn bitmap() -> Result<DiagramSession> {
+    copied_drawing(Copied::Image(Clipboard::new()?.get_image()?))
+}
+
 fn copied_drawing(copied: Copied) -> Result<DiagramSession> {
     match copied {
+        Copied::NativeImage | Copied::Files(_) | Copied::Text(_) => bail!("clipboard changed"),
         Copied::Drawing(doc) => Ok(*doc),
-        Copied::Files(files) => {
-            let photos = files
-                .iter()
-                .map(|f| picture::read_picture(f))
-                .collect::<Result<Vec<_>>>()?;
-            picture::drawing(&photos)
-        }
         Copied::Image(img) => {
             Photo::from_rgba(img.width as u32, img.height as u32, img.bytes.into_owned())?
                 .document()

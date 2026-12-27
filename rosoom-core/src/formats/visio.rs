@@ -177,13 +177,7 @@ struct Place<'p, 'a> {
     size: P,
 }
 
-/// The pixels of a picture.
-#[derive(Clone)]
-struct Photo {
-    width: u32,
-    height: u32,
-    rgba: Arc<[u8]>,
-}
+type Photo = Arc<crate::ScreenPhoto>;
 
 /// What is known and counted for all pages of a file.
 #[derive(Default)]
@@ -1380,21 +1374,12 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             })
             .flatten();
         let item = match content {
-            Some(Photo {
-                width,
-                height,
-                rgba,
-            }) => rect(b).map(|path| {
+            Some(photo) => rect(b).map(|path| {
                 Item::Shape(Shape {
                     role: PresetPathFill::Normal,
                     rule: FillRule::Winding,
                     path,
-                    fill: Some(Fill::Image {
-                        width,
-                        height,
-                        rgba,
-                        repeat: false,
-                    }),
+                    fill: Some(Fill::Photo(photo)),
                     stroke: None,
                 })
             }),
@@ -1421,16 +1406,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         };
         let content = (self.photo)(part).and_then(|bytes| {
             match self.state.pictures.raster(mime, bytes).ok()? {
-                Content::Raster {
-                    width,
-                    height,
-                    rgba,
-                    ..
-                } => Some(Photo {
-                    width,
-                    height,
-                    rgba,
-                }),
+                Content::Raster { screen, .. } => Some(screen),
                 _ => None,
             }
         });

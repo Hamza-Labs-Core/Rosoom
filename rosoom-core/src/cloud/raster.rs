@@ -35,7 +35,8 @@ impl Raster {
             "shape=image;imageAspect=1;image=data:image/png,{};",
             STANDARD.encode(bytes)
         );
-        let picture = Budget::default().read(&style).context("PNG style")?;
+        let mut budget = Budget::for_logo();
+        let picture = budget.read(&style).context("PNG style")?;
         ensure!(
             matches!(picture.content, Content::Raster { .. }),
             "Invalid PNG"

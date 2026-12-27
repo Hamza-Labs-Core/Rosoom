@@ -410,6 +410,7 @@ fn average(fill: &Fill) -> Option<Color> {
             }
             add(last.1, (1. - last.0).max(0.));
         }
+        Fill::Photo(photo) => return photo.average(),
         Fill::Image { rgba, .. } => {
             let pixels = rgba.as_chunks::<4>().0;
             for p in pixels.iter().step_by((pixels.len() / 1024).max(1)) {
@@ -1075,7 +1076,9 @@ fn back_pictures(items: &mut [Item], look: Dark, end: Instant) {
                 let area = Rect::from_xywh(0., 0., size.width(), size.height());
                 area.map(PathBuilder::from_rect)
             }
-            Item::Shape(s) if matches!(s.fill, Some(Fill::Image { .. })) => Some(s.path.clone()),
+            Item::Shape(s) if matches!(s.fill, Some(Fill::Image { .. } | Fill::Photo(_))) => {
+                Some(s.path.clone())
+            }
             _ => continue,
         };
         let Some(path) = path.filter(|path| has_dark_ink(item, path, look, end)) else {
