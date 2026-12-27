@@ -43,6 +43,8 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Ctrl+Shift+D</kbd>, <kbd>Ctrl+Shift+R</kbd> | Set the default style, clear it |
 | <kbd>Ctrl+E</kbd> | Edit the style as text. <kbd>Ctrl+Enter</kbd> applies it |
 | <kbd>Ctrl+F</kbd> | Find shapes and connectors by their labels and data |
+| <kbd>Ctrl+H</kbd> | Find and replace diagram labels |
+| <kbd>F3</kbd>, <kbd>Shift+F3</kbd> | Next or previous result while searching |
 | <kbd>Ctrl+M</kbd> | Edit the data of the selection, the page and the file. <kbd>Ctrl+Enter</kbd> applies it |
 | <kbd>Ctrl+Home</kbd>, <kbd>Ctrl+End</kbd> | Fold or unfold the selected container |
 | <kbd>Shift+F10</kbd> | Open the menu for the selection |
@@ -83,7 +85,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Alt+9</kbd> | Same width |
 | <kbd>Alt+0</kbd> | Same height |
 | <kbd>Alt+Shift+S</kbd> | Same size |
-| <kbd>Ctrl+H</kbd> | Flip horizontally |
+| <kbd>Ctrl+Shift+H</kbd> | Flip horizontally |
 | <kbd>Ctrl+J</kbd> | Flip vertically |
 | <kbd>Ctrl+L</kbd> | Turn left |
 | <kbd>Ctrl+R</kbd> | Turn right |

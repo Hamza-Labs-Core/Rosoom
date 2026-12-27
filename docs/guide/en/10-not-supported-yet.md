@@ -7,7 +7,6 @@ Rosoom does not have these features in this version.
 - **Show everything in a Visio drawing.** Square gradients and some arrowheads look simpler than in Visio. Text shows without bullets, indents, spacing between paragraphs, raised or lowered letters, and lines through words. Justified text is not stretched, and text that Visio shows in capitals only by its format appears as it was typed: "ORDER" can show as "Order". A shadow that leans shows as one straight behind the shape. Shadows of text and pictures, shadows inside a shape, and other effects are not shown. Pictures in EMF or WMF format, objects of other programs and ink are not shown.
 - **Open FODG files** (`.fodg`). The **Open** dialog does not offer them.
 - **Open a file larger than 80 MB, or make more than 64 pages.**
-- **Rename or reorder pages.** You can add and delete them.
 - **Format only a part of a label.** Changes under [Text](04-change-properties.md#text) are for the whole label.
 - **Replace text in the diagram.** You can [find](05-select-copy-and-align.md#find-a-shape-or-a-connector) it.
 - **Show the date in a form of your own**, such as `%date{dd.mm.yyyy}%`. It stays in the label as it is written.

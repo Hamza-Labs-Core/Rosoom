@@ -4971,6 +4971,7 @@ mod next;
 mod org;
 mod orth;
 mod outline;
+mod pages;
 mod paper;
 pub use paper::{Paper, Unit};
 mod layers;
@@ -4997,7 +4998,7 @@ pub(crate) use connect::{
 use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
 pub use data::{BadData, CellData, DataChange};
-pub use find::Found;
+pub use find::{Found, LabelHit, LabelQuery, ReplaceReport};
 pub use hold::Held;
 pub use lane::{PoolPart, PoolText, new_pool_size};
 pub use look::{Look, Restyle};

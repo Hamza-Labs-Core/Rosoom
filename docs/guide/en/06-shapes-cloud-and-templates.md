@@ -51,7 +51,7 @@ Rosoom keeps libraries locally. Choose **Save a copy** to share the current libr
 
 - In **All shapes**, search for **Step ribbon** under **Infographics**. Add one and type the first step. Press <kbd>Ctrl+D</kbd> twice, move the copies into a row and edit their labels.
 - Select one ribbon. Press <kbd>Ctrl+K</kbd> and choose **Adjust shape handles**. Drag a yellow diamond on the ribbon, or drag **Notch depth** or **Point depth** in the inspector, or use <kbd>Left</kbd> and <kbd>Right</kbd>. Press <kbd>Tab</kbd> for the next slider. Releasing the handle commits one change. Use **Undo** or **Redo** to revisit it.
-- For an Arabic poster, put the first step on the right. Select the ribbons and press <kbd>Ctrl+H</kbd> to flip them horizontally. The labels stay readable.
+- For an Arabic poster, put the first step on the right. Select the ribbons and press <kbd>Ctrl+Shift+H</kbd> to flip them horizontally. The labels stay readable.
 - Try a **Feathered arrow** from **Arrows**, a **Flag** from **Infographics**, or a **T shape** from **Advanced**. Each has its own controls. **Signs** such as **Fragile** have fixed outlines. Resize them with the selection box.
 - Save as **.drawio** to keep the shapes, direction and adjustments editable.
 
@@ -164,6 +164,8 @@ Under **Layers** in the library pane:
 1. Choose **Pages** in the library pane. The list shows every page.
 2. Click a page to open it.
 3. Choose **New page** to add a page at the end, or **Delete page** to remove the open page. Rosoom does not ask first. Press <kbd>Ctrl+Z</kbd> to bring the page back.
+4. Choose **Rename**, enter a nonempty name and press <kbd>Enter</kbd>. Existing links still open the same page.
+5. Choose **Copy** to insert a copy immediately after the current page. Use **Move up** or **Move down** to change the saved page order. Undo each action with <kbd>Ctrl+Z</kbd> or redo it with <kbd>Ctrl+Y</kbd>.
 
 A diagram has at least one page and at most 64.
 

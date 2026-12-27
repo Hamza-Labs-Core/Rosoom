@@ -1532,6 +1532,7 @@ impl Editor {
         self.cursor.drag = None;
         match cmd {
             Undo | Redo => {
+                let active_id = self.active().diagram_id().map(str::to_owned);
                 let count = self.session.pages().len();
                 let lane = self.chosen_lane().filter(|(_, part)| part.lane.is_some());
                 let empty = lane.is_some_and(|(id, _)| self.empty_inner_pool(id));
@@ -1540,7 +1541,14 @@ impl Editor {
                 } else {
                     self.session.redo();
                 }
-                self.page = self.page.min(self.session.pages().len() - 1);
+                self.page = active_id
+                    .and_then(|id| {
+                        self.session
+                            .pages()
+                            .iter()
+                            .position(|p| p.diagram_id() == Some(id.as_str()))
+                    })
+                    .unwrap_or_else(|| self.page.min(self.session.pages().len() - 1));
                 self.cursor.link = None;
                 self.cursor.offer = None;
                 self.cursor.bend = None;

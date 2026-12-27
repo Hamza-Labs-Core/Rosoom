@@ -138,6 +138,9 @@ fn plain(key: &str) -> Vec<SharedString> {
 fn shifted(key: &str) -> Vec<SharedString> {
     vec![Key::Alt.into(), Key::Shift.into(), key.into()]
 }
+fn flip_keys(key: &str) -> Vec<SharedString> {
+    vec![Key::Control.into(), Key::Shift.into(), key.into()]
+}
 fn control(key: &str) -> Vec<SharedString> {
     vec![Key::Control.into(), key.into()]
 }
@@ -201,7 +204,7 @@ fn every_key_is_one_step_in_both_scripts() {
         (shifted, &["H", "أ"]),
         (shifted, &["V", "{"]),
         (shifted, &["S", "ٍ"]),
-        (control, &["h", "ا"]),
+        (flip_keys, &["H", "أ"]),
         (control, &["j", "ت"]),
         (control, &["l", "م"]),
         (control, &["r", "ق"]),
@@ -249,7 +252,7 @@ fn commands_that_cannot_work_change_nothing() {
     let h = Hand::new(&[("A", 0, [100, 100, 100, 50]), ("T", 6, [300, 300, 100, 40])]);
     let before = h.text();
     // Nothing selected, then two shapes, which is too few to space out.
-    for keys in [plain("7"), plain("9"), shifted("F"), control("h")] {
+    for keys in [plain("7"), plain("9"), shifted("F"), flip_keys("H")] {
         h.chord(&keys);
         assert_eq!(before, h.text());
     }
@@ -270,7 +273,7 @@ fn commands_that_cannot_work_change_nothing() {
     assert!(s.node && !s.multiple && !s.can_flip && s.can_turn);
     let flip = h.find("Flip horizontally");
     assert_eq!(flip.accessible_enabled(), Some(false));
-    h.chord(&control("h"));
+    h.chord(&flip_keys("H"));
     assert_eq!(before, h.text());
     assert!(h.0.get_error().is_empty());
 }

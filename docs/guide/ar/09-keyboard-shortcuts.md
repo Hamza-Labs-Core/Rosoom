@@ -43,6 +43,8 @@
 | <kbd>Ctrl+Shift+D</kbd>، <kbd>Ctrl+Shift+R</kbd> | جعل النمط افتراضيًا، إلغاء النمط الافتراضي |
 | <kbd>Ctrl+E</kbd> | تحرير النمط كنص، و<kbd>Ctrl+Enter</kbd> لتطبيقه |
 | <kbd>Ctrl+F</kbd> | البحث عن الأشكال والموصلات بتسمياتها وبياناتها |
+| <kbd>Ctrl+H</kbd> | البحث والاستبدال في تسميات الرسم |
+| <kbd>F3</kbd>، <kbd>Shift+F3</kbd> | النتيجة التالية أو السابقة أثناء البحث |
 | <kbd>Ctrl+M</kbd> | تحرير بيانات المحدد والصفحة والملف، و<kbd>Ctrl+Enter</kbd> لتطبيقها |
 | <kbd>Ctrl+Home</kbd>، <kbd>Ctrl+End</kbd> | طي الحاوية المحددة أو توسيعها |
 | <kbd>Shift+F10</kbd> | فتح قائمة التحديد |
@@ -83,7 +85,7 @@
 | <kbd>Alt+9</kbd> | العرض نفسه |
 | <kbd>Alt+0</kbd> | الارتفاع نفسه |
 | <kbd>Alt+Shift+S</kbd> | الحجم نفسه |
-| <kbd>Ctrl+H</kbd> | قلب أفقي |
+| <kbd>Ctrl+Shift+H</kbd> | قلب أفقي |
 | <kbd>Ctrl+J</kbd> | قلب عمودي |
 | <kbd>Ctrl+L</kbd> | تدوير إلى اليسار |
 | <kbd>Ctrl+R</kbd> | تدوير إلى اليمين |
