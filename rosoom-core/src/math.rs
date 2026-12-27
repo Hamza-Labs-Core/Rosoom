@@ -775,7 +775,9 @@ fn layout_expr(expr: &Expr, ctx: BuildCtx<'_>, depth: usize) -> Equation {
             let axis = top.height + gap + rule_h * 0.5;
             let h = axis + rule_h * 0.5 + gap + bot.height;
             let mut out = Equation::sized(w, h, axis, em);
-            if !*bar {
+            if *bar {
+                out.say("fraction", "كسر");
+            } else {
                 out.say("binomial", "معامل ثنائي");
             }
             out.put(top, (w - tw) * 0.5, 0.);
@@ -791,7 +793,9 @@ fn layout_expr(expr: &Expr, ctx: BuildCtx<'_>, depth: usize) -> Equation {
                 out.say("choose", "فوق");
             }
             out.put(bot, (w - bw) * 0.5, axis + rule_h * 0.5 + gap);
-            if !*bar {
+            if *bar {
+                out.say("end fraction", "نهاية الكسر");
+            } else {
                 return wrap_delimiters(Delim::ParenL, Delim::ParenR, out, ctx);
             }
             out

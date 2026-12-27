@@ -125,8 +125,15 @@ fn math_renders_in_png_portable_svg_raster_pdf_and_vector_pdf_surface() {
     };
 
     // 1. PNG export & pixel comparison (`math=1` vs `math=0`)
-    let png_bytes =
-        picture_png(&math_session.pages()[0], opts, 720, 360, &LocalText).expect("picture_png");
+    let png_view = math_session.pages()[0].picture_bounds();
+    let png_bytes = picture_png(
+        &math_session.pages()[0],
+        opts,
+        png_view,
+        (720, 360),
+        &LocalText,
+    )
+    .expect("picture_png");
     assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
 
     let pix_math = picture(&math_session.pages()[0], opts, 720, 360, &LocalText).unwrap();

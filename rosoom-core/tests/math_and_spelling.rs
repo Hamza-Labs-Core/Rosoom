@@ -90,9 +90,12 @@ fn standalone_svg_exports_offline_vector_math_without_scripts_or_network() {
     let svg = write_svg(&session, 0).expect("write_svg with math");
     roxmltree::Document::parse(&svg).expect("valid XML SVG");
     assert!(!svg.contains("<script"), "SVG must contain zero scripts");
+    let svg_without_xmlns = svg
+        .replace("http://www.w3.org/2000/svg", "")
+        .replace("http://www.w3.org/1999/xlink", "");
     assert!(
-        !svg.contains("http://www.") && !svg.contains("https://"),
-        "SVG must perform zero external network fetches"
+        !svg_without_xmlns.contains("http://") && !svg_without_xmlns.contains("https://"),
+        "SVG must perform zero external network fetches: {svg}"
     );
     assert!(
         svg.contains("<rect "),

@@ -283,7 +283,7 @@ fn f7_walks_all_pages_supports_keyboard_accessibility_dictionary_and_plain_drawi
     // Opening a second window sharing `dict_dir` recognizes "rosoomword" immediately,
     // and right-clicking "rosoomword" offers "Remove from my dictionary"!
     let (ui2, path2) = open_with_xml(false, &saved_xml, Some(dict_dir.clone()));
-    click_page(&ui2, (450., 100.), PointerEventButton::Right);
+    click_page(&ui2, (470., 100.), PointerEventButton::Right);
     let own_card = card(&ui2);
     assert!(own_card.shown && own_card.own && own_card.word == "rosoomword");
     let forget = ElementHandle::find_by_accessible_label(&ui2, "Remove from my dictionary")
