@@ -1589,6 +1589,7 @@ impl Editor {
         self.cursor.drag = None;
         match cmd {
             Undo | Redo => {
+                let tag_selection = self.session.pending_tag_selection(cmd == Redo);
                 let active_id = self.active().diagram_id().map(str::to_owned);
                 let count = self.session.pages().len();
                 let lane = self.chosen_lane().filter(|(_, part)| part.lane.is_some());
@@ -1611,7 +1612,10 @@ impl Editor {
                 self.cursor.bend = None;
                 self.cursor.held = None;
                 self.cursor.pick = None;
-                if count != self.session.pages().len() {
+                if let Some((page, ids)) = tag_selection {
+                    self.page = page;
+                    self.select_these(ids);
+                } else if count != self.session.pages().len() {
                     self.cursor = Cursor::default();
                 } else if let Some((id, part)) = lane {
                     self.restore_lane_selection(id, part.pool, empty);
@@ -2300,6 +2304,9 @@ impl Editor {
         }
         let extension = output_extension(path);
         let bytes = match extension.as_str() {
+            "html" if export => {
+                rosoom_render::interactive_html(&self.session, ui.get_rtl())?.into_bytes()
+            }
             "vsdx" => self.session.write_vsdx(self.saving.visio_source())?,
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
             "svg" | "png" | "gif" | "jpg" | "jpeg" | "webp" if export => {
@@ -2682,7 +2689,7 @@ fn with_composed(base: &str, preedit: &str, anchor: i32, cursor: i32) -> (String
 }
 
 /// The files the picker offers. A flat .fodg drawing cannot be read.
-const OPEN_TYPES: &[&str] = &["drawio", "dio", "xml", "svg", "png", "vsdx", "odg"];
+const OPEN_TYPES: &[&str] = &["drawio", "dio", "xml", "svg", "png", "vsdx", "odg", "html"];
 
 /// Open a file, optionally unlocking it or skipping backup recovery for a recent entry.
 type OpenFile = Rc<dyn Fn(&Path, bool, bool)>;
@@ -3601,6 +3608,11 @@ fn editor_internal(
         .into()
     });
     data::wire(&ui);
+    bind!(on_tag_action, |s, w, op, tag| s.tag_action(
+        &w,
+        op,
+        tag.trim()
+    ));
     {
         let weak = ui.as_weak();
         let state = state.clone();

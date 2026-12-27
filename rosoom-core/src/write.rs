@@ -255,7 +255,7 @@ pub fn write_svg_with_options(
 ) -> Result<String> {
     ensure!(page_idx < session.pages().len(), "page index out of bounds");
     let page = &session.shown_page(page_idx);
-    svg_view(page, page.picture_bounds(), options, None)
+    svg_view(page, page.picture_bounds(), options, None, None)
 }
 pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2) -> Result<String> {
     write_svg_region_with_options(session, page_idx, region, Default::default())
@@ -267,7 +267,7 @@ pub fn write_svg_region_with_options(
     options: crate::picture::PictureOptions,
 ) -> Result<String> {
     ensure!(page_idx < session.pages().len(), "page index out of bounds");
-    svg_view(&session.shown_page(page_idx), region, options, None)
+    svg_view(&session.shown_page(page_idx), region, options, None, None)
 }
 // Readers without the requested family need an explicit fallback, including
 // headless SVG engines that have only the application's bundled faces.
@@ -542,8 +542,14 @@ pub fn portable_svg(
             engine,
             diagram,
         }),
+        None,
     )
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+mod web;
+#[cfg(not(target_arch = "wasm32"))]
+pub use web::interactive_html;
 
 struct Portable<'a> {
     size: (u32, u32),
@@ -556,6 +562,7 @@ fn svg_view(
     view: Box2,
     options: crate::picture::PictureOptions,
     portable: Option<Portable<'_>>,
+    mut painted: Option<&mut std::collections::HashSet<u64>>,
 ) -> Result<String> {
     ensure!(
         view.w > 0.
@@ -674,6 +681,10 @@ fn svg_view(
             } else {
                 ""
             };
+            if let Some(ids) = painted.as_deref_mut() {
+                ids.insert(node.id);
+                out.push_str(&format!(r#"<g data-cell="{}">"#, node.id));
+            }
             out.push_str(&format!("<g{tf}{family}>"));
             if !node.label.is_empty() {
                 out.push_str("<title>");
@@ -920,12 +931,19 @@ fn svg_view(
             for lines in table_lines.remove(&node.id).into_iter().flatten() {
                 svg_lines(&mut out, &lines)?;
             }
+            if painted.is_some() {
+                out.push_str("</g>");
+            }
         }
 
         // The standalone SVG reader accepts paths but rejects CSS dash arrays.
         for conn in lines {
             if conn.points.len() < 2 {
                 continue;
+            }
+            if let (Some(ids), Some(id)) = (painted.as_deref_mut(), conn.edge) {
+                ids.insert(id);
+                out.push_str(&format!(r#"<g data-cell="{id}">"#));
             }
             let description = conn.edge.and_then(|id| descriptions.get(&id));
             if let Some(text) = description {
@@ -955,6 +973,9 @@ fn svg_view(
                 escape_xml_text(&lbl.text, &mut out);
                 out.push_str("</title>");
                 portable_label(engine, &mut out, &lbl, caption.angle)?;
+                out.push_str("</g>");
+            }
+            if painted.is_some() && conn.edge.is_some() {
                 out.push_str("</g>");
             }
             if description.is_some() {
