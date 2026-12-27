@@ -19,6 +19,7 @@ export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListE
 export { CaretKeys, MaktabSettings, SettingsWindow, PageView, PageSample, MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
 
 /// A name and its value, of a shape, the page or the file.
+export struct RecentRow { name:string, folder:string, pinned:bool, preview:image }
 export struct CommentMark { left:float, top:float, count:int, name:string }
 export struct CommentRow { thread:int, part:int, heading:string, body:string, done:bool }
 export struct DataRow { name:string, value:string }
@@ -1118,6 +1119,7 @@ component ShapeText inherits Rectangle {
 }
 
 component ShapeShelf inherits Rectangle {
+    in property <bool> replacing;
     in property <[ShapeTile]> rows;
     in property <[CloudGroup]> groups;
     in property <int> total;
@@ -1145,7 +1147,7 @@ component ShapeShelf inherits Rectangle {
             enabled:root.enabled; x:8px; width:parent.width - 16px;
             color:Tokens.ink; font-size:13px; vertical-alignment:center;
             text <=> root.query; horizontal-alignment:Tokens.rtl ? right : left;
-            accessible-label:Tokens.rtl ? "البحث في الأشكال" : "Search shapes";
+            accessible-label:root.replacing ? (Tokens.rtl ? "البحث عن شكل بديل" : "Search replacement shapes") : Tokens.rtl ? "البحث في الأشكال" : "Search shapes";
             accessible-description:root.current >= 0 && root.current < root.rows.length ? root.rows[root.current].label : "";
             edited => {root.current = -1;grid.content-y=0px;root.search(self.text);}
             changed has-focus => {root.focused(self.has-focus);}
@@ -1192,7 +1194,7 @@ component ShapeShelf inherits Rectangle {
                 }
             }
             hit := DragSource {
-                enabled:root.enabled; can-drag:true;
+                enabled:root.enabled; can-drag:!root.replacing;
                 tapped => {root.insert(row.key);}
                 drag(step,x,y) => {root.drag(row.key,step,x,y);}
             }
@@ -1555,11 +1557,63 @@ export component EditorWindow inherits Window {
     callback open-link(string);
     /// A diagram dropped on the window, until it is opened.
     in-out property <string> dropped-file;
-    public function open-document() { root.ask-open(""); }
-    public function open-dropped(path:string) { root.ask-open(path); }
+    in-out property <bool> from-recent;
+    in-out property <bool> recent-open;
+    in-out property <[RecentRow]> recent-rows;
+    in-out property <int> recent-index;
+    in-out property <string> recent-status;
+    callback refresh-recent();
+    callback stop-recent();
+    callback choose-recent(int);
+    callback change-recent(int,int);
+    callback remember-saved(string);
+    pure function recent-line(at:int) -> string {
+        return root.recent-rows[at].name + " · " + root.recent-rows[at].folder
+            + (root.recent-rows[at].pinned ? (root.rtl ? " · مثبت" : " · Pinned") : "");
+    }
+    function select-recent(at:int) {
+        if root.recent-rows.length > 0 {
+            root.recent-index = clamp(at,0,root.recent-rows.length - 1);
+            root.recent-status = root.recent-line(root.recent-index);
+        } else { root.recent-status = root.rtl ? "لا توجد ملفات أخيرة" : "No recent files"; }
+    }
+    public function show-recent() {
+        root.file-menu = false;
+        if PrintState.open || root.design-open || root.templates-open || root.dialog-open || root.confirm-close || root.provider >= 0 || root.asking || root.update-installing || !root.settle-windows() { return; }
+        keys.focus();
+        root.recent-index = 0;
+        root.recent-open = true;
+        root.refresh-recent();
+        root.select-recent(0);
+    }
+    function close-recent() {
+        root.stop-recent();
+        root.recent-open = false;
+        keys.focus();
+    }
+    public function accept-recent() {
+        root.close-recent();
+        root.ask-open("",true);
+    }
+    public function missing-recent(at:int) {
+        root.recent-index = at;
+        root.recent-status = (root.rtl ? "تعذر العثور على الملف. اختر إزالة لحذفه من القائمة. " : "File not found. Choose Remove to forget it. ") + root.recent-rows[at].name;
+    }
+    function edit-recent(at:int, action:int) {
+        if root.recent-rows.length == 0 { return; }
+        root.change-recent(at,action);
+        root.select-recent(root.recent-index);
+        if action == 0 && !root.recent-rows[root.recent-index].pinned {
+            root.recent-status = (root.rtl ? "أُلغي التثبيت · " : "Unpinned · ") + root.recent-status;
+        }
+        if action == 1 { root.recent-status = (root.rtl ? "أُزيل من القائمة · " : "Removed · ") + root.recent-status; }
+        if action == 2 { root.recent-status = (root.rtl ? "مُسحت الملفات غير المثبتة من القائمة · " : "Cleared unpinned files · ") + root.recent-status; }
+    }
+    public function open-document() { root.ask-open("",false); }
+    public function open-dropped(path:string) { root.ask-open(path,false); }
     /// Nothing is in front of the drawing that a dropped file would change.
     public pure function takes-files() -> bool {
-        return !root.naming-page && !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && !recovered.open && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.data-open && !root.comments-open && !root.find-open && root.save-warning == "";
+        return !root.naming-page && !root.recent-open && !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && !recovered.open && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.data-open && !root.comments-open && !root.find-open && root.save-warning == "";
     }
     // Pictures to insert, by their files.
     callback pick-picture();
@@ -1586,7 +1640,8 @@ export component EditorWindow inherits Window {
         if dx < 0px || dx >= stage.width || dy < 0px || dy >= stage.height { return root.view-centre(); }
         return { x: (dx - sheet.x) / 1px / root.scale, y: (dy - sheet.y) / 1px / root.scale };
     }
-    function ask-open(dropped:string) {
+    function ask-open(dropped:string, recent:bool) {
+        root.from-recent = recent;
         root.dropped-file = "";
         root.file-menu = false;
         if PrintState.open || root.design-open || root.templates-open || root.dialog-open || root.confirm-close || root.provider >= 0 || root.asking || !root.settle-windows() || !root.flush-composition() {return;}
@@ -1714,14 +1769,15 @@ export component EditorWindow inherits Window {
     out property <bool> templates-open;
     private property <bool> file-menu;
     private property <int> file-row;
-    private property <[string]> file-names: root.rtl ? ["جديد من قالب","فتح","حفظ","حفظ باسم","طباعة"] : ["New from template","Open","Save","Save as","Print"];
-    private property <int> file-rows: root.view-only ? 3 : 5;
+    private property <[string]> file-names: root.rtl ? ["جديد من قالب","فتح","حفظ","حفظ باسم","طباعة","الملفات الأخيرة"] : ["New from template","Open","Save","Save as","Print","Recent files"];
+    private property <int> file-rows: root.view-only ? 4 : 6;
     // A drawing that is only shown is not saved.
-    pure function file-item(row:int) -> int { return root.view-only && row == 2 ? 4 : row; }
+    pure function file-item(row:int) -> int { return root.view-only && row >= 2 ? row + 2 : row; }
     changed file-menu => { root.file-row = 0; }
     function choose-file(i:int) {
         if i == 0 { root.open-templates(); }
         else if i == 1 { root.open-document(); }
+        else if i == 5 { root.show-recent(); }
         else if i == 2 { root.file-menu = false; root.quick-save(false); }
         else if i == 3 { root.file-menu = false; root.save-as(); }
         else { root.request-print(); }
@@ -2294,6 +2350,18 @@ export component EditorWindow inherits Window {
         + (root.page-tab ? "p" : "") + (root.view-only ? "v" : "") + (root.update-installing ? "u" : "") + (root.takes-files() ? "" : "q") + (root.window-active ? "" : "w");
     changed carry-ground => { root.end-carry(); }
     in-out property <bool> library-open;
+    out property <bool> replacing-shape;
+    callback replace-shape(string);
+    public function change-picker() {
+        if root.view-only || root.update-installing || !root.selection.node {return;}
+        root.full-screen=false;
+        root.rail-open=true;
+        root.shape-query="";
+        root.route-status="";
+        root.replacing-shape=true;
+        root.show-library(true);
+    }
+    changed cloud-open => {if !root.cloud-open {root.replacing-shape=false;}}
     in-out property <string> shape-query;
     in property <[ShapeTile]> shape-tiles;
     in property <[CloudGroup]> shape-groups;
@@ -2354,6 +2422,7 @@ export component EditorWindow inherits Window {
     callback set-action(int);
     callback cancel-set();
     function close-cloud() {
+        root.replacing-shape=false;
         root.cancel-set();
         if root.provider < 0 {
             root.books-open=false;root.cloud-open = false;root.end-carry();root.library-open=false;root.has-cloud-focus=false;
@@ -2536,6 +2605,7 @@ export component EditorWindow inherits Window {
     private property <[PaletteItem]> palette: [
 
         { id: 40, ar: "فتح ملف", en: "Open file", keys: "Ctrl+O" },
+        { id: 164, ar: "الملفات الأخيرة", en: "Recent files", keys: "Ctrl+Shift+O" },
         { id: 102, ar: "تحرير الملف المقفل", en: "Edit the locked file", keys: "" },
         { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S" },
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
@@ -2569,6 +2639,7 @@ export component EditorWindow inherits Window {
         { id: 77, ar: "قلب عمودي", en: "Flip vertically", keys: "Ctrl+J" },
         { id: 78, ar: "تدوير إلى اليسار", en: "Turn left", keys: "Ctrl+L" },
         { id: 79, ar: "تدوير إلى اليمين", en: "Turn right", keys: "Ctrl+R" },
+        { id: 155, ar: "تغيير الشكل", en: "Change shape", keys: "Shift+F7" },
         { id: 15, ar: "إدراج مستطيل", en: "Insert rectangle", keys: "R" },
         { id: 16, ar: "إدراج مستطيل مستدير", en: "Insert rounded rectangle", keys: "" },
         { id: 17, ar: "إدراج شكل بيضاوي", en: "Insert ellipse", keys: "O" },
@@ -2637,7 +2708,7 @@ export component EditorWindow inherits Window {
         { id: 108, ar: "رسم من نص SQL أو PlantUML أو Mermaid", en: "Diagram from text · SQL, PlantUML, Mermaid", keys: "" },
         { id: 142, ar: "قراءة الرسم وفحص إمكانية الوصول", en: "Read diagram and check accessibility", keys: "Shift+F9" },
         { id: 99, ar: "التعليقات", en: "Comments", keys: "F8" },
-        { id: 164, ar: "بحث واستبدال", en: "Find and replace", keys: "Ctrl+H" },
+        { id: 169, ar: "بحث واستبدال", en: "Find and replace", keys: "Ctrl+H" },
         { id: 165, ar: "تغيير اسم الصفحة", en: "Rename page", keys: "" },
         { id: 166, ar: "نسخ الصفحة", en: "Copy page", keys: "" },
         { id: 167, ar: "نقل الصفحة لأعلى", en: "Move page up", keys: "" },
@@ -2752,6 +2823,7 @@ export component EditorWindow inherits Window {
         else if id == 106 { root.grow(root.rtl ? Nav.left : Nav.right,false); }
         else if id == 152 { root.command(Command.reroute); }
         else if id == 153 { root.command(Command.next-start); }
+        else if id == 155 { root.change-picker(); }
         else if id == 154 { root.command(Command.next-end); }
         else if id == 62 { root.command(Command.select-lines); }
         else if id == 63 { root.insert-picture(); }
@@ -2800,7 +2872,7 @@ export component EditorWindow inherits Window {
         else if id == 142 { root.show-outline(true); }
         else if id == 99 { root.command(Command.comments); }
         else if id == 98 { root.replace-mode = false; root.command(Command.find); }
-        else if id == 164 && !root.view-only { root.replace-mode = true; root.command(Command.find); }
+        else if id == 169 && !root.view-only { root.replace-mode = true; root.command(Command.find); }
         else if id == 165 && !root.view-only { root.page-draft = root.pages[root.page]; root.naming-page = true; }
         else if id == 166 && !root.view-only { root.command(Command.copy-page); }
         else if id == 167 && !root.view-only && root.page > 0 { root.command(Command.page-up); }
@@ -2821,6 +2893,7 @@ export component EditorWindow inherits Window {
         else if id == 38 { root.open-design(true); }
         else if id == 39 { root.open-about(); }
         else if id == 40 { root.open-document(); }
+        else if id == 164 { root.show-recent(); }
         else if id == 200 { root.request-print(); }
     }
     // This runs after the switch itself, so a zoom set together with the page
@@ -2916,13 +2989,14 @@ export component EditorWindow inherits Window {
             if !keys.has-focus || root.view-only || root.update-installing || root.carrying
                 || root.provider >= 0 || root.has-cloud-focus
                 || root.asking || root.confirm-close || root.dialog-open || PrintState.open
-                || root.file-menu || root.templates-open || root.design-open || root.cloud-open
+                || root.file-menu || root.recent-open || root.templates-open || root.design-open || root.cloud-open
                 || root.fonts-open || root.heads-open > 0 || root.renaming >= 0
                 || root.has-inline-focus || root.has-composition { return false; }
             root.palette-run(105);
             return true;
         }
         open-palette => {
+            if root.recent-open { return; }
             // Words that are selected in a label become a link instead.
             if root.text-open && root.selection.can-link && !root.confirm-close && !root.dialog-open && !root.asking && !root.update-installing {
                 if !root.address-open { root.open-address(); }
@@ -2943,6 +3017,18 @@ export component EditorWindow inherits Window {
                 // offer of unsaved work.
                 if root.update-installing || PrintState.open || root.confirm-close || recovered.open {
                     return reject;
+                }
+                if root.recent-open {
+                    if e.text == Key.Escape { root.close-recent(); }
+                    else if e.text == Key.DownArrow || (e.text == Key.Tab && !e.modifiers.shift) { root.select-recent(root.recent-index + 1); }
+                    else if e.text == Key.UpArrow || e.text == Key.Backtab || e.text == Key.Tab { root.select-recent(root.recent-index - 1); }
+                    else if e.text == Key.Home { root.select-recent(0); }
+                    else if e.text == Key.End { root.select-recent(root.recent-rows.length - 1); }
+                    else if e.text == Key.Return && !e.repeat { root.choose-recent(root.recent-index); }
+                    else if e.text == Key.Delete && !e.repeat { root.edit-recent(root.recent-index,e.modifiers.shift ? 2 : 1); }
+                    else if (e.text == "p" || e.text == "P" || e.text == "ح") && !e.repeat { root.edit-recent(root.recent-index,0); }
+                    else if e.modifiers.control && (e.text == "o" || e.text == "O" || e.text == "خ") { root.close-recent(); root.open-document(); }
+                    return accept;
                 }
                 if root.paper-open {
                     if e.text == Key.Escape {root.close-paper();return accept;}
@@ -3001,7 +3087,7 @@ export component EditorWindow inherits Window {
                     else if e.text == Key.UpArrow {root.file-row = mod(root.file-row + root.file-rows - 1,root.file-rows);}
                     else if e.text == Key.Return {root.choose-file(root.file-item(root.file-row));}
                     else if e.text == "n" {root.choose-file(0);}
-                    else if e.text == "o" || e.text == "O" {root.open-document();}
+                    else if e.text == "o" || e.text == "O" {if e.modifiers.shift { root.show-recent(); } else {root.open-document();}}
                     else if (e.text == "s" || e.text == "S" || e.text == "س") && !root.view-only {root.choose-file(e.modifiers.shift ? 3 : 2);}
                     else if e.text == "p" || e.text == "P" {root.choose-file(4);}
                     return accept;
@@ -3027,6 +3113,7 @@ export component EditorWindow inherits Window {
                     return reject;
                 }
                 if e.modifiers.control && !e.modifiers.shift && (e.text == "n" || e.text == "N") {root.open-templates();return accept;}
+                if e.modifiers.control && e.modifiers.shift && (e.text == "o" || e.text == "O" || e.text == "خ" || e.text == "÷") {root.show-recent();return accept;}
                 if e.modifiers.control && (e.text == "o" || e.text == "O") {root.open-document();return accept;}
                 if e.modifiers.control && !e.modifiers.shift && (e.text == "p" || e.text == "P" || e.text == "ح") {root.request-print();return accept;}
 
@@ -3083,7 +3170,7 @@ export component EditorWindow inherits Window {
                 unsaved: root.dirty;
                 maximized: root.maximized;
                 installed: root.installed;
-                commands: PrintState.open || root.templates-open || root.confirm-close || root.dialog-open || root.asking || root.save-warning != "" || root.update-installing ? [] : root.palette;
+                commands: PrintState.open || root.recent-open || root.templates-open || root.confirm-close || root.dialog-open || root.asking || root.save-warning != "" || root.update-installing ? [] : root.palette;
                 chrome(action) => { root.chrome(action); }
                 save => { if !PrintState.open && !root.confirm-close && !root.dialog-open && !root.asking && !root.update-installing { root.file-menu = !root.file-menu; } }
                 launch(i) => { if !root.update-installing { root.launch(i); } }
@@ -3254,6 +3341,10 @@ export component EditorWindow inherits Window {
                                 if !e.repeat { root.full-screen = !root.full-screen; }
                                 return accept;
                             }
+                            if e.text == Key.F7 && e.modifiers.shift && !e.modifiers.alt {
+                                if !e.repeat {root.change-picker();}
+                                return accept;
+                            }
                             if e.text == Key.F7 {
                                 if !e.repeat { root.toggle-map(); }
                                 return accept;
@@ -3288,7 +3379,7 @@ export component EditorWindow inherits Window {
                             }
                             if e.modifiers.control && !e.modifiers.alt && !root.view-only && (e.text == "h" || e.text == "H" || e.text == "ا" || e.text == "أ") {
                                 if e.modifiers.shift { if root.selection.node { root.palette-run(76); } }
-                                else { root.palette-run(164); }
+                                else { root.palette-run(169); }
                                 return accept;
                             }
                             if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && root.selection.node {
@@ -3628,8 +3719,12 @@ export component EditorWindow inherits Window {
                             }
                             if root.cloud-open: Rectangle {
                                 x:12px; width:parent.width - 24px;
+                                if root.replacing-shape: Caption {
+                                    y:10px; height:32px; x:root.rtl ? 32px : 0px; width:parent.width - 32px;
+                                    text:root.rtl ? "تغيير الشكل" : "Change shape";
+                                }
                                 for tab-name[i] in [root.rtl ? "الأشكال" : "Shapes",root.rtl ? "السحابة" : "Cloud",root.rtl ? "مكتباتي" : "My libraries"]: Tool {
-                                    y:10px;x:(root.rtl ? 32px : 0px) + (root.rtl ? 2 - i : i)*88px;width:86px;tab:true;active:root.books-open ? i==2 : (i==0)==root.library-open && i!=2;
+                                    visible:!root.replacing-shape; y:10px;x:(root.rtl ? 32px : 0px) + (root.rtl ? 2 - i : i)*88px;width:86px;tab:true;active:root.books-open ? i==2 : (i==0)==root.library-open && i!=2;
                                     label:tab-name;clicked => {if i==2 {root.show-books();} else {root.show-library(i==0);}}
                                     if self.active: Rectangle {height:2px;y:parent.height - 2px;background:Tokens.accent;}
                                 }
@@ -3776,11 +3871,16 @@ export component EditorWindow inherits Window {
                                 }
                                 if root.library-open && !root.books-open: ShapeShelf {
                                     y:50px; height:parent.height - self.y;
-                                    query <=> root.shape-query; rows:root.shape-tiles; groups:root.shape-groups; total:root.shape-height;
+                                    replacing:root.replacing-shape; query <=> root.shape-query; rows:root.shape-tiles; groups:root.shape-groups; total:root.shape-height;
                                     enabled:!root.update-installing;
                                     search(text) => {root.search-shapes(text);}
                                     focused(value) => {root.has-cloud-focus=value;}
-                                    insert(key) => {root.place-shape(key,false,0,0);}
+                                    insert(key) => {
+                                        if root.replacing-shape {
+                                            root.replace-shape(key);
+                                            root.close-cloud();
+                                        } else {root.place-shape(key,false,0,0);}
+                                    }
                                     drag(key,step,x,y) => {root.drag-in({from:DragFrom.shape,key:key},step,x,y);}
                                 }
                                 if !root.library-open: Rectangle {
@@ -4719,8 +4819,78 @@ export component EditorWindow inherits Window {
                     background:Tokens.popover; border-width:1px; border-color:Tokens.border-control; border-radius:10px;
                     for i in root.file-rows: MenuRow {
                         x:8px; y:8px + i * 32px; width:parent.width - 16px;
-                        label:root.file-names[root.file-item(i)]; shortcut:["Ctrl+N","Ctrl+O","Ctrl+S","Ctrl+Shift+S","Ctrl+P"][root.file-item(i)]; active:root.file-row == i;
+                        label:root.file-names[root.file-item(i)]; shortcut:["Ctrl+N","Ctrl+O","Ctrl+S","Ctrl+Shift+S","Ctrl+P","Ctrl+Shift+O"][root.file-item(i)]; active:root.file-row == i;
                         pointed => {root.file-row=i;} clicked => {root.choose-file(root.file-item(i));}
+                    }
+                }
+            }
+            if root.recent-open: Rectangle {
+                background: #0006;
+                TouchArea { clicked => { root.close-recent(); } }
+                panel := Rectangle {
+                    width: min(780px,parent.width - 24px);
+                    height: min(542px,parent.height - 16px);
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    background: Tokens.popover; border-radius: 12px;
+                    property <int> capacity: max(1,floor((self.height - 148px) / 64px));
+                    property <int> first: floor(root.recent-index / self.capacity) * self.capacity;
+                    TouchArea {}
+                    Text {
+                        x:16px; y:12px; height:32px; width:parent.width - 180px;
+                        text:root.rtl ? "الملفات الأخيرة" : "Recent files";
+                        color:Tokens.ink; font-size:20px; font-weight:600;
+                        horizontal-alignment:root.rtl ? right : left;
+                    }
+                    MenuRow {
+                        x:parent.width - 152px; y:12px; width:136px;
+                        label:root.rtl ? "إغلاق" : "Close"; shortcut:"Esc";
+                        clicked => { root.close-recent(); }
+                    }
+                    for offset in max(0,min(panel.capacity,root.recent-rows.length - panel.first)): Rectangle {
+                        property <int> at: panel.first + offset;
+                        property <RecentRow> item: root.recent-rows[self.at];
+                        x:12px; y:52px + offset * 64px; height:60px; width:parent.width - 24px;
+                        border-radius:6px; background:root.recent-index == self.at ? Tokens.accent-soft : transparent;
+                        Rectangle {
+                            property <RecentRow> entry: parent.item;
+                            property <int> position-index: parent.at;
+                            width:parent.width - 216px; x:root.rtl ? 216px : 0px;
+                            accessible-role:button; accessible-label:root.recent-line(parent.at);
+                            accessible-action-default => { root.choose-recent(parent.at); }
+                            Image { x:root.rtl ? parent.width - 80px : 8px; y:8px; width:72px; height:44px; source:parent.entry.preview; image-fit:contain; }
+                            for part in 2: Text {
+                                x:root.rtl ? 8px : 90px; width:parent.width - 98px; y:7px + part * 23px; height:23px;
+                                text:part == 0 ? parent.entry.name : parent.entry.folder;
+                                color:part == 0 ? Tokens.ink : Tokens.ink-body;
+                                font-size:part == 0 ? 15px : 12px; overflow:elide;
+                                horizontal-alignment:root.rtl ? right : left;
+                                accessible-role:none;
+                            }
+                            TouchArea { clicked => { root.choose-recent(parent.position-index); } }
+                        }
+                        MenuRow {
+                            x:root.rtl ? 108px : parent.width - 216px; y:14px; width:106px;
+                            label:parent.item.pinned ? (root.rtl ? "إلغاء التثبيت" : "Unpin") : (root.rtl ? "تثبيت" : "Pin"); shortcut:"P";
+                            clicked => { root.edit-recent(parent.at,0); }
+                        }
+                        MenuRow {
+                            x:root.rtl ? 0px : parent.width - 108px; y:14px; width:106px;
+                            label:root.rtl ? "إزالة" : "Remove"; shortcut:"Del";
+                            clicked => { root.edit-recent(parent.at,1); }
+                        }
+                    }
+                    Text {
+                        x:20px; y:parent.height - 92px; width:parent.width - 40px; height:40px;
+                        text:root.recent-status; wrap:word-wrap; overflow:elide; color:Tokens.ink;
+                        accessible-role:text; accessible-label:self.text; accessible-live-region:AccessibleLiveness.polite;
+                    }
+                    HorizontalLayout {
+                        x:12px; y:parent.height - 46px; width:parent.width - 24px; height:32px; spacing:8px;
+                        Button { text:root.rtl ? "فتح ملف…" : "Browse…"; clicked => { root.close-recent(); root.open-document(); } }
+                        Button { text:root.rtl ? "مسح غير المثبتة" : "Clear unpinned"; clicked => { root.edit-recent(root.recent-index,2); } }
+                        Button { text:root.rtl ? "السابق" : "Previous"; enabled:panel.first > 0; clicked => { root.select-recent(panel.first - 1); } }
+                        Button { text:root.rtl ? "التالي" : "Next"; enabled:panel.first + panel.capacity < root.recent-rows.length; clicked => { root.select-recent(panel.first + panel.capacity); } }
                     }
                 }
             }

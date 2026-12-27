@@ -1322,3 +1322,143 @@ impl DiagramSession {
         Ok(true)
     }
 }
+
+// Only the outline and its parameters travel from a library tile. In particular
+// keep the cell's own points, label placement, paint, rotation and data.
+fn outline_parameter(key: &str) -> bool {
+    matches!(
+        key,
+        "shape"
+            | "perimeter"
+            | "rounded"
+            | "arcSize"
+            | "absoluteArcSize"
+            | "size"
+            | "fixedSize"
+            | "double"
+            | "margin"
+            | "boundedLbl"
+            | "left"
+            | "right"
+            | "top"
+            | "bottom"
+            | "darkOpacity"
+            | "darkOpacity2"
+            | "dx"
+            | "dy"
+            | "dx1"
+            | "dx2"
+            | "notch"
+            | "feather"
+            | "arrowWidth"
+            | "jettyWidth"
+            | "jettyHeight"
+            | "umlStateSymbol"
+            | "rosoomUml"
+            | "rosoomChen"
+            | "rosoomArchitecture"
+            | "rosoomBpmn"
+            | "rectStyle"
+            | "outline"
+            | "symbol"
+            | "gwType"
+            | "taskMarker"
+            | "bpmnShapeType"
+            | "bpmnTransferType"
+            | "isCollection"
+            | "isAdHoc"
+            | "isLoopStandard"
+            | "isLoopMultiParallel"
+            | "isLoopMultiSeq"
+            | "isLoopComp"
+            | "isLoopSub"
+    )
+}
+
+impl DiagramSession {
+    /// Change selected outlines in place. Stage every edit before taking the
+    /// snapshot so a style limit cannot leave a partially converted selection.
+    pub fn change_shape(&mut self, page: usize, ids: &[u64], key: &str) -> Result<usize> {
+        use crate::panel::{Row, replacement};
+        let entry = crate::shapes::LIBRARY
+            .iter()
+            .find(|e| e.key == key && replacement(e))
+            .context("not a replacement shape")?;
+        let raw = Row::Shape(entry).style().context("missing shape style")?;
+        let mut outline = String::new();
+        for part in raw.split(';').filter(|p| !p.is_empty()) {
+            if part
+                .split_once('=')
+                .is_none_or(|(k, _)| outline_parameter(k))
+            {
+                outline.push_str(part);
+                outline.push(';');
+            }
+        }
+        let template = read(&vertex(1, SPOT, &outline))?
+            .nodes
+            .into_iter()
+            .next()
+            .context("missing outline")?;
+        let sheet = self.pages.get(page).context("missing page")?;
+        let selected: HashSet<_> = ids.iter().copied().collect();
+        let parents: HashSet<_> = sheet.nodes.iter().filter_map(|n| n.group_id).collect();
+        let mut edits = Vec::new();
+        for (at, n) in sheet.nodes.iter().enumerate() {
+            if !selected.contains(&n.id)
+                || !n.is_plain()
+                || n.locked
+                || !sheet.layers[n.layer].editable()
+                || parents.contains(&n.id)
+                || n.source_style.titled()
+                || sheet.in_table(n)
+                || n.frame == Some(true)
+                || n.source_style.lifeline_head().is_some()
+                || crate::network::rack(crate::shapes::key(n.own_style()))
+            {
+                continue;
+            }
+            let mut style = outline.clone();
+            for part in n.own_style().split(';').filter(|p| !p.is_empty()) {
+                // Bare text and shape=text both describe the old outline. A
+                // label-sized text box must also stop resizing to its contents.
+                let keep = match part.split_once('=') {
+                    None => drawio::only_look(part),
+                    Some(("autosize" | "autoSize", "1" | "true"))
+                        if n.kind == NodeKind::TextBox =>
+                    {
+                        false
+                    }
+                    Some((key, _)) => !outline_parameter(key),
+                };
+                if keep {
+                    style.push_str(part);
+                    style.push(';');
+                }
+            }
+            let mut node = n.clone();
+            node.set_source(style)?;
+            node.kind = template.kind;
+            node.radius = template.radius;
+            if node != *n {
+                edits.push((at, node));
+            }
+        }
+        if edits.is_empty() {
+            return Ok(0);
+        }
+        ensure!(
+            approx_pages_bytes(&self.pages) <= MAX_HISTORY_BYTES,
+            "shape change exceeds undo budget"
+        );
+        self.checkpoint();
+        let sheet = &mut self.pages[page];
+        let mut changed = Vec::with_capacity(edits.len());
+        for (at, node) in edits {
+            changed.push(node.id);
+            sheet.nodes[at] = node;
+        }
+        sheet.settle(&changed);
+        Ok(changed.len())
+    }
+}
