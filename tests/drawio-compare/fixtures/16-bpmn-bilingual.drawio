@@ -1,0 +1,25 @@
+<mxfile>
+  <diagram name="Approval">
+    <mxGraphModel pageWidth="720" pageHeight="240">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="start" vertex="1" parent="1" style="shape=mxgraph.bpmn.event;outline=standard;symbol=general;fillColor=#d5e8d4;strokeColor=#82b366;">
+          <mxGeometry x="560" y="100" width="40" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="review" vertex="1" parent="1" value="&lt;b&gt;مراجعة الطلب&lt;/b&gt;&lt;br&gt;&lt;i&gt;Review API v2&lt;/i&gt;" style="shape=mxgraph.bpmn.task2;rectStyle=rounded;taskMarker=user;html=1;textDirection=rtl;fontSize=16;fillColor=#dae8fc;strokeColor=#6c8ebf;">
+          <mxGeometry x="280" y="75" width="200" height="90" as="geometry"/>
+        </mxCell>
+        <mxCell id="split" vertex="1" parent="1" style="shape=mxgraph.bpmn.gateway2;outline=none;gwType=parallel;fillColor=#fff2cc;strokeColor=#d6b656;">
+          <mxGeometry x="140" y="90" width="60" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="request" edge="1" parent="1" source="start" target="review" style="endArrow=block;endFill=1;">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="approved" edge="1" parent="1" source="review" target="split" style="endArrow=block;endFill=1;">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

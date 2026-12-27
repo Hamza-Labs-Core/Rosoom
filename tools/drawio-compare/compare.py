@@ -18,7 +18,6 @@ import hashlib
 import json
 import math
 import re
-import shutil
 import sys
 import time
 import urllib.error
@@ -268,10 +267,13 @@ def cmd_prepare_variants(args: argparse.Namespace) -> int:
             sources.append(d)
         elif d.is_dir():
             sources.extend(sorted(d.glob("*.drawio")))
+        else:
+            raise FileNotFoundError(d)
     for extra in args.extra_file or []:
         p = Path(extra)
-        if p.is_file():
-            sources.append(p)
+        if not p.is_file():
+            raise FileNotFoundError(p)
+        sources.append(p)
 
     manifest_entries = []
     seen: set[str] = set()
@@ -280,20 +282,15 @@ def cmd_prepare_variants(args: argparse.Namespace) -> int:
         if stem == "example" and src.parent.name == "docs":
             stem = "11-docs-example"
         if stem in seen:
-            continue
+            raise ValueError(f"Duplicate diagram: {stem}")
         seen.add(stem)
         data = src.read_bytes()
         (out_dir / "full" / f"{stem}.drawio").write_bytes(data)
-        try:
-            notext_xml, has_edges = _transform_drawio_xml(data, "notext")
-            (out_dir / "notext" / f"{stem}.drawio").write_bytes(notext_xml)
-            if has_edges:
-                lines_xml, _ = _transform_drawio_xml(data, "lines")
-                (out_dir / "lines" / f"{stem}.drawio").write_bytes(lines_xml)
-        except Exception as exc:
-            print(f"[prepare] WARN {stem}: XML transform failed ({exc}); using full copy", file=sys.stderr)
-            shutil.copyfile(src, out_dir / "notext" / f"{stem}.drawio")
-            has_edges = False
+        notext_xml, has_edges = _transform_drawio_xml(data, "notext")
+        (out_dir / "notext" / f"{stem}.drawio").write_bytes(notext_xml)
+        if has_edges:
+            lines_xml, _ = _transform_drawio_xml(data, "lines")
+            (out_dir / "lines" / f"{stem}.drawio").write_bytes(lines_xml)
         manifest_entries.append({"name": stem, "source": src.name, "has_edges": has_edges})
     (out_dir / "variants.json").write_text(
         json.dumps(manifest_entries, indent=2), encoding="utf-8"

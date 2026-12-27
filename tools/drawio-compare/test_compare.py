@@ -26,6 +26,7 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compare  # noqa: E402
+import quality  # noqa: E402
 
 
 def _make_scene(
@@ -276,6 +277,42 @@ class FetchTests(unittest.TestCase):
         self.assertGreater(compare.asked_wait("Wed, 21 Oct 2099 07:28:00 GMT"), 1e6)
         for value in (None, "", "soon"):
             self.assertIsNone(compare.asked_wait(value))
+
+
+class QualityTests(unittest.TestCase):
+    def test_compressed_source_and_edited_xml(self):
+        model = '<mxGraphModel><root><object id="1" data="keep"><mxCell/></object></root></mxGraphModel>'
+        compressed = zlib.compress(urllib.parse.quote(model).encode())[2:-4]
+        page = ET.fromstring("<diagram/>")
+        page.text = base64.b64encode(compressed).decode()
+        original = compare.decode_diagram_element(page)
+        edited = ET.fromstring(model.replace("<root>", '<root><mxCell id="new"/>'))
+        self.assertTrue(quality.preserved(original, edited))
+        del edited.find("root/object").attrib["data"]
+        self.assertFalse(quality.preserved(original, edited))
+
+    def test_quality_is_per_file_and_requires_both_exports(self):
+        entry = {"name": "sample", "has_edges": True}
+        row = dict(overall=95, shape_edges=92, colour=90, line_paths=99)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(quality, "check_save", return_value=True):
+            work = Path(folder)
+            for renderer in ("drawio", "rosoom"):
+                for mode in ("full", "lines", "notext"):
+                    directory = work / renderer / mode
+                    directory.mkdir(parents=True)
+                    (directory / "sample.png").touch()
+
+            def errors():
+                return list(quality.failures(work, [entry], {"sample": row}))
+
+            self.assertEqual(errors(), [])
+            row["overall"] = 84.9
+            self.assertIn("overall", errors()[0])
+            row["overall"] = 95
+            row["line_paths"] = None
+            self.assertIn("line_paths", errors()[0])
+            (work / "drawio/notext/sample.png").unlink()
+            self.assertIn("drawio/notext", errors()[0])
 
 
 if __name__ == "__main__":
