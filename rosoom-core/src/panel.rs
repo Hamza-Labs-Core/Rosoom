@@ -508,7 +508,7 @@ fn style(key: &str) -> String {
 pub fn size(key: &str) -> Option<(f32, f32)> {
     if let Some(style) = crate::shapes::bpmn::style(key) {
         return Some(match crate::shapes::key(&style) {
-            "mxgraph.bpmn.event" => (40., 40.),
+            "mxgraph.bpmn.event" => (36., 36.),
             "mxgraph.bpmn.gateway2" => (54., 54.),
             "mxgraph.bpmn.data2" => (48., 66.),
             _ => (128., 84.),

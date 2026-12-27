@@ -61,12 +61,26 @@ fn event_and_flow_survive_edit_save_and_svg_export() {
     let boundary = choose(&raw, false, "Non-interrupting boundary");
     doc.set_style_text(0, cell, &boundary).unwrap();
     let svg = write_svg(&doc, 0).unwrap();
-    assert!(svg.contains("stroke-dasharray"));
+    assert!(!svg.contains("stroke-dasharray"));
+    let paths = roxmltree::Document::parse(&svg).unwrap();
+    let dashed_rings = paths
+        .descendants()
+        .filter(|n| {
+            n.has_tag_name("path") && n.attribute("d").is_some_and(|d| d.matches('M').count() > 3)
+        })
+        .count();
+    assert!(
+        dashed_rings >= 2,
+        "both boundary rings must have visible gaps"
+    );
     assert_eq!(rosoom_core::parse(svg.as_bytes()).unwrap().pages.len(), 1);
     let line = Cell::Line(edge);
     let raw = doc.pages()[0].style_text(line).unwrap();
     doc.set_style_text(0, line, &choose(&raw, true, "Message flow"))
         .unwrap();
+    let svg = write_svg(&doc, 0).unwrap();
+    assert!(!svg.contains("stroke-dasharray"));
+    assert_eq!(rosoom_core::parse(svg.as_bytes()).unwrap().pages.len(), 1);
     let xml = write_drawio(&doc).unwrap();
     for option in [
         "symbol=timer",
