@@ -890,6 +890,17 @@ fn a_file_that_cannot_be_read_keeps_the_diagram() {
     assert_eq!((ui.get_page(), ui.get_pages().row_count()), (1, 3));
 }
 
+const FILE_MENU: [&str; 8] = [
+    "New from template Ctrl+N",
+    "Open Ctrl+O",
+    "Save Ctrl+S",
+    "Save as Ctrl+Shift+S",
+    "Print Ctrl+P",
+    "Recent files Ctrl+Shift+O",
+    "Tags",
+    "Export interactive web page",
+];
+
 #[test]
 fn open_is_in_the_menu_the_command_field_and_on_ctrl_o() {
     let ui = start(None);
@@ -904,14 +915,14 @@ fn open_is_in_the_menu_the_command_field_and_on_ctrl_o() {
     assert_eq!(*count.borrow(), 3);
     assert_eq!(ui.get_nodes(), 0, "o alone in the menu adds no shape");
     press(&ui, "File");
-    // From the first of six lines: up around the end, then all the way round.
-    for _ in 0..11 {
+    // Wrap through every row in each direction and land on Open, the second item.
+    for _ in 0..(2 * FILE_MENU.len() - 1) {
         keys(&ui, &[Key::UpArrow.into()]);
     }
     keys(&ui, &[Key::Return.into()]);
     assert_eq!(*count.borrow(), 4, "the arrow keys choose a line");
     press(&ui, "File");
-    for _ in 0..7 {
+    for _ in 0..(FILE_MENU.len() + 1) {
         keys(&ui, &[Key::DownArrow.into()]);
     }
     keys(&ui, &[Key::Return.into()]);
@@ -928,14 +939,7 @@ fn open_is_in_the_menu_the_command_field_and_on_ctrl_o() {
 fn the_file_menu_is_a_list_of_full_width_lines() {
     let dir = Folder::new("menu");
     let ui = start(None);
-    let names = [
-        "New from template Ctrl+N",
-        "Open Ctrl+O",
-        "Save Ctrl+S",
-        "Save as Ctrl+Shift+S",
-        "Print Ctrl+P",
-        "Recent files Ctrl+Shift+O",
-    ];
+    let names = FILE_MENU;
     let lines = |ui: &EditorWindow, names: &[&str]| -> Vec<_> {
         let line = |name: &&str| {
             let line = shown(ui, name).remove(0);
@@ -951,6 +955,8 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
         "حفظ باسم Ctrl+Shift+S",
         "طباعة Ctrl+P",
         "الملفات الأخيرة Ctrl+Shift+O",
+        "الوسوم",
+        "تصدير صفحة ويب تفاعلية",
     ];
     for (rtl, file, names) in [(false, "File", names), (true, "ملف", arabic)] {
         speak(rtl);
@@ -968,7 +974,12 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
     open(&ui, &dir.file("orders.drawio", drawing(false, "")));
     press(&ui, "File");
     assert_eq!(lines(&ui, &[names[0], names[1], names[4]]).len(), 3);
-    assert!(names[2..4].iter().all(|name| shown(&ui, name).is_empty()));
+    assert!(
+        names[2..4]
+            .iter()
+            .chain(&names[6..])
+            .all(|name| shown(&ui, name).is_empty())
+    );
 }
 
 #[test]
@@ -1170,4 +1181,33 @@ fn text_diagram_keyboard_and_accessible_actions() {
     assert!(!ui.get_style_open());
     ui.invoke_command(Command::Undo);
     assert_eq!(ui.get_pages().row_count(), 1);
+}
+
+#[test]
+fn insert_table_with_keyboard_and_undo() {
+    let ui = start(None);
+    ctrl(&ui, "k");
+    for c in "csv".chars() {
+        keys(&ui, &[c.to_string().into()]);
+    }
+    keys(&ui, &[Key::Return.into()]);
+    assert!(ui.get_style_open() && ui.get_input_mode());
+    assert!(!shown(&ui, "Insert").is_empty());
+    ui.set_input_table(true);
+    ui.set_style_text("id,label,parent\n1,Root,\n2,Child,1".into());
+    wait();
+    assert!(!shown(&ui, "2 nodes · 1 edge").is_empty());
+    keys(&ui, &[Key::Control.into(), Key::Return.into()]);
+    finish_painting(&ui);
+    assert_eq!(ui.get_pages().row_count(), 2);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_pages().row_count(), 1);
+    ui.invoke_command(Command::Redo);
+    assert_eq!(ui.get_pages().row_count(), 2);
+    speak(true);
+    ui.invoke_open_input();
+    wait();
+    assert!(!shown(&ui, "إدراج").is_empty());
+    keys(&ui, &[Key::Escape.into()]);
+    assert!(!ui.get_style_open());
 }

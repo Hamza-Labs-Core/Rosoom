@@ -51,6 +51,40 @@ pub(crate) fn barred(value: Option<&str>) -> u8 {
     ALL & !open
 }
 
+/// Apply the local direction and mirrors, then the rotation of the box.
+/// At exactly 45 degrees mxUtils keeps the side, at 135 it reverses it.
+pub(super) fn transform(mask: u8, turns: u8, flip: (bool, bool), angle: f32) -> u8 {
+    let quadrant = match angle.rem_euclid(360.) {
+        a if (135. ..=225.).contains(&a) => 2,
+        a if a > 45. && a < 135. => 1,
+        a if a > 225. && a < 315. => 3,
+        _ => 0,
+    };
+    let sides = [WEST, NORTH, EAST, SOUTH];
+    let mut out = 0;
+    for (i, side) in sides.into_iter().enumerate() {
+        if mask & side != 0 {
+            let mut j = (i + usize::from(turns)) % 4;
+            let mirrored = if level(sides[j]) { flip.0 } else { flip.1 };
+            if mirrored {
+                j += 2;
+            }
+            out |= sides[(j + quadrant) % 4];
+        }
+    }
+    out
+}
+
+pub(super) fn allows(mask: u8, dir: super::PortDir) -> bool {
+    let bit = match dir {
+        super::PortDir::West => WEST,
+        super::PortDir::East => EAST,
+        super::PortDir::North => NORTH,
+        super::PortDir::South => SOUTH,
+    };
+    mask & bit == 0
+}
+
 /// What `jettySize` says, for an end with or without an arrowhead.
 pub(crate) fn jetty(value: Option<&str>, head: Option<f32>) -> f32 {
     match value {
@@ -350,6 +384,27 @@ fn local(tips: [Tip; 2]) -> Option<Vec<Point>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn constraint_rotation_uses_drawio_quadrants() {
+        for (angle, side) in [
+            (-135., SOUTH),
+            (-90., WEST),
+            (-45., NORTH),
+            (45., NORTH),
+            (45.1, EAST),
+            (135., SOUTH),
+            (225., SOUTH),
+            (270., WEST),
+            (315., NORTH),
+        ] {
+            assert_eq!(transform(NORTH, 0, (false, false), angle), side);
+        }
+        assert_eq!(
+            transform(EAST | WEST, 0, (false, false), 90.),
+            NORTH | SOUTH
+        );
+    }
 
     fn tip([x, y, w, h]: [f32; 4], at: Option<Point>, barred: u8, jetty: f32) -> Tip {
         Tip {

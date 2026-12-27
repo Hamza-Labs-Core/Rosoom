@@ -240,7 +240,8 @@ pub(crate) struct Pose {
     /// Fixed points on the border are mirrored with the shape as well.
     carried: bool,
     /// The sides that the right-angled lines of draw.io keep away from.
-    pub barred: u8,
+    barred: u8,
+    rotate_constraints: bool,
 }
 
 impl Pose {
@@ -250,15 +251,19 @@ impl Pose {
         } else {
             0
         };
+        let rotate_constraints = style.contains("portConstraintRotation=1")
+            && super::caption::style_value(style, "portConstraintRotation") == Some("1");
         if !style.contains("flip") && !style.contains("direction=") {
             return Self {
                 barred,
+                rotate_constraints,
                 ..Self::default()
             };
         }
         let is = |key: &str, value: &str| super::caption::style_value(style, key) == Some(value);
         Self {
             barred,
+            rotate_constraints,
             flip: (is("flipH", "1"), is("flipV", "1")),
             turns: match super::caption::style_value(style, "direction") {
                 _ if is("anchorPointDirection", "0") => 0,
@@ -303,6 +308,15 @@ pub(crate) struct Site {
 }
 
 impl Site {
+    /// The connector may choose different sides for its two terminals.
+    pub(crate) fn barred(&self, constraint: Option<&str>) -> u8 {
+        let mask = constraint.map_or(self.pose.barred, |v| super::orth::barred(Some(v)));
+        if mask == 0 || !self.pose.rotate_constraints {
+            return mask;
+        }
+        super::orth::transform(mask, self.pose.turns, self.pose.flip, self.turn)
+    }
+
     pub fn of(n: &DiagramNode) -> Self {
         let plain = n.cloud_style.is_some() || n.picture.is_some() || n.frame.is_some() || n.group;
         let border = if let (None, Some(pic)) = (&n.cloud_style, &n.picture) {
@@ -697,18 +711,34 @@ pub(crate) fn message_bends(
 /// The line of draw.io's simple elbow. An end with a shape can meet it
 /// anywhere, one without stays where it is.
 pub(crate) fn elbow_line(
-    ends: [(Point, Option<&Site>); 2],
+    ends: [(Point, Option<&Site>, bool); 2],
     vertical: bool,
     bends: &[Point],
 ) -> Vec<Point> {
-    let [a, b] = ends.map(|(at, site)| match site {
-        Some(site) => site.around(),
-        None => Box2::new(at.0, at.1, 0., 0.),
+    // Choose using the full shapes before replacing fixed ends with points.
+    let vertical = match ends.map(|(_, site, _)| site.map(|s| s.b)) {
+        [Some(a), Some(b)] => {
+            // ElbowConnector tests the combined bounds. Outside both axes the
+            // horizontal choice wins. A bend on the boundary keeps the named style.
+            if let Some(&(x, y)) = bends.first() {
+                x >= a.x.min(b.x)
+                    && x <= (a.x + a.w).max(b.x + b.w)
+                    && (vertical || y < a.y.min(b.y) || y > (a.y + a.h).max(b.y + b.h))
+            } else {
+                a.x.max(b.x) == (a.x + a.w).min(b.x + b.w)
+                    || vertical && a.y.max(b.y) != (a.y + a.h).min(b.y + b.h)
+            }
+        }
+        _ => vertical,
+    };
+    let [a, b] = ends.map(|(at, site, free)| match site {
+        Some(site) if free => site.around(),
+        _ => Box2::new(at.0, at.1, 0., 0.),
     });
     // Only the first bend counts, for the leg that both ends share.
     let mut line = drawio_elbow(a, b, vertical, &bends[..bends.len().min(1)]);
     for i in [1, 0] {
-        let Some(site) = ends[i].1.filter(|s| !s.border.is_box()) else {
+        let Some(site) = ends[i].1.filter(|s| ends[i].2 && !s.border.is_box()) else {
             continue;
         };
         if let Border::Lifeline { .. } = site.border
@@ -753,6 +783,13 @@ pub(crate) fn entity_line(ends: [(Point, Option<&Site>, bool); 2]) -> Vec<Point>
 }
 
 impl DiagramEdge {
+    pub(super) fn barred(&self, i: usize, site: &Site) -> u8 {
+        let constraint = self.extra.as_deref().and_then(|style| {
+            super::caption::style_value(style, ["sourcePortConstraint", "targetPortConstraint"][i])
+        });
+        site.barred(constraint)
+    }
+
     /// Does it go the way that draw.io finds? A line from a file without bends,
     /// that Rosoom has not been asked to route.
     fn drawio_route(&self) -> bool {
@@ -781,7 +818,7 @@ impl DiagramEdge {
             })));
         }
         let vertical = self.elbow_vertical.filter(|_| !self.curved)?;
-        let ends = std::array::from_fn(|i| (at[i], free(i)));
+        let ends = std::array::from_fn(|i| (at[i], sites[i], free(i).is_some()));
         Some(elbow_line(ends, vertical, &self.waypoints))
     }
 }
@@ -839,7 +876,7 @@ pub(crate) fn met_on(edge: &DiagramEdge, sites: [Option<&Site>; 2]) -> Met {
                 (Some(s), Some((_, port))) => Some(s.fixed(port, fixings[i])),
                 _ => points[i],
             },
-            barred: sites[i].map_or(0, |s| s.pose.barred),
+            barred: sites[i].map_or(0, |s| edge.barred(i, s)),
             jetty: edge.jetty[i],
         });
         super::orth::bends(tips, edge.segment).unwrap_or_default()
@@ -1041,6 +1078,7 @@ impl DiagramPage {
             .map(|(id, _)| id)
             .collect();
         let small = DiagramPage {
+            hidden_tags: Default::default(),
             origin: Default::default(),
             background: None,
             paper: Default::default(),

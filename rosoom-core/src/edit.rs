@@ -882,6 +882,7 @@ impl Layer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramPage {
+    pub(crate) hidden_tags: std::collections::BTreeSet<String>,
     pub(crate) origin: crate::preserve::Origin,
     pub background: Option<String>,
     pub paper: Paper,
@@ -902,6 +903,8 @@ enum Change {
     // change is replayed both indices refer to the original node again.
     Node(usize, usize, Box<DiagramNode>),
     Data(Box<data::DataSwap>),
+    TagFilter(usize, String),
+    TagSelection(usize, Vec<u64>, Vec<u64>),
 }
 
 /// Positions are sufficient for moved nodes. Retain only edges whose
@@ -978,6 +981,7 @@ impl DiagramSession {
         validate_size(width, height)?;
         Ok(Self {
             pages: vec![DiagramPage {
+                hidden_tags: Default::default(),
                 origin: Default::default(),
                 background: None,
                 paper: Default::default(),
@@ -1144,6 +1148,7 @@ impl DiagramSession {
                 return p.clone();
             }
             DiagramPage {
+                hidden_tags: Default::default(),
                 origin: Default::default(),
                 background: None,
                 paper: Default::default(),
@@ -1233,6 +1238,14 @@ impl DiagramSession {
                 node.history_size()
             }
             Change::Data(data) => data.swap(&mut self.pages, &mut self.vars),
+            Change::TagFilter(page, tag) => {
+                let hidden = &mut self.pages[*page].hidden_tags;
+                if !hidden.remove(tag.as_str()) {
+                    hidden.insert(tag.clone());
+                }
+                tag.len() + 64
+            }
+            Change::TagSelection(_, before, after) => 64 + 8 * (before.len() + after.len()),
         };
         let to = if redo {
             &mut self.undo_stack
@@ -1335,6 +1348,7 @@ impl DiagramSession {
         self.checkpoint();
         let idx = self.pages.len();
         self.pages.push(DiagramPage {
+            hidden_tags: Default::default(),
             origin: Default::default(),
             background: None,
             paper: Default::default(),
@@ -4773,6 +4787,7 @@ fn approx_pages_bytes(pages: &[DiagramPage]) -> usize {
                 + p.paper.source.as_deref().map_or(0, str::len)
                 + p.name.len()
                 + p.background.as_ref().map_or(0, String::len)
+                + p.hidden_tags.iter().map(|t| t.len() + 48).sum::<usize>()
                 + p.layers.iter().map(|l| l.name.len()).sum::<usize>()
                 + p.nodes
                     .iter()

@@ -129,3 +129,9 @@ To change them back:
 A container without **Fold** is marked in the file as one that does not fold. Pools that you drew with Rosoom before version 0.1.53 are, too.
 
 draw.io shows the same shapes locked, hidden or folded, and Rosoom opens them that way from a draw.io file.
+
+## Tags across layers
+
+Select shapes or connectors and open **File** then **Tags**. Type one word such as فريق and press <kbd>Enter</kbd> to assign it. Pick an existing tag to assign or remove it. **Selected** means at least one selected item has that tag.
+
+Choose **Hide** or **Show** to filter the current page across layers. An item stays hidden while any of its tags is hidden. Showing a tag leaves hidden layers and individually hidden items alone. Use **Select shapes** or **Select connectors** for visible editable matches. Press <kbd>Esc</kbd> to close. Undo and Redo apply to assignments and filters. The drawing saves tag names. The filter is a viewing choice.

@@ -137,3 +137,11 @@ A draw.io file can also be marked as locked. The line at the top then says: “T
 To change a value on every page, select a shape, press <kbd>Ctrl+M</kbd> and choose **File**. Add `project` with the value `مشروع A` and press <kbd>Ctrl+Enter</kbd>. Labels with **Show values in the label** turned on show that value wherever you wrote `%project%`, unless a closer value takes precedence. Exports show the value. The draw.io file keeps the placeholder. Undo and Redo apply to the whole change.
 
 Saving also keeps the print scale, embedded font settings, grid, page settings, math, shadows, theme and custom extensions for draw.io. Some settings only take effect when you reopen the file in draw.io.
+
+## Export an interactive web page
+
+From File choose **Export interactive web page**, enter a new .html path and choose **Export**. The file works offline and includes the editable drawing, all pages, hidden layers and shape data. Share it only with people who may see all that information.
+
+Choose a page and switch layers or tags on and off. Drag or use the arrow keys to pan. Use the wheel, <kbd>+</kbd> or <kbd>-</kbd> to zoom, <kbd>0</kbd> to fit and <kbd>1</kbd> for actual size. Press <kbd>Ctrl+F</kbd> to search all pages. Use <kbd>Enter</kbd> or <kbd>Shift+Enter</kbd> to jump between matches. Search reveals filtered results. Hover over a shape for details. Following a web link may require a connection.
+
+Use **Open** in Rosoom to edit the exported page. Save the drawing as .drawio or export a new web page. Browser view changes stay in the browser.

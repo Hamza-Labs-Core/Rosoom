@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Offline text imports. Parsing and layout only run on explicit generation.
+//! Offline text imports. Preview parses data only. Layout runs on explicit generation.
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 
+#[cfg(not(target_arch = "wasm32"))]
+mod insert;
 mod sql;
 mod uml;
 
@@ -41,6 +43,17 @@ impl Graph {
     }
 
     fn draw(self, s: &mut DiagramSession, page: usize, rtl: bool) -> Result<()> {
+        self.draw_timed(s, page, rtl, &[], 0)
+    }
+
+    fn draw_timed(
+        self,
+        s: &mut DiagramSession,
+        page: usize,
+        rtl: bool,
+        times: &[usize],
+        notes: usize,
+    ) -> Result<()> {
         ensure!(!self.nodes.is_empty(), "empty diagram");
         let columns = if self.sequence {
             self.nodes.len()
@@ -62,7 +75,7 @@ impl Graph {
         let step = self.nodes.iter().map(|n| height(&n.2)).fold(0., f32::max) + 80.;
         let width = columns as f32 * 330. + if self.branches.is_empty() { 0. } else { 330. };
         let h = if self.sequence {
-            step + 80. + self.links.len() as f32 * 76.
+            step + 80. + (self.links.len() + notes) as f32 * 76.
         } else {
             rows as f32 * step
         };
@@ -118,7 +131,8 @@ impl Graph {
             let port = if self.sequence {
                 Port::Fraction(
                     0.5f32.to_bits(),
-                    ((i + 1) as f32 / (count + 1) as f32).to_bits(),
+                    (times.get(i).copied().unwrap_or(i + 1) as f32 / (count + notes + 1) as f32)
+                        .to_bits(),
                 )
             } else {
                 Port::Floating
