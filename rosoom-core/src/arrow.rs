@@ -2051,6 +2051,87 @@ fn emit_fitted_dashes(
         }
     };
 
+    // Animated dash phase (`flowAnimation=1` on screen or in GIF): smoothly advance
+    // dashes along the connector arc without endpoint refit snapping.
+    if stroke.dash_offset != 0.0 {
+        let mut pairs: Vec<(f32, f32)> = Vec::new();
+        let mut cycle = 0.0f32;
+        if stroke.sleek && stroke.dash.len() <= 2 {
+            let raw_d = stroke.dash[0].max(0.5);
+            let raw_g = stroke.dash.get(1).copied().unwrap_or(raw_d).max(0.5);
+            let is_dotted = raw_d <= w * 1.15 && raw_g >= raw_d * 1.5;
+            let (d, g) = if is_dotted {
+                (0.15f32, (raw_g + w * 1.1).max(w * 2.1))
+            } else {
+                let vis_d = raw_d.clamp(w * 2.2, w * 4.5);
+                let vis_g = raw_g.clamp(w * 2.0, w * 4.5);
+                (
+                    (vis_d - w * 0.7).max(w * 1.1),
+                    (vis_g + w * 0.7).max(w * 2.4),
+                )
+            };
+            pairs.push((d, g));
+            cycle = d + g;
+        } else {
+            let mut raw = Vec::with_capacity(stroke.dash.len() * 2);
+            raw.extend_from_slice(&stroke.dash);
+            if !raw.len().is_multiple_of(2) {
+                raw.extend_from_slice(&stroke.dash);
+            }
+            for &[d_raw, g_raw] in raw.as_chunks::<2>().0 {
+                let (d, g) = if stroke.sleek {
+                    (
+                        (d_raw.max(0.5) - w * 0.5).max(0.5),
+                        (g_raw.max(0.5) + w * 0.5).max(w * 1.2),
+                    )
+                } else {
+                    (d_raw.max(0.5), g_raw.max(0.5))
+                };
+                pairs.push((d, g));
+                cycle += d + g;
+            }
+        }
+        if !cycle.is_finite() || cycle <= 1e-3 {
+            push_solid_clipped(pb);
+            return;
+        }
+        let est_dashes = ((span / cycle).ceil() + 3.0) * (pairs.len() as f32);
+        if !est_dashes.is_finite() || est_dashes > (*budget as f32) {
+            push_solid_clipped(pb);
+            *budget = 0;
+            return;
+        }
+        let origin = s0 - stroke.dash_offset.rem_euclid(cycle);
+        for &(va, vb) in &vis_ranges {
+            let lo = va.max(s0);
+            let hi = vb.min(s1);
+            if hi <= lo {
+                continue;
+            }
+            let start_cycle = ((lo - origin) / cycle).floor().max(0.0);
+            let mut pos = origin + start_cycle * cycle;
+            'anim: while pos < hi {
+                for &(d, g) in &pairs {
+                    if pos >= hi {
+                        break 'anim;
+                    }
+                    let seg_a = pos.max(lo);
+                    let seg_b = (pos + d).min(hi);
+                    if seg_b > seg_a + 0.05 {
+                        if *budget == 0 {
+                            arc.push_slice(seg_a, hi, pb);
+                            return;
+                        }
+                        *budget -= 1;
+                        push_dash_seg(seg_a, seg_b, pb);
+                    }
+                    pos += d + g;
+                }
+            }
+        }
+        return;
+    }
+
     // Multi-entry custom dash patterns (`len > 2`): honor EVERY entry in the pattern!
     if !stroke.sleek || stroke.dash.len() > 2 {
         let mut raw = Vec::with_capacity(stroke.dash.len() * 2);

@@ -89,8 +89,13 @@ fn svg_connector(
     stroke: &crate::Stroke,
     color: &str,
     alpha: f32,
+    flow: Option<(usize, f32)>,
 ) -> Result<()> {
-    let mut built = crate::arrow::build_geometry(pts, stroke, None, false, 1)?;
+    let mut geom_stroke = stroke.clone();
+    if flow.is_some() {
+        geom_stroke.dash.clear();
+    }
+    let mut built = crate::arrow::build_geometry(pts, &geom_stroke, None, false, 1)?;
     // The SVG reader bounds individual numeric literals. Keep long shafts
     // and their arrowheads in the same local coordinate system.
     let extent = built
@@ -148,6 +153,26 @@ fn svg_connector(
             write_svg_path_d(path, out);
         }
         out.push_str(&format!("\" {line}"));
+        if let Some((kf_idx, duration_ms)) = flow {
+            let mut raw = if stroke.dash.is_empty() {
+                crate::edit::FLOW_DEFAULT_DASH.to_vec()
+            } else {
+                stroke.dash.clone()
+            };
+            if !raw.len().is_multiple_of(2) {
+                let copy = raw.clone();
+                raw.extend_from_slice(&copy);
+            }
+            let arr = raw
+                .into_iter()
+                .map(|v| format!("{:.2}", (v / unit).clamp(0.5, 9999.0)))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let secs = (duration_ms / 1000.0).clamp(0.1, 10.0);
+            out.push_str(&format!(
+                r#" class="rosoom-flow" stroke-dasharray="{arr}" style="animation: rosoom-flow-{kf_idx} {secs:.3}s linear infinite;""#
+            ));
+        }
         out.push_str("/>\n");
     }
     for (path, [r, g, b]) in built.head_blanks.iter().zip(stroke.paper) {
@@ -598,6 +623,50 @@ fn svg_view(
         .filter(|e| !e.description().is_empty())
         .map(|e| (e.id, e.description()))
         .collect();
+    let mut flow_keyframes: Vec<i32> = Vec::new();
+    let mut flow_edges: std::collections::HashMap<u64, (usize, f32)> =
+        std::collections::HashMap::new();
+    for e in &page.edges {
+        if !hidden.contains(&e.id)
+            && !page.layers[e.layer].hidden
+            && let Some(anim) = e.flow_animation()
+        {
+            let mut raw = if e.stroke.dash.is_empty() {
+                crate::edit::FLOW_DEFAULT_DASH.to_vec()
+            } else {
+                e.stroke.dash.clone()
+            };
+            if !raw.len().is_multiple_of(2) {
+                let copy = raw.clone();
+                raw.extend_from_slice(&copy);
+            }
+            let cycle: f32 = raw.into_iter().map(|v| v.clamp(0.5, 4096.0)).sum();
+            let signed = if anim.reverse {
+                cycle.round() as i32
+            } else {
+                -(cycle.round() as i32)
+            };
+            let idx = flow_keyframes
+                .iter()
+                .position(|&c| c == signed)
+                .unwrap_or_else(|| {
+                    flow_keyframes.push(signed);
+                    flow_keyframes.len() - 1
+                });
+            flow_edges.insert(e.id, (idx, anim.duration_ms));
+        }
+    }
+    if !flow_keyframes.is_empty() {
+        out.push_str("<defs><style>");
+        for (idx, offset) in flow_keyframes.iter().enumerate() {
+            out.push_str(&format!(
+                "@keyframes rosoom-flow-{idx}{{to{{stroke-dashoffset:{offset};}}}}"
+            ));
+        }
+        out.push_str(
+            "@media (prefers-reduced-motion: reduce){.rosoom-flow{animation:none !important;}}</style></defs>\n",
+        );
+    }
     let has_schematic = page.has_schematic_nodes();
     for (nodes, lines) in page.paint_layers() {
         let mut layer_walls: Vec<(crate::Box2, &str, Color, f32)> = Vec::new();
@@ -918,14 +987,22 @@ fn svg_view(
                 out.push_str("<g>");
                 svg_description(&mut out, text);
             }
+            let flow = conn.edge.and_then(|id| flow_edges.get(&id).copied());
             let (sh, sa) = hex_rgba(conn.stroke.color);
             if conn.stroke.width > 0. {
                 if conn.stroke.shadow {
                     out.push_str(r#"<g transform="translate(2 3)">"#);
-                    svg_connector(&mut out, &conn.points, &conn.stroke, "#000000", sa * 0.2)?;
+                    svg_connector(
+                        &mut out,
+                        &conn.points,
+                        &conn.stroke,
+                        "#000000",
+                        sa * 0.2,
+                        flow,
+                    )?;
                     out.push_str("</g>");
                 }
-                svg_connector(&mut out, &conn.points, &conn.stroke, &sh, sa)?;
+                svg_connector(&mut out, &conn.points, &conn.stroke, &sh, sa, flow)?;
             }
             for caption in conn.labels {
                 let lbl = caption.text;
