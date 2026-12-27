@@ -602,3 +602,18 @@ fn panel_embeds_installed_art_for_cloud_svg_roundtrips() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn logos_reject_active_elements_even_beside_valid_geometry() {
+    for payload in [
+        r#"<script>alert(1)</script>"#,
+        r#"<set attributeName="href" to="https://example.invalid"/>"#,
+        r#"<image href="https://example.invalid"/>"#,
+        r#"<foreignObject/>"#,
+    ] {
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/>{payload}</svg>"#
+        );
+        assert!(read_svg(svg.as_bytes()).is_err());
+    }
+}

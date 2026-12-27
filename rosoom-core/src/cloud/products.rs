@@ -74,7 +74,7 @@ pub static PRODUCTS: &[Product] = &[
         "aws",
         "Amazon VPC",
         "شبكة افتراضية",
-        "vpc virtual_private_cloud",
+        "vpc virtual_private_cloud amazon_virtual_private_cloud",
         "vpc"
     ),
     product!(
@@ -102,7 +102,7 @@ pub static PRODUCTS: &[Product] = &[
         "azure",
         "Azure Kubernetes Service",
         "عنقود أزور",
-        "aks kubernetes_services kubernetes_service",
+        "aks kubernetes_services kubernetes_service azure_kubernetes_services",
         "aks"
     ),
     product!(
@@ -144,7 +144,7 @@ pub static PRODUCTS: &[Product] = &[
         "gcp",
         "Google Kubernetes Engine",
         "عنقود جوجل",
-        "gke kubernetes_engine container_engine",
+        "gke kubernetes_engine container_engine google_kubernetes_engine_gke",
         "gke"
     ),
     product!(
@@ -188,6 +188,13 @@ pub static PRODUCTS: &[Product] = &[
         "تشغيل الحاويات",
         "cloud_run",
         "cloud_run"
+    ),
+    product!(
+        "gcp",
+        "Virtual Private Cloud",
+        "شبكة جوجل الافتراضية الخاصة",
+        "vpc virtual_private_cloud vpc_network",
+        "vpc"
     ),
     product!("cisco", "Router", "موجه", "router", "router"),
     product!(
@@ -367,6 +374,11 @@ fn cloud_roundtrip() {
             "Azure Virtual Machines",
         ),
         ("shape=mxgraph.azure.sql_database;", "Azure SQL Database"),
+        (
+            "shape=mxgraph.gcp2.virtual_private_cloud;opaque=42;",
+            "Virtual Private Cloud",
+        ),
+        ("shape=mxgraph.azure.aks;", "Azure Kubernetes Service"),
         ("shape=mxgraph.gcp2.compute_engine;", "Compute Engine"),
         ("shape=mxgraph.gcp2.compute_engine_icon;", "Compute Engine"),
         ("shape=mxgraph.gcp.cloud_storage;", "Cloud Storage"),
@@ -395,6 +407,9 @@ pub fn category(raw: &str) -> &'static str {
         .map(|p| p.name)
         .unwrap_or(key)
         .to_ascii_lowercase();
+    if name == "virtual private cloud" {
+        return "Network";
+    }
     for (kind, words) in [
         ("Database", "database sql rds dynamodb postgres bigquery"),
         ("Storage", "storage s3 bucket"),

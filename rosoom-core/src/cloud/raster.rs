@@ -42,6 +42,19 @@ impl Raster {
         );
         Ok(Self(picture))
     }
+    /// Premultiplied pixels for offline library previews.
+    pub fn pixels(&self) -> (&[u8], u32, u32) {
+        let Content::Raster {
+            rgba,
+            width,
+            height,
+            ..
+        } = &self.0.content
+        else {
+            unreachable!()
+        };
+        (rgba, *width, *height)
+    }
     pub fn item(&self, bounds: crate::Box2) -> Result<Item> {
         let mut items = Vec::new();
         self.0.place(&mut items, bounds);

@@ -126,6 +126,12 @@ To get a provider's official icon set, choose **Get the official … set**. A wi
 - **Read the full terms** opens the provider's page in your browser.
 - Later, the same window offers **Load saved** and **Remove set**.
 
+Use **Frames** to place a region, network, subnet, security group, cluster or namespace on the active layer. Drag icons inside. Moving the frame moves its contents, and resizing it scales them together.
+
+Choose the star on a tile to add it to **Favourites**. Choose it again to remove it. **Recent** keeps the last 16 logos you placed, grouped by provider.
+
+Choose **+** to copy an SVG or PNG into **My logos**. Use a distinct file name for each logo. The library holds up to 32 logos. SVGs must be self-contained and no larger than 256 KiB. PNGs must be still images up to 2 MiB and 1,048,576 pixels, with neither side longer than 2,048 pixels.
+
 ## Pictures
 
 Choose **Insert picture** in the library pane and pick one or more files, drag them from a folder onto the canvas, or paste a copied picture. Rosoom takes PNG, JPEG, GIF, WebP, BMP and SVG.

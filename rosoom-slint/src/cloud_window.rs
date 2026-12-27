@@ -32,11 +32,15 @@ pub fn options(index: i32) -> PictureOptions {
 pub(super) enum Sign {
     Resource(&'static Icon),
     Product(&'static Product),
+    Frame(&'static str),
+    Local(usize),
 }
 
 #[derive(Default)]
 pub struct Catalog {
     panel: Panel,
+    root: Option<PathBuf>,
+    files: Vec<cloud::LocalFile>,
     rows: Vec<Sign>,
     libraries: HashMap<&'static str, Library>,
     cancel: Option<Arc<AtomicBool>>,
@@ -80,7 +84,108 @@ fn matches_query(p: &Product, query: &str) -> bool {
         .split_whitespace()
         .all(|word| words.contains(word))
 }
+// Keep frame presets in the desktop picker. A drawing stores an ordinary
+// editable container, independent of the provider pack.
+const BOUNDARIES: &[(&str, &str, &str)] = &[
+    ("aws", "AWS Cloud", "سحابة أمازون"),
+    ("aws", "Region", "منطقة"),
+    ("aws", "Availability Zone", "منطقة التوافر"),
+    ("aws", "VPC", "شبكة أمازون الافتراضية الخاصة"),
+    ("aws", "Public subnet", "شبكة فرعية عامة"),
+    ("aws", "Private subnet", "شبكة فرعية خاصة"),
+    ("aws", "Security group", "مجموعة أمان"),
+    ("azure", "Azure Subscription", "اشتراك أزور"),
+    ("azure", "Resource Group", "مجموعة موارد أزور"),
+    ("azure", "VNet", "شبكة أزور الافتراضية"),
+    ("gcp", "GCP Project", "مشروع جوجل"),
+    ("gcp", "GCP VPC", "شبكة جوجل الافتراضية الخاصة"),
+    ("kubernetes", "Kubernetes Cluster", "عنقود كوبرنيتس"),
+    ("kubernetes", "Namespace", "نطاق أسماء"),
+];
+
+fn raster_thumbnail(image: &cloud::Raster) -> Result<Image> {
+    use resvg::tiny_skia::{Pixmap, PixmapPaint, PixmapRef, Transform};
+    let (pixels, w, h) = image.pixels();
+    let source = PixmapRef::from_bytes(pixels, w, h).context("pixels")?;
+    let scale = 80. / w.max(h) as f32;
+    let mut pix = Pixmap::new(80, 80).context("thumbnail")?;
+    pix.draw_pixmap(
+        0,
+        0,
+        source,
+        &PixmapPaint::default(),
+        Transform::from_row(
+            scale,
+            0.,
+            0.,
+            scale,
+            40. - w as f32 * scale / 2.,
+            40. - h as f32 * scale / 2.,
+        ),
+        None,
+    );
+    Ok(Image::from_rgba8_premultiplied(
+        SharedPixelBuffer::clone_from_slice(pix.data(), 80, 80),
+    ))
+}
+
 impl Catalog {
+    fn open(root: Option<PathBuf>) -> Self {
+        use std::io::Read;
+        let mut out = Self {
+            root,
+            ..Self::default()
+        };
+        if let Some(dir) = &out.root {
+            out.files = cloud::local_set(&dir.join("logos"), "mine").unwrap_or_default();
+            out.files.truncate(32);
+            let mut data = String::new();
+            if let Ok(file) = std::fs::File::open(dir.join("choices.txt"))
+                && file.take(65536).read_to_string(&mut data).is_ok()
+            {
+                for line in data.lines().take(256) {
+                    if let Some(key) = line.strip_prefix('*') {
+                        out.panel.favourites.push(key.into());
+                    } else if let Some(key) = line.strip_prefix('+')
+                        && out.panel.recent.len() < 16
+                    {
+                        out.panel.recent.push(key.into());
+                    }
+                }
+            }
+        }
+        out
+    }
+    fn save_choices(&self) -> Result<()> {
+        use std::io::Write;
+        let Some(dir) = &self.root else { return Ok(()) };
+        std::fs::create_dir_all(dir)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        for id in &self.panel.recent {
+            writeln!(tmp, "+{id}")?;
+        }
+        for id in &self.panel.favourites {
+            writeln!(tmp, "*{id}")?;
+        }
+        tmp.persist(dir.join("choices.txt"))?;
+        Ok(())
+    }
+    fn key(&self, row: Sign) -> Option<&str> {
+        match row {
+            Sign::Resource(icon) => Some(&icon.id),
+            Sign::Product(p) => Some(p.name),
+            Sign::Local(i) => Some(&self.files[i].key),
+            Sign::Frame(_) => None,
+        }
+    }
+    fn remember(&mut self, path: &Path) -> Result<()> {
+        let dir = self.root.as_ref().context("data folder")?.join("logos");
+        anyhow::ensure!(self.files.len() < 32, "logo limit");
+        cloud::LocalFile::index(path, "mine")?.remember(&dir)?;
+        self.files = cloud::local_set(&dir, "mine")?;
+        Ok(())
+    }
+
     fn search(&mut self, ui: &EditorWindow, query: &str) {
         let dark = ui.get_dark();
         let mut tiles = Vec::new();
@@ -88,6 +193,7 @@ impl Catalog {
         let mut groups = Vec::new();
         let mut top = 0;
         let filter = ui.get_cloud_filter();
+        let query_lower = query.to_lowercase();
         for (group, (key, name)) in [
             ("kubernetes", "Kubernetes"),
             ("aws", "AWS"),
@@ -103,14 +209,61 @@ impl Catalog {
             ("postgresql", "PostgreSQL"),
             ("python", "Python"),
             ("reddit", "Reddit"),
+            (
+                "mine",
+                if ui.get_rtl() {
+                    "شعاراتي"
+                } else {
+                    "My logos"
+                },
+            ),
+            (
+                "frames",
+                if ui.get_rtl() {
+                    "إطارات"
+                } else {
+                    "Frames"
+                },
+            ),
         ]
         .into_iter()
         .enumerate()
         {
-            if filter != 0 && filter != (group as i32 + 1).min(8) {
+            let group_filter = match key {
+                "mine" => 11,
+                "frames" => 12,
+                _ => (group as i32 + 1).min(8),
+            };
+            if !matches!(filter, 0 | 9 | 10)
+                && filter != group_filter
+                && !(key == "frames" && matches!(filter, 1..=4))
+            {
                 continue;
             }
-            let rows: Vec<_> = if key == "kubernetes" {
+            let mut rows: Vec<_> = if key == "frames" {
+                BOUNDARIES
+                    .iter()
+                    .filter_map(|&(set, en, ar)| {
+                        if matches!(filter, 1..=4)
+                            && ["", "kubernetes", "aws", "azure", "gcp"][filter as usize] != set
+                        {
+                            return None;
+                        }
+                        let words = format!("{set} {en} {ar} frame إطار").to_lowercase();
+                        query_lower
+                            .split_whitespace()
+                            .all(|w| words.contains(w))
+                            .then_some(Sign::Frame(if ui.get_rtl() { ar } else { en }))
+                    })
+                    .collect()
+            } else if key == "mine" {
+                self.files
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| f.name.to_lowercase().contains(&query_lower))
+                    .map(|(i, _)| Sign::Local(i))
+                    .collect()
+            } else if key == "kubernetes" {
                 self.panel
                     .search(query)
                     .into_iter()
@@ -123,6 +276,26 @@ impl Catalog {
                     .map(Sign::Product)
                     .collect()
             };
+            let recent = |row: &Sign| {
+                self.key(*row)
+                    .and_then(|id| self.panel.recent.iter().position(|v| &**v == id))
+            };
+            let favourite = |row: &Sign| {
+                self.key(*row)
+                    .is_some_and(|id| self.panel.favourites.iter().any(|v| &**v == id))
+            };
+            if filter == 9 {
+                rows.retain(|r| recent(r).is_some());
+            }
+            if filter == 10 {
+                rows.retain(favourite);
+            }
+            rows.sort_by_key(|r| {
+                (
+                    filter != 9 && !favourite(r),
+                    recent(r).unwrap_or(usize::MAX),
+                )
+            });
             if rows.is_empty() {
                 continue;
             }
@@ -139,29 +312,49 @@ impl Catalog {
             top += if provider >= 0 { 30 + 12 } else { 34 };
             let mut count = 0;
             for row in rows {
-                let (label, tree) = match row {
-                    Sign::Resource(icon) => (&*icon.en, icon.preview(dark)),
-                    Sign::Product(p) => {
-                        let art = self
-                            .libraries
-                            .get_mut(p.set)
-                            .and_then(|lib| lib.lookup_variant(p.style, dark));
+                let (label, image) = match row {
+                    Sign::Frame(title) => {
+                        (title, cloud::symbol("Network", dark).and_then(thumbnail))
+                    }
+                    Sign::Local(i) => {
+                        let file = &self.files[i];
                         (
-                            p.name,
-                            art.map(Ok)
-                                .unwrap_or_else(|| cloud::symbol(cloud::category(p.style), dark)),
+                            file.name.as_str(),
+                            file.load().and_then(|art| match art {
+                                cloud::LocalArt::Svg(tree) => thumbnail(tree),
+                                cloud::LocalArt::Png(png) => raster_thumbnail(&png),
+                            }),
                         )
                     }
+                    Sign::Resource(icon) => (&*icon.en, icon.preview(dark).and_then(thumbnail)),
+                    Sign::Product(p) => {
+                        let lib = self.libraries.get_mut(p.set);
+                        let image = if let Some(png) =
+                            lib.as_ref().and_then(|l| l.lookup_png(p.style, dark))
+                        {
+                            raster_thumbnail(&png)
+                        } else {
+                            lib.and_then(|l| l.lookup_variant(p.style, dark))
+                                .map(Ok)
+                                .unwrap_or_else(|| cloud::symbol(cloud::category(p.style), dark))
+                                .and_then(thumbnail)
+                        };
+                        (p.name, image)
+                    }
                 };
-                if let Ok(art) = tree.and_then(thumbnail) {
+                if let Ok(art) = image {
                     let missing = match row {
                         Sign::Product(p) => self
                             .libraries
                             .get(p.set)
                             .and_then(|lib| lib.missing_label(p.style, ui.get_rtl())),
-                        Sign::Resource(_) => None,
+                        _ => None,
                     };
                     tiles.push(CloudTile {
+                        pinnable: self.key(row).is_some(),
+                        starred: self
+                            .key(row)
+                            .is_some_and(|id| self.panel.favourites.iter().any(|v| &**v == id)),
                         hint: missing.as_deref().unwrap_or(label).into(),
                         top: top + count / 3 * 96,
                         col: count % 3,
@@ -230,6 +423,10 @@ impl Catalog {
         let (w, h) = size(sign);
         let (x, y) = (x - w / 2., y - h / 2.);
         match sign {
+            Sign::Frame(title) => {
+                doc.insert_frame(page, layer, rosoom_core::Box2::new(x, y, w, h), title)
+            }
+            Sign::Local(i) => doc.drop_file_on_layer(page, layer, &self.files[i], x, y),
             Sign::Resource(i) => doc.drop_icon(page, layer, i, x, y, false),
             Sign::Product(p) => {
                 let id = doc.drop_product(page, layer, p, x, y, false)?;
@@ -243,8 +440,13 @@ impl Catalog {
 
     /// It comes first among the recent ones, when they are shown again.
     pub(super) fn used(&mut self, sign: Sign) {
-        if let Sign::Resource(i) = sign {
-            self.panel.used(i);
+        if let Some(id) = self.key(sign).map(Arc::<str>::from) {
+            self.panel.recent.retain(|v| *v != id);
+            self.panel.recent.insert(0, id);
+            self.panel.recent.truncate(16);
+            if self.save_choices().is_err() {
+                tracing::warn!("cloud preferences unavailable");
+            }
         }
     }
 }
@@ -254,6 +456,8 @@ fn size(sign: Sign) -> (f32, f32) {
     match sign {
         Sign::Resource(i) => (i.size.0 as f32, i.size.1 as f32),
         Sign::Product(_) => (80., 64.),
+        Sign::Local(_) => (64., 64.),
+        Sign::Frame(_) => (320., 220.),
     }
 }
 
@@ -364,7 +568,59 @@ fn providers(ui: &EditorWindow, dir: Option<&Path>) {
 
 pub type SharedCatalog = Arc<Mutex<Catalog>>;
 pub fn wire(ui: &EditorWindow) -> SharedCatalog {
-    let catalog = SharedCatalog::default();
+    let catalog = Arc::new(Mutex::new(Catalog::open(if cfg!(test) {
+        None
+    } else {
+        store()
+    })));
+    let state = catalog.clone();
+    let weak = ui.as_weak();
+    ui.on_star_cloud(move |index| {
+        let Some(w) = weak.upgrade() else { return };
+        let mut c = state.lock().unwrap();
+        let Ok(row) = c.sign(index) else { return };
+        let Some(id) = c.key(row).map(Arc::<str>::from) else {
+            return;
+        };
+        if let Some(i) = c.panel.favourites.iter().position(|v| *v == id) {
+            c.panel.favourites.remove(i);
+        } else {
+            c.panel.favourites.push(id);
+        }
+        if c.save_choices().is_err() {
+            tracing::warn!("cloud preferences unavailable");
+        }
+        c.search(&w, &w.get_cloud_query());
+    });
+    let state = catalog.clone();
+    let weak = ui.as_weak();
+    ui.on_import_logo(move || {
+        let Some(w) = weak.upgrade() else { return };
+        if w.get_update_installing() {
+            return;
+        }
+        w.set_picking(true);
+        let path = rfd::FileDialog::new()
+            .add_filter("SVG / PNG", &["svg", "png"])
+            .pick_file();
+        w.set_picking(false);
+        let Some(path) = path else { return };
+        let mut c = state.lock().unwrap();
+        if c.remember(&path).is_err() {
+            w.set_error(
+                if w.get_rtl() {
+                    "تعذرت إضافة الشعار. تحقق من الملف والاسم وحدّ ٣٢ شعارًا."
+                } else {
+                    "Cannot add logo. Check file, duplicate name or 32-logo limit."
+                }
+                .into(),
+            );
+            return;
+        }
+        w.set_cloud_filter(11);
+        w.set_cloud_query(Default::default());
+        c.search(&w, "");
+    });
     let state = catalog.clone();
     let weak = ui.as_weak();
     ui.on_read_terms(move || {
@@ -530,6 +786,42 @@ mod tests {
         assert!(kept.starts_with(home.join("Rosoom")), "{kept:?}");
         assert_eq!(store_in(|_| Some("not/absolute".into())), None);
         assert_eq!(store_in(|_| None), None);
+    }
+    #[test]
+    fn choices_and_personal_logos_survive_reopening() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = EditorWindow::new().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = Some(dir.path().join("cloud"));
+        let catalog = wire(&ui);
+        *catalog.lock().unwrap() = Catalog::open(root.clone());
+        ui.set_cloud_query("EC2".into());
+        ui.invoke_search_cloud(ui.get_cloud_query());
+        ui.invoke_star_cloud(0);
+        let mut doc = DiagramSession::new_blank(640., 480.).unwrap();
+        let mut c = catalog.lock().unwrap();
+        c.place(&mut doc, 0, 0, 0).unwrap();
+        let path = dir.path().join("شعار.svg");
+        std::fs::write(&path,br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle cx="4" cy="4" r="3"/></svg>"#).unwrap();
+        c.remember(&path).unwrap();
+        assert!(c.remember(&path).is_err());
+        std::fs::remove_file(path).unwrap();
+        let mut reopened = Catalog::open(root);
+        for filter in [9, 10] {
+            ui.set_cloud_filter(filter);
+            reopened.search(&ui, "");
+            assert_eq!(reopened.rows.len(), 1);
+            assert_eq!(reopened.key(reopened.rows[0]), Some("Amazon EC2"));
+        }
+        ui.set_cloud_filter(11);
+        reopened.search(&ui, "شعار");
+        reopened.place(&mut doc, 0, 0, 0).unwrap();
+        ui.set_cloud_filter(12);
+        ui.set_rtl(true);
+        reopened.search(&ui, "مجموعة موارد");
+        assert_eq!(reopened.rows.len(), 1);
+        reopened.place(&mut doc, 0, 0, 0).unwrap();
+        assert!(doc.pages()[0].nodes.last().unwrap().frame.is_some());
     }
     #[test]
     fn search_consent_and_drop_offline() {

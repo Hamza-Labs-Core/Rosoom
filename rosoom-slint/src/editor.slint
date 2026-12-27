@@ -28,7 +28,7 @@ export struct DataRow { name:string, value:string }
 export struct FoundRow { key:string, title:string, detail:string, page:string }
 export struct TemplateCard { index:int, title:string, art:image }
 export struct ShapeTile { key:string, label:string, art:image, top:int, col:int }
-export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
+export struct CloudTile { pinnable:bool, starred:bool, label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
 export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, select-kind, select-connected, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, reroute, next-start, next-end, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, row-sort, column-add, column-remove, column-left, column-right, cell-merge, cell-split, row-header, row-fill, column-fill, uml-association, uml-directed, uml-aggregation, uml-composition, uml-generalization, uml-realization, uml-dependency, uml-call, uml-async, uml-reply, uml-transition, uml-flow, uml-link, uml-containment, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, paint-style, keep-painting, give-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find, comments, create-subpage }
@@ -2397,6 +2397,8 @@ export component EditorWindow inherits Window {
     in property <string> cloud-status;
     callback search-cloud(string);
     callback place-cloud(int);
+    callback star-cloud(int);
+    callback import-logo();
     callback apply-cloud-art();
     callback read-terms();
     callback set-action(int);
@@ -3865,9 +3867,22 @@ export component EditorWindow inherits Window {
                                         clicked => {root.cloud-filter = index; root.search-cloud(root.cloud-query);}
                                     }
                                 }
+                                FlexboxLayout {
+                                    y:150px; height:28px; spacing:2px;
+                                    flex-direction:root.rtl ? row-reverse : row;
+                                    for choice[j] in root.rtl ? ["الأخيرة","المفضلة","شعاراتي","إطارات"] : ["Recent","Favourites","My logos","Frames"]: Tool {
+                                        label:choice; quiet:true; height:28px; active:root.cloud-filter == j + 9;
+                                        clicked => {root.cloud-filter = j + 9; root.search-cloud(root.cloud-query);}
+                                    }
+                                    Tool {
+                                        label:"+"; hint:root.rtl ? "إضافة شعار SVG أو PNG" : "Add SVG or PNG logo"; tip:self.hint;
+                                        height:28px; enabled:!root.update-installing;
+                                        clicked => {root.import-logo();}
+                                    }
+                                }
                                 signs := Flickable {
                                     mouse-drag-pan-enabled:false;
-                                    y:154px; height:parent.height - self.y - 8px;content-width:self.width;content-height:max(self.height,root.cloud-height * 1px);
+                                    y:184px; height:parent.height - self.y - 8px;content-width:self.width;content-height:max(self.height,root.cloud-height * 1px);
                                     changed content-height => { self.content-y = 0px; }
                                     if root.cloud-tiles.length == 0: Caption {text:root.rtl ? "لا توجد نتائج" : "No matches";}
                                     for group in root.cloud-groups: Rectangle {
@@ -3899,6 +3914,13 @@ export component EditorWindow inherits Window {
                                         Tool {width:parent.width;height:parent.height;label:"";hint:tile.hint;tip:tile.hint;
                                             background:transparent; enabled:!root.update-installing;clicked => {root.place-cloud(i);}
                                             can-drag:true; drag(step,x,y) => {root.drag-in({from:DragFrom.cloud,index:i},step,x,y);} }
+                                        if tile.pinnable: Tool {
+                                            x:root.rtl ? 1px : parent.width - self.width - 1px; y:1px;
+                                            width:24px; height:24px; glyph:true; label:tile.starred ? "★" : "☆";
+                                            hint:(tile.starred ? (root.rtl ? "إزالة من المفضلة " : "Unfavourite ") : (root.rtl ? "إضافة إلى المفضلة " : "Favourite ")) + tile.label;
+                                            tip:self.hint; enabled:!root.update-installing;
+                                            clicked => {root.star-cloud(i);}
+                                        }
                                     }
                                 }
                                 if signs.content-height > signs.height: Rectangle {

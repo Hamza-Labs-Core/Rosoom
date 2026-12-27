@@ -2310,7 +2310,10 @@ impl DiagramSession {
         Ok(id)
     }
     pub fn add_frame(&mut self, page: usize, b: Box2, label: &str) -> Result<u64> {
-        let id = self.add_node(page, NodeKind::RoundedRect, b, label)?;
+        self.insert_frame(page, 0, b, label)
+    }
+    pub fn insert_frame(&mut self, page: usize, layer: usize, b: Box2, label: &str) -> Result<u64> {
+        let id = self.insert_node(page, layer, NodeKind::RoundedRect, b, label)?;
         let node = self.pages[page].nodes.last_mut().unwrap();
         node.frame = Some(false);
         node.radius = Some(8.);
@@ -2320,7 +2323,7 @@ impl DiagramSession {
         for child in &mut self.pages[page].nodes {
             let c = child.bounds;
             if child.id != id
-                && child.layer == 0
+                && child.layer == layer
                 && child.group_id == parent
                 && (b.w > c.w || b.h > c.h)
                 && b.contains(c.x, c.y)
@@ -2411,7 +2414,11 @@ impl DiagramSession {
             return Ok(());
         }
         let page = &self.pages[page_idx];
-        let updated = page.translated(&[(pos, new_bounds)])?;
+        let mut updated = page.translated(&[(pos, new_bounds)])?;
+        let old = page.nodes[pos].bounds;
+        if page.nodes[pos].frame == Some(false) && (old.w, old.h) != (new_bounds.w, new_bounds.h) {
+            updated.scale_contents(node_id, old, new_bounds)?;
+        }
         self.checkpoint();
         self.pages[page_idx] = updated;
         let node = &mut self.pages[page_idx].nodes[pos];
@@ -3149,6 +3156,55 @@ impl DiagramPage {
             .filter(|n| n.layer == layer && n.takes(b) && !excluded.contains(&n.id))
             .min_by(|a, b| (a.bounds.w * a.bounds.h).total_cmp(&(b.bounds.w * b.bounds.h)))
             .map(|n| n.id)
+    }
+    // translated() has already moved the frame origin and its descendants.
+    // Apply the scale once, including nested frames and internal manual bends.
+    fn scale_contents(&mut self, id: u64, old: Box2, next: Box2) -> Result<()> {
+        let children = self.below(vec![id]);
+        let (sx, sy) = (next.w / old.w, next.h / old.h);
+        let scale = |(x, y): (f32, f32)| (next.x + (x - next.x) * sx, next.y + (y - next.y) * sy);
+        for n in &mut self.nodes {
+            if !children.contains(&n.id) {
+                continue;
+            }
+            ensure!(
+                !n.locked && self.layers[n.layer].editable(),
+                "locked frame contents"
+            );
+            let b = &mut n.bounds;
+            (b.x, b.y) = scale((b.x, b.y));
+            b.w *= sx;
+            b.h *= sy;
+            validate_box(*b)?;
+            n.local_position = None;
+        }
+        let inside = |key: &u64| *key == id || children.contains(key);
+        for edge in &mut self.edges {
+            let held = edge.group_id.as_ref().is_some_and(inside);
+            if !(held
+                || edge.from_node.is_some_and(|(k, _)| inside(&k))
+                    && edge.to_node.is_some_and(|(k, _)| inside(&k)))
+            {
+                continue;
+            }
+            for point in edge
+                .waypoints
+                .iter_mut()
+                .chain(edge.from_point.iter_mut())
+                .chain(edge.to_point.iter_mut())
+            {
+                *point = scale(*point);
+                ensure!(
+                    point.0.abs() <= MAX_COORD && point.1.abs() <= MAX_COORD,
+                    "frame edge outside canvas limits"
+                );
+            }
+            edge.local_waypoints = None;
+            edge.local_from = None;
+            edge.local_to = None;
+        }
+        self.settle(&children.into_iter().collect::<Vec<_>>());
+        Ok(())
     }
     fn translate_edge(
         e: &mut DiagramEdge,
@@ -4759,7 +4815,7 @@ impl DiagramNode {
         {
             "Switch"
         } else if title.starts_with("zone ")
-            || title.starts_with("availability zone ")
+            || title.starts_with("availability zone")
             || title.starts_with("منطقة التوافر")
         {
             "Location"

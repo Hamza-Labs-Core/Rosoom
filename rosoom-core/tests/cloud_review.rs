@@ -360,3 +360,49 @@ fn portable_styles_and_runtime_art() {
         assert!(xml.contains(key));
     }
 }
+
+#[test]
+fn cloud_frame_scales_only_its_own_layer() {
+    let mut s = DiagramSession::new_blank(900., 700.).unwrap();
+    s.change_layer(
+        0,
+        1,
+        rosoom_core::edit::Layer {
+            name: "Network".into(),
+            hidden: false,
+            locked: false,
+        },
+    )
+    .unwrap();
+    for layer in [0, 1] {
+        s.insert_node(
+            0,
+            layer,
+            NodeKind::Rectangle,
+            Box2::new(60., 70., 40., 30.),
+            "VM",
+        )
+        .unwrap();
+    }
+    let frame = s
+        .insert_frame(0, 1, Box2::new(20., 20., 300., 200.), "VNet")
+        .unwrap();
+    s.resize_node(0, frame, Box2::new(30., 40., 600., 400.))
+        .unwrap();
+    let vm = |layer| {
+        s.pages()[0]
+            .nodes
+            .iter()
+            .find(|n| n.label == "VM" && n.layer == layer)
+            .unwrap()
+    };
+    assert_eq!(vm(0).group_id, None);
+    assert_eq!(vm(0).bounds.x, 60.);
+    assert_eq!(vm(1).group_id, Some(frame));
+    let b = vm(1).bounds;
+    assert_eq!((b.x, b.y, b.w, b.h), (110., 140., 80., 60.));
+    let saved = write_drawio(&s).unwrap();
+    DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+    assert!(s.undo());
+    assert_eq!(s.pages()[0].nodes[1].bounds.w, 40.);
+}

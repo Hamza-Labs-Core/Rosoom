@@ -89,7 +89,17 @@ pub fn read_svg(bytes: &[u8]) -> Result<SvgTree> {
     ensure!(
         !root.descendants().any(|n| matches!(
             n.tag_name().name(),
-            "clipPath" | "mask" | "pattern" | "marker" | "style"
+            "clipPath"
+                | "mask"
+                | "pattern"
+                | "marker"
+                | "style"
+                | "script"
+                | "foreignObject"
+                | "animate"
+                | "animateMotion"
+                | "animateTransform"
+                | "set"
         ) || n.attributes().any(|a| matches!(
             a.name(),
             "mask"
