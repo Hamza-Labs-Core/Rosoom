@@ -36,6 +36,7 @@ export enum DragFrom { preset, shape, cloud }
 export struct DragItem { from:DragFrom, key:string, index:int }
 export enum InkAction { polyline, polygon, curve, pen, edit, join, cut, finish, add, remove, previous, next, left, right, up, down, close-path, pair }
 export enum Gesture { down, drag, up, cancel, hover, leave, double }
+export enum Idea { toggle, paste, copy, child, sibling, parent, first, previous, next, earlier, later, fold, colour }
 export enum Nav { left, right, up, down, next, previous, accept, later, earlier }
 export enum Field { outline, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink, opacity, start-size, end-size, font, text-size, text-align, text-anchor }
 export struct HeadTile { name:string, art:image }
@@ -1676,6 +1677,8 @@ export component EditorWindow inherits Window {
     in property <string> selection-text;
     in property <string> page-context;
     // The key, whether it goes far, and whether it repeats because it is held.
+    in property <bool> mind-mode;
+    callback mind(Idea);
     callback navigate(Nav,bool,bool) -> bool;
     // The shapes offered at the end of a new connector, by its place on the page.
     in-out property <bool> offer-open;
@@ -2742,6 +2745,12 @@ export component EditorWindow inherits Window {
                         return accept;
                     }
                     if root.text-open && !root.confirm-close && !root.dialog-open {
+                        if root.mind-mode && !root.address-open && !root.has-composition && !e.modifiers.shift && !e.modifiers.alt && !e.modifiers.control && !e.modifiers.meta && (e.text == Key.Tab || e.text == Key.Return) {
+                            root.stop-writing();
+                            self.focus();
+                            if !e.repeat { root.mind(e.text == Key.Tab ? Idea.child : Idea.sibling); }
+                            return accept;
+                        }
                         if e.text == Key.Escape {
                             if root.address-open { root.address-open = false; root.back-to-words(); }
                             else { root.stop-writing(); self.focus(); }
@@ -2861,6 +2870,27 @@ export component EditorWindow inherits Window {
                     }
                     if root.confirm-close || root.dialog-open || e.modifiers.control { return reject; }
                     if root.view-only || root.typing-open || root.text-open { return reject; }
+                    if self.has-focus && !root.cropping && root.painting == 0 && !root.offer-open && !root.connecting && root.ink-status == "" && !e.modifiers.alt && !e.modifiers.meta {
+                        if e.text == Key.F4 { if !e.repeat { root.mind(Idea.toggle); } return accept; }
+                        if e.text == Key.F3 && e.modifiers.shift { if !e.repeat { root.mind(Idea.paste); } return accept; }
+                        if root.mind-mode {
+                            if e.text == Key.F3 { root.mind(Idea.copy); return accept; }
+                            if e.text == Key.F5 { if !e.repeat { root.mind(Idea.colour); } return accept; }
+                            if e.text == " " { if !e.repeat { root.mind(Idea.fold); } return accept; }
+                            if e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift) { root.mind(Idea.parent); return accept; }
+                            if e.text == Key.Tab || e.text == Key.Return {
+                                if !e.repeat { root.mind(e.text == Key.Tab ? Idea.child : Idea.sibling); }
+                                return accept;
+                            }
+                            if e.text == Key.UpArrow { root.mind(e.modifiers.shift ? Idea.earlier : Idea.previous); return accept; }
+                            if e.text == Key.DownArrow { root.mind(e.modifiers.shift ? Idea.later : Idea.next); return accept; }
+                            if e.text == Key.LeftArrow || e.text == Key.RightArrow {
+                                root.mind((e.text == Key.RightArrow) != root.rtl ? Idea.first : Idea.parent);
+                                return accept;
+                            }
+                            if root.name-new(e.text) { return accept; }
+                        }
+                    }
                     if self.has-focus && root.painting > 0 && !root.cropping && !e.modifiers.alt && !e.modifiers.meta && (e.text == Key.Return || e.text == " ") { root.command(Command.give-style); return accept; }
                     if self.has-focus && root.offer-open && root.offer-row >= 0 {
                         if e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.Tab || e.text == Key.Backtab {
@@ -3853,6 +3883,7 @@ export component EditorWindow inherits Window {
                             flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap; alignment: stretch; cross-axis-alignment: center;
                             padding-left: 14px; padding-right: 14px; spacing: 8px;
                             Text { color: Tokens.ink-body; font-size: 11.5px; text: root.view-only ? (root.rtl ? "الصفحة " + (root.page + 1) + " من " + max(1,root.pages.length) : "Page " + (root.page + 1) + " of " + max(1,root.pages.length))
+                                : root.mind-mode ? (root.rtl ? "خريطة ذهنية · خروج F4" : "Mind map · F4 to exit")
                                 : root.rtl ? "الصفحة " + (root.page + 1) + " من " + max(1,root.pages.length) + " · الأشكال: " + root.nodes + " · الموصلات: " + root.edges : "Page " + (root.page + 1) + " of " + max(1,root.pages.length) + " · Shapes: " + root.nodes + " · Connectors: " + root.edges; }
                             HorizontalLayout {
                                 height: 28px; width: 116px; alignment: center;

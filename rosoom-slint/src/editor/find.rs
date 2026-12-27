@@ -438,7 +438,7 @@ impl Editor {
 
     /// Go to a page of this size, select what `cursor` says, and bring `place`
     /// into view.
-    fn show_place(
+    pub(super) fn show_place(
         &mut self,
         ui: &EditorWindow,
         index: usize,

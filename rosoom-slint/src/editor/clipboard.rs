@@ -17,7 +17,15 @@ fn native<T>(op: impl FnOnce(&mut Clipboard) -> Result<T>) -> Result<T> {
 #[cfg(test)]
 thread_local! {static TEST_TEXT:RefCell<Option<String>>=const {RefCell::new(None)};}
 
-fn copy_text(xml: String) -> Result<()> {
+pub(super) fn outline() -> Result<String> {
+    #[cfg(test)]
+    if let Some(text) = TEST_TEXT.with_borrow(|t| t.clone()) {
+        return Ok(text);
+    }
+    native(|c| Ok(c.get_text()?))
+}
+
+pub(super) fn copy_text(xml: String) -> Result<()> {
     #[cfg(test)]
     if TEST_TEXT.with_borrow(Option::is_some) {
         TEST_TEXT.set(Some(xml));
@@ -294,6 +302,20 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn arabic_outline_copies_folded_ideas() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = editor(None).unwrap();
+        ui.set_rtl(true);
+        TEST_TEXT.set(Some("كتاب\n  فصل\n    صفحة".into()));
+        ui.invoke_mind(Idea::Paste);
+        assert_eq!(ui.get_nodes(), 3);
+        ui.invoke_mind(Idea::Fold);
+        assert!(ui.get_selection_text().contains("مطوي"));
+        ui.invoke_mind(Idea::Copy);
+        assert_eq!(TEST_TEXT.take().unwrap(), "كتاب\n\tفصل\n\t\tصفحة");
+    }
+
     #[test]
     fn cut_paste_and_undo_between_windows_offline() {
         i_slint_backend_testing::init_no_event_loop();

@@ -45,6 +45,7 @@ mod lane;
 mod letters;
 mod live;
 mod look;
+mod mind;
 mod picture;
 #[path = "print.rs"]
 pub mod print;
@@ -1100,7 +1101,7 @@ impl Editor {
         self.show_offer(ui);
         self.show_typing(ui);
         self.show_writing(ui);
-        ui.set_selection_text(self.describe(ui.get_rtl()).into());
+        ui.set_selection_text(self.describe_idea(ui).into());
         if let Some((frame, rendered)) = new_frame {
             ui.set_pages(model(
                 self.session.pages().iter().map(|p| p.name.as_str().into()),
@@ -3523,6 +3524,25 @@ fn editor_internal(
         let weak = ui.as_weak();
         let state = state.clone();
         let installing = installing.clone();
+        ui.on_mind(move |action| {
+            let Some(w) = weak.upgrade() else { return };
+            if is_frozen(&installing, &w) {
+                return;
+            }
+            let mut s = state.borrow_mut();
+            w.set_error(Default::default());
+            let ok = s.idea(&w, action).is_ok();
+            tracing::debug!(?action, ok, "mind map command");
+            if !ok {
+                let _ = s.sync(&w);
+                w.set_error(mind::message(action, w.get_rtl()).into());
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let installing = installing.clone();
         let keys = move |key: Nav, large: bool, repeats: bool, grow: bool| {
             let Some(w) = weak.upgrade() else {
                 return false;
@@ -3736,6 +3756,23 @@ fn editor_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_map_in_editor() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = editor(None).unwrap();
+        ui.set_rtl(false);
+        ui.invoke_mind(Idea::Toggle);
+        assert!(ui.get_mind_mode());
+        ui.invoke_mind(Idea::Child);
+        assert!(ui.get_dirty() && ui.get_can_undo());
+        assert!(ui.get_selection_text().contains("2"));
+        ui.invoke_mind(Idea::Parent);
+        ui.invoke_mind(Idea::Fold);
+        assert!(ui.get_selection_text().contains("folded"));
+        ui.invoke_mind(Idea::Toggle);
+        assert!(!ui.get_mind_mode());
+    }
 
     #[test]
     fn a_path_becomes_that_of_a_png() {
