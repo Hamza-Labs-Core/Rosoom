@@ -2270,6 +2270,15 @@ export component EditorWindow inherits Window {
     in-out property <int> picture-background;
     /// Of a PNG: as the drawing, 4K or 8K.
     in-out property <int> picture-size;
+    in-out property <int> picture-scope;
+    in-out property <int> picture-fill;
+    in-out property <string> picture-scale: "100";
+    in-out property <string> picture-border: "0";
+    in-out property <bool> embed-diagram;
+    private property <int> export-layer;
+    pure callback picture-path(string,string) -> string;
+    pure callback picture-format(string) -> string;
+    private property <string> export-format: root.picture-format(root.dialog-path);
     in-out property <bool> cloud-open;
     // A shape or an icon that is dragged from a pane onto the drawing. Rust makes
     // it, shows where it lands and puts it there.
@@ -2576,6 +2585,8 @@ export component EditorWindow inherits Window {
         if root.flush() {
             keys.focus();
             root.exporting = exporting;
+            root.export-layer = 0;
+            root.embed-diagram = false;
             root.dialog-path = exporting ? root.default-export-path : root.default-save-path;
             root.error = "";
             root.dialog-open = true;
@@ -5564,11 +5575,11 @@ export component EditorWindow inherits Window {
                 background: Tokens.scrim;
                 TouchArea {}
                 Rectangle {
-                    width: 480px; height: root.exporting ? 284px : 196px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+                    width: root.exporting ? 540px : 480px; height: root.exporting ? 534px : 196px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
                     background: Tokens.popover; border-color: Tokens.border-control; border-width: 1px; border-radius: 10px;
                     VerticalLayout {
                         padding: 16px; spacing: 10px;
-                        Caption { text: root.exporting ? (root.rtl ? "تصدير نسخة · .drawio / .svg / .png" : "Export a copy · .drawio / .svg / .png") : (root.rtl ? "حفظ باسم · .drawio" : "Save as · .drawio"); }
+                        Caption { text: root.exporting ? (root.rtl ? "تصدير نسخة" : "Export a copy") : (root.rtl ? "حفظ باسم · .drawio" : "Save as · .drawio"); }
                         Rectangle {
                             height: 30px; border-radius: 6px; border-width: 1px; border-color: filename.has-focus ? Tokens.focus : Tokens.border-card; background: Look.field;
                             filename := TextField {
@@ -5591,28 +5602,107 @@ export component EditorWindow inherits Window {
                         }
                         if root.exporting: FlexboxLayout {
                             height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
-                            for title[i] in root.rtl ? ["أي خلفية","فاتحة","داكنة","بيضاء"] : ["Any background","Light","Dark","White"]: Tool {
-                                label:title; active:root.picture-background == i; ghost:!self.active;
-                                hint:(root.rtl ? "خلفية الصورة · " : "Picture background · ") + title;
-                                clicked => {root.picture-background = i;}
+                            for kind in ["png","svg","jpeg","webp","drawio"]: Tool {
+                                accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
+                                label:kind; ghost:!self.active;
+                                active:root.export-format == kind || (kind == "jpeg" && root.export-format == "jpg");
+                                hint:(root.rtl ? "صيغة الملف · " : "File format · ") + kind;
+                                clicked => { root.dialog-path = root.picture-path(root.dialog-path,kind); }
+                            }
+                        }
+                        if root.exporting: FlexboxLayout {
+                            height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
+                            for scope-name[scope-index] in root.rtl ? ["الصفحة الحالية","التحديد فقط","كل الصفحات"] : ["Current page","Selection only","All pages"]: Tool {
+                                accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
+                                label:scope-name; active:root.picture-scope == scope-index; ghost:!self.active;
+                                enabled:root.export-format != "drawio";
+                                clicked => { root.picture-scope = scope-index; }
+                            }
+                        }
+                        if root.exporting: FlexboxLayout {
+                            height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
+                            for theme-name[theme-index] in root.rtl ? ["تلقائي","فاتح","داكن"] : ["Auto","Light","Dark"]: Tool {
+                                accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
+                                label:theme-name; active:root.picture-background == theme-index; ghost:!self.active;
+                                hint:(root.rtl ? "المظهر · " : "Appearance · ") + theme-name;
+                                clicked => {root.picture-background = theme-index;}
+                            }
+                            for fill-name[fill-index] in root.rtl ? ["الصفحة","شفافة","مصمتة"] : ["Page","Transparent","Solid"]: Tool {
+                                accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
+                                label:fill-name; active:(root.export-format == "jpg" || root.export-format == "jpeg" ? (root.picture-fill == 1 ? 2 : root.picture-fill) : root.picture-fill) == fill-index; ghost:!self.active;
+                                hint:(root.rtl ? "الخلفية · " : "Background · ") + fill-name;
+                                enabled:fill-index != 1 || (root.export-format != "jpg" && root.export-format != "jpeg");
+                                clicked => {root.picture-fill = fill-index;}
                             }
                         }
                         if root.exporting: FlexboxLayout {
                             height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
                             for title[i] in root.rtl ? ["PNG بحجم الرسم","PNG بدقة 4K","PNG بدقة 8K"] : ["PNG as drawn","PNG in 4K","PNG in 8K"]: Tool {
+                                accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
                                 label:title; ghost:!self.active;
-                                // The other kinds of file have no size in pixels.
-                                active:root.picture-size == i && root.writes-png(root.dialog-path);
+                                active:root.picture-size == i && (i != 0 || root.picture-scale == "100") && root.writes-png(root.dialog-path);
                                 hint:(root.rtl ? "حجم الصورة · " : "Picture size · ") + (i == 0 ? title : i == 1 ? (root.rtl ? "3840 بكسل للضلع الأطول" : "3840 pixels on the longest side") : (root.rtl ? "7680 بكسل للضلع الأطول" : "7680 pixels on the longest side"));
-                                clicked => {root.picture-size = i; root.dialog-path = root.png-path(root.dialog-path);}
+                                clicked => {root.picture-size = i; root.picture-scale = "100"; root.dialog-path = root.png-path(root.dialog-path);}
+                            }
+                        }
+                        if root.exporting: FlexboxLayout {
+                            height:32px; spacing:8px; flex-direction:root.rtl ? row-reverse : row;
+                            Text { text:root.rtl ? "المقياس %" : "Scale %"; color:Tokens.ink; vertical-alignment:center; }
+                            Rectangle {
+                                width:80px; height:30px; background:Look.field; border-width:1px; border-radius:5px;
+                                border-color:zoom-field.has-focus ? Tokens.focus : Tokens.border-control;
+                                zoom-field := TextField {
+                                    x:6px; width:parent.width - 12px; color:Tokens.ink; vertical-alignment:center;
+                                    text:root.picture-scale;
+                                    accessible-label:root.rtl ? "المقياس بالنسبة المئوية" : "Scale percent";
+                                    edited => {root.picture-scale = self.text; root.picture-size = 0;}
+                                }
+                            }
+                            Text { text:root.rtl ? "الهامش بالبكسل" : "Border px"; color:Tokens.ink; vertical-alignment:center; }
+                            Rectangle {
+                                width:80px; height:30px; background:Look.field; border-width:1px; border-radius:5px;
+                                border-color:pad-field.has-focus ? Tokens.focus : Tokens.border-control;
+                                pad-field := TextField {
+                                    x:6px; width:parent.width - 12px; color:Tokens.ink; vertical-alignment:center;
+                                    text:root.picture-border;
+                                    edited => {root.picture-border = self.text;}
+                                    accessible-label:root.rtl ? "الهامش بالبكسل" : "Border in pixels";
+                                }
+                            }
+                        }
+                        if root.exporting && root.layers.length > 0: FlexboxLayout {
+                            height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
+                            Tool {
+                                label:root.rtl ? "الطبقة التالية" : "Next layer"; enabled:root.layers.length > 1;
+                                clicked => {root.export-layer = mod(root.export-layer + 1,root.layers.length);}
+                            }
+                            Tool {
+                                accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
+                                width:320px; active:root.layers[root.export-layer].included; ghost:!self.active;
+                                label:(root.rtl ? "طبقة الصفحة الحالية " : "Current page layer ") + (root.export-layer + 1) + " · " + root.layers[root.export-layer].name
+                                    + (self.active ? (root.rtl ? " · مشمولة" : " · included") : (root.rtl ? " · مستبعدة" : " · excluded"));
+                                clicked => {root.layer-action(root.export-layer,10,"");}
+                            }
+                        }
+                        if root.exporting: FlexboxLayout {
+                            height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
+                            Tool {
+                                accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
+                                active:root.embed-diagram && self.enabled; ghost:!self.active;
+                                enabled:root.export-format == "png" || root.export-format == "svg";
+                                label:(root.rtl ? "تضمين نسخة من المخطط كاملًا، حتى الطبقات المخفية" : "Include a copy of my diagram (all pages and hidden layers)")
+                                    + (self.active ? (root.rtl ? " · نعم" : " · on") : (root.rtl ? " · لا" : " · off"));
+                                clicked => {root.embed-diagram = !root.embed-diagram;}
                             }
                         }
                         Text {
                             font-size: 12px; color: Tokens.ink-body; wrap: word-wrap; horizontal-alignment: root.rtl ? right : left;
                             text: root.file-hint;
+                            accessible-role:text; accessible-label:self.text; accessible-live-region:AccessibleLiveness.polite;
                         }
-                        HorizontalLayout {
-                            alignment: end; spacing: 8px;
+                        FlexboxLayout {
+                            flex-direction:root.rtl ? row-reverse : row; spacing:8px; height:32px;
+                            Rectangle { horizontal-stretch:1; }
                             Tool { ghost: true; label: root.rtl ? "إلغاء" : "Cancel"; clicked => { root.dialog-open = false; root.error = ""; root.focus-editor(); } }
                             Tool { primary: true; enabled: !root.update-installing; label: root.exporting ? (root.rtl ? "تصدير" : "Export") : (root.rtl ? "حفظ" : "Save"); clicked => { root.write-file(filename.text,root.exporting); } }
                         }

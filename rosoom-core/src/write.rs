@@ -230,7 +230,7 @@ pub fn write_svg_with_options(
 ) -> Result<String> {
     ensure!(page_idx < session.pages().len(), "page index out of bounds");
     let page = &session.shown_page(page_idx);
-    svg_view(page, page.picture_bounds(), options)
+    svg_view(page, page.picture_bounds(), options, None)
 }
 pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2) -> Result<String> {
     write_svg_region_with_options(session, page_idx, region, Default::default())
@@ -242,7 +242,7 @@ pub fn write_svg_region_with_options(
     options: crate::picture::PictureOptions,
 ) -> Result<String> {
     ensure!(page_idx < session.pages().len(), "page index out of bounds");
-    svg_view(&session.shown_page(page_idx), region, options)
+    svg_view(&session.shown_page(page_idx), region, options, None)
 }
 // Readers without the requested family need an explicit fallback, including
 // headless SVG engines that have only the application's bundled faces.
@@ -419,6 +419,7 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
 
 /// A label with lines between its parts, turned around the middle of `around`.
 fn svg_sections(
+    engine: Option<&dyn crate::TextEngine>,
     out: &mut String,
     sections: &crate::sections::Sections,
     angle: f32,
@@ -443,7 +444,7 @@ fn svg_sections(
         )?;
     }
     for text in &sections.texts {
-        svg_label(out, text, 0.)?;
+        portable_label(engine, out, text, 0.)?;
     }
     if sections.clip.is_some() {
         out.push_str("</g>");
@@ -460,10 +461,76 @@ fn svg_description(out: &mut String, description: &str) {
     }
 }
 
+fn portable_label(
+    engine: Option<&dyn crate::TextEngine>,
+    out: &mut String,
+    t: &crate::TextBox,
+    angle: f32,
+) -> Result<()> {
+    use std::fmt::Write;
+    let Some(engine) = engine.filter(|_| {
+        t.text.chars().any(
+            |c| matches!(c, '\u{600}'..='\u{8ff}'|'\u{fb50}'..='\u{fdff}'|'\u{fe70}'..='\u{feff}'),
+        )
+    }) else {
+        return svg_label(out, t, angle);
+    };
+    let (cx, cy) = t.bounds.center();
+    let Box2 { x, y, w, h } = t.clip_box();
+    let id = out.len();
+    write!(out, r#"<g transform="rotate({angle} {cx} {cy})"><title>"#)?;
+    escape_xml_text(&t.text, out);
+    write!(
+        out,
+        r#"</title><defs><clipPath id="glyph{id}"><rect x="{x}" y="{y}" width="{w}" height="{h}"/></clipPath></defs><g clip-path="url(#glyph{id})">"#
+    )?;
+    for item in engine.layout(t)? {
+        if let crate::Item::Shape(shape) = item
+            && let Some(crate::Fill::Solid(color)) = shape.fill
+        {
+            let (ink, alpha) = hex_rgba(color);
+            write!(out, r#"<path fill="{ink}" fill-opacity="{alpha}" d=""#)?;
+            write_svg_path_d(&shape.path, out);
+            out.push_str("\"/>");
+            ensure!(out.len() <= crate::MAX_DOCUMENT_BYTES, "large SVG");
+        }
+    }
+    out.push_str("</g></g>");
+    Ok(())
+}
+
+/// Export a detached page with the same shaped Arabic outlines as the raster renderer.
+pub fn portable_svg(
+    page: &crate::edit::DiagramPage,
+    view: Box2,
+    options: crate::picture::PictureOptions,
+    size: (u32, u32),
+    engine: &dyn crate::TextEngine,
+    diagram: Option<&str>,
+) -> Result<String> {
+    svg_view(
+        page,
+        view,
+        options,
+        Some(Portable {
+            size,
+            engine,
+            diagram,
+        }),
+    )
+}
+
+struct Portable<'a> {
+    size: (u32, u32),
+    engine: &'a dyn crate::TextEngine,
+    diagram: Option<&'a str>,
+}
+
 fn svg_view(
     page: &crate::edit::DiagramPage,
     view: Box2,
     options: crate::picture::PictureOptions,
+    portable: Option<Portable<'_>>,
 ) -> Result<String> {
     ensure!(
         view.w > 0.
@@ -483,11 +550,17 @@ fn svg_view(
         view.h * scale,
     );
     let mut out = String::with_capacity(2048);
+    let engine = portable.as_ref().map(|p| p.engine);
+    let (width, height) = portable
+        .as_ref()
+        .map_or((view.w, view.h), |p| (p.size.0 as f32, p.size.1 as f32));
     out.push_str(&format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <svg xmlns=\"http://www.w3.org/2000/svg\" data-rosoom-export=\"1\" width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\">\n",
-        view.w, view.h, view.x, view.y, view.w, view.h
+         <svg xmlns=\"http://www.w3.org/2000/svg\" data-rosoom-export=\"1\" width=\"{width}\" height=\"{height}\" viewBox=\"{} {} {} {}\"",
+        view.x, view.y, view.w, view.h
     ));
+    optional_attr("content", portable.and_then(|p| p.diagram), &mut out);
+    out.push_str(">\n");
 
     let page = &options.prepare(page);
     svg_description(&mut out, page.description());
@@ -761,16 +834,18 @@ fn svg_view(
                 if !node.label.is_empty() {
                     let (text, angle, subtitle) = node.caption_text(caption, &node.label);
                     match node.sections(&text) {
-                        Some(sections) => svg_sections(&mut out, &sections, angle, text.bounds)?,
-                        None => svg_label(&mut out, &text, angle)?,
+                        Some(sections) => {
+                            svg_sections(engine, &mut out, &sections, angle, text.bounds)?
+                        }
+                        None => portable_label(engine, &mut out, &text, angle)?,
                     }
                     if let Some(sub) = subtitle {
-                        svg_label(&mut out, &sub, 0.)?;
+                        portable_label(engine, &mut out, &sub, 0.)?;
                     }
                 }
             }
             if let Some(service) = node.service_text() {
-                svg_label(&mut out, &service, 0.)?;
+                portable_label(engine, &mut out, &service, 0.)?;
             }
             out.push_str("</g>\n");
             for lines in table_lines.remove(&node.id).into_iter().flatten() {
@@ -802,7 +877,7 @@ fn svg_view(
                 out.push_str("<g><title>");
                 escape_xml_text(&lbl.text, &mut out);
                 out.push_str("</title>");
-                svg_label(&mut out, &lbl, caption.angle)?;
+                portable_label(engine, &mut out, &lbl, caption.angle)?;
                 out.push_str("</g>");
             }
             if description.is_some() {

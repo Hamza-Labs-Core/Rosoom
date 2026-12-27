@@ -99,7 +99,17 @@ pub fn picture_png(
     (w, h): (u32, u32),
     text: &dyn TextEngine,
 ) -> Result<Vec<u8>> {
-    use std::io::Write;
+    png_with_diagram(page, options, view, (w, h), text, None)
+}
+
+pub fn png_with_diagram(
+    page: &DiagramPage,
+    options: PictureOptions,
+    view: Box2,
+    (w, h): (u32, u32),
+    text: &dyn TextEngine,
+    xml: Option<&str>,
+) -> Result<Vec<u8>> {
     ensure!(
         (1..=LONGEST_SIDE).contains(&w) && (1..=LONGEST_SIDE).contains(&h),
         "the picture is too large"
@@ -109,33 +119,122 @@ pub fn picture_png(
     let mut encoder = png::Encoder::new(&mut file, w, h);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
+    if let Some(xml) = xml {
+        encoder.add_text_chunk("mxfile".into(), rosoom_core::picture::png_metadata(xml))?;
+    }
     let description = page.descriptions(view);
     if !description.is_empty() {
         encoder.add_itxt_chunk("Description".into(), description)?;
     }
     let mut writer = encoder.write_header()?;
     let mut rows = writer.stream_writer()?;
-    let strip = (PIXELS / u64::from(w)) as u32;
-    let mut line = Vec::with_capacity(4 * w as usize);
-    for top in (0..h).step_by(strip as usize) {
-        let part = ready.part(page, options, (w, strip.min(h - top)), top, strip < h, text)?;
-        for row in part.pixels().chunks_exact(w as usize) {
-            line.clear();
-            for pixel in row {
-                let c = pixel.demultiply();
-                line.extend([c.red(), c.green(), c.blue(), c.alpha()]);
-            }
-            rows.write_all(&line)?;
-        }
-    }
+    ready.write_rows(page, options, (w, h), text, &mut rows)?;
     rows.finish()?;
     writer.finish()?;
     Ok(file)
+}
+impl Ready {
+    fn write_rows(
+        &self,
+        page: &DiagramPage,
+        options: PictureOptions,
+        (w, h): (u32, u32),
+        text: &dyn TextEngine,
+        rows: &mut impl std::io::Write,
+    ) -> Result<()> {
+        let strip = (PIXELS / u64::from(w)) as u32;
+        let mut line = Vec::with_capacity(4 * w as usize);
+        for top in (0..h).step_by(strip as usize) {
+            let part = self.part(page, options, (w, strip.min(h - top)), top, strip < h, text)?;
+            for row in part.pixels().chunks_exact(w as usize) {
+                line.clear();
+                for pixel in row {
+                    let c = pixel.demultiply();
+                    line.extend([c.red(), c.green(), c.blue(), c.alpha()]);
+                }
+                rows.write_all(&line)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// JPEG and VP8L encoders need a contiguous input, but paint in bounded strips.
+pub fn picture_encoded(
+    page: &DiagramPage,
+    options: PictureOptions,
+    view: Box2,
+    (w, h): (u32, u32),
+    text: &dyn TextEngine,
+    webp: bool,
+) -> Result<Vec<u8>> {
+    ensure!(
+        (1..=LONGEST_SIDE).contains(&w) && (1..=LONGEST_SIDE).contains(&h),
+        "invalid raster"
+    );
+    let ready = Ready::new(page, options, view, w, h)?;
+    let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+    ready.write_rows(page, options, (w, h), text, &mut pixels)?;
+    rosoom_core::picture::encode_picture(&pixels, (w, h), webp)
 }
 #[cfg(all(test, feature = "bundled-fonts"))]
 mod tests {
     use super::*;
     use rosoom_core::{edit::DiagramSession, write::*};
+    #[test]
+    fn editable_png_and_portable_svg() -> Result<()> {
+        let mut session = DiagramSession::new_blank(240., 120.)?;
+        session.add_node(
+            0,
+            rosoom_core::edit::NodeKind::TextBox,
+            Box2::new(10., 10., 200., 60.),
+            "مرحبا %20",
+        )?;
+        session.add_page("two", 100., 80.)?;
+        let xml = write_drawio(&session)?;
+        let xml = xml[xml.find("<mxfile").unwrap()..].trim();
+        let page = &session.pages()[0];
+        let view = page.picture_bounds();
+        let png = png_with_diagram(
+            page,
+            Default::default(),
+            view,
+            (240, 120),
+            &LocalText,
+            Some(xml),
+        )?;
+        let reader = png::Decoder::new(std::io::Cursor::new(&png)).read_info()?;
+        let text = &reader.info().uncompressed_latin1_text[0];
+        assert_eq!(text.keyword, "mxfile");
+        assert!(text.text.starts_with("%3Cmxfile"));
+        let svg = portable_svg(
+            page,
+            view,
+            Default::default(),
+            (240, 120),
+            &LocalText,
+            Some(xml),
+        )?;
+        assert!(svg.contains("content=\"&lt;mxfile"));
+        let doc = roxmltree::Document::parse(&svg)?;
+        assert_eq!(doc.root_element().attribute("content"), Some(xml));
+        assert!(doc.descendants().any(|n| n.has_tag_name("path")
+            && n.ancestors().any(|g| {
+                g.attribute("clip-path")
+                    .is_some_and(|v| v.starts_with("url(#glyph"))
+            })));
+        assert!(!svg.contains("<text "));
+        for bytes in [png.as_slice(), svg.as_bytes()] {
+            let mut reopened = DiagramSession::from_drawio(bytes)?;
+            assert_eq!(reopened.pages().len(), 2);
+            let node = &reopened.pages()[0].nodes[0];
+            assert_eq!(node.label, "مرحبا %20");
+            reopened.set_node_label(0, node.id, "edited", None)?;
+            assert!(write_drawio(&reopened)?.contains("edited"));
+        }
+        Ok(())
+    }
+
     #[test]
     fn unicode_description_in_png_and_pdf() -> Result<()> {
         use rosoom_core::edit::{CellData, DataChange};
