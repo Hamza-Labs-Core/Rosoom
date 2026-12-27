@@ -3520,6 +3520,22 @@ fn editor_internal(
     }
     templates::wire(&ui, state.clone());
     shape_window::wire(&ui);
+    bind!(on_replace_shape, |s, w, key| s
+        .session
+        .change_shape(s.page, &s.cursor.nodes, &key)
+        .map(|count| {
+            w.set_route_status(
+                match (w.get_rtl(), count) {
+                    (false, 0) => "No shapes changed",
+                    (false, 1) => "Shape changed",
+                    (false, _) => "Shapes changed",
+                    (true, 0) => "لم يتغير أي شكل",
+                    (true, 1) => "تم تغيير الشكل",
+                    (true, _) => "تم تغيير الأشكال",
+                }
+                .into(),
+            );
+        }));
     bind!(on_place_shape, |s, w, key, drag, x, y| s.place_shape(
         &w,
         &key,

@@ -1118,6 +1118,7 @@ component ShapeText inherits Rectangle {
 }
 
 component ShapeShelf inherits Rectangle {
+    in property <bool> replacing;
     in property <[ShapeTile]> rows;
     in property <[CloudGroup]> groups;
     in property <int> total;
@@ -1145,7 +1146,7 @@ component ShapeShelf inherits Rectangle {
             enabled:root.enabled; x:8px; width:parent.width - 16px;
             color:Tokens.ink; font-size:13px; vertical-alignment:center;
             text <=> root.query; horizontal-alignment:Tokens.rtl ? right : left;
-            accessible-label:Tokens.rtl ? "البحث في الأشكال" : "Search shapes";
+            accessible-label:root.replacing ? (Tokens.rtl ? "البحث عن شكل بديل" : "Search replacement shapes") : Tokens.rtl ? "البحث في الأشكال" : "Search shapes";
             accessible-description:root.current >= 0 && root.current < root.rows.length ? root.rows[root.current].label : "";
             edited => {root.current = -1;grid.content-y=0px;root.search(self.text);}
             changed has-focus => {root.focused(self.has-focus);}
@@ -1192,7 +1193,7 @@ component ShapeShelf inherits Rectangle {
                 }
             }
             hit := DragSource {
-                enabled:root.enabled; can-drag:true;
+                enabled:root.enabled; can-drag:!root.replacing;
                 tapped => {root.insert(row.key);}
                 drag(step,x,y) => {root.drag(row.key,step,x,y);}
             }
@@ -2283,6 +2284,18 @@ export component EditorWindow inherits Window {
         + (root.page-tab ? "p" : "") + (root.view-only ? "v" : "") + (root.update-installing ? "u" : "") + (root.takes-files() ? "" : "q") + (root.window-active ? "" : "w");
     changed carry-ground => { root.end-carry(); }
     in-out property <bool> library-open;
+    out property <bool> replacing-shape;
+    callback replace-shape(string);
+    public function change-picker() {
+        if root.view-only || root.update-installing || !root.selection.node {return;}
+        root.full-screen=false;
+        root.rail-open=true;
+        root.shape-query="";
+        root.route-status="";
+        root.replacing-shape=true;
+        root.show-library(true);
+    }
+    changed cloud-open => {if !root.cloud-open {root.replacing-shape=false;}}
     in-out property <string> shape-query;
     in property <[ShapeTile]> shape-tiles;
     in property <[CloudGroup]> shape-groups;
@@ -2343,6 +2356,7 @@ export component EditorWindow inherits Window {
     callback set-action(int);
     callback cancel-set();
     function close-cloud() {
+        root.replacing-shape=false;
         root.cancel-set();
         if root.provider < 0 {
             root.books-open=false;root.cloud-open = false;root.end-carry();root.library-open=false;root.has-cloud-focus=false;
@@ -2560,6 +2574,7 @@ export component EditorWindow inherits Window {
         { id: 77, ar: "قلب عمودي", en: "Flip vertically", keys: "Ctrl+J" },
         { id: 78, ar: "تدوير إلى اليسار", en: "Turn left", keys: "Ctrl+L" },
         { id: 79, ar: "تدوير إلى اليمين", en: "Turn right", keys: "Ctrl+R" },
+        { id: 155, ar: "تغيير الشكل", en: "Change shape", keys: "Shift+F7" },
         { id: 15, ar: "إدراج مستطيل", en: "Insert rectangle", keys: "R" },
         { id: 16, ar: "إدراج مستطيل مستدير", en: "Insert rounded rectangle", keys: "" },
         { id: 17, ar: "إدراج شكل بيضاوي", en: "Insert ellipse", keys: "O" },
@@ -2738,6 +2753,7 @@ export component EditorWindow inherits Window {
         else if id == 106 { root.grow(root.rtl ? Nav.left : Nav.right,false); }
         else if id == 152 { root.command(Command.reroute); }
         else if id == 153 { root.command(Command.next-start); }
+        else if id == 155 { root.change-picker(); }
         else if id == 154 { root.command(Command.next-end); }
         else if id == 62 { root.command(Command.select-lines); }
         else if id == 63 { root.insert-picture(); }
@@ -3226,6 +3242,10 @@ export component EditorWindow inherits Window {
                                 if !e.repeat { root.full-screen = !root.full-screen; }
                                 return accept;
                             }
+                            if e.text == Key.F7 && e.modifiers.shift && !e.modifiers.alt {
+                                if !e.repeat {root.change-picker();}
+                                return accept;
+                            }
                             if e.text == Key.F7 {
                                 if !e.repeat { root.toggle-map(); }
                                 return accept;
@@ -3596,8 +3616,12 @@ export component EditorWindow inherits Window {
                             }
                             if root.cloud-open: Rectangle {
                                 x:12px; width:parent.width - 24px;
+                                if root.replacing-shape: Caption {
+                                    y:10px; height:32px; x:root.rtl ? 32px : 0px; width:parent.width - 32px;
+                                    text:root.rtl ? "تغيير الشكل" : "Change shape";
+                                }
                                 for tab-name[i] in [root.rtl ? "الأشكال" : "Shapes",root.rtl ? "السحابة" : "Cloud",root.rtl ? "مكتباتي" : "My libraries"]: Tool {
-                                    y:10px;x:(root.rtl ? 32px : 0px) + (root.rtl ? 2 - i : i)*88px;width:86px;tab:true;active:root.books-open ? i==2 : (i==0)==root.library-open && i!=2;
+                                    visible:!root.replacing-shape; y:10px;x:(root.rtl ? 32px : 0px) + (root.rtl ? 2 - i : i)*88px;width:86px;tab:true;active:root.books-open ? i==2 : (i==0)==root.library-open && i!=2;
                                     label:tab-name;clicked => {if i==2 {root.show-books();} else {root.show-library(i==0);}}
                                     if self.active: Rectangle {height:2px;y:parent.height - 2px;background:Tokens.accent;}
                                 }
@@ -3744,11 +3768,16 @@ export component EditorWindow inherits Window {
                                 }
                                 if root.library-open && !root.books-open: ShapeShelf {
                                     y:50px; height:parent.height - self.y;
-                                    query <=> root.shape-query; rows:root.shape-tiles; groups:root.shape-groups; total:root.shape-height;
+                                    replacing:root.replacing-shape; query <=> root.shape-query; rows:root.shape-tiles; groups:root.shape-groups; total:root.shape-height;
                                     enabled:!root.update-installing;
                                     search(text) => {root.search-shapes(text);}
                                     focused(value) => {root.has-cloud-focus=value;}
-                                    insert(key) => {root.place-shape(key,false,0,0);}
+                                    insert(key) => {
+                                        if root.replacing-shape {
+                                            root.replace-shape(key);
+                                            root.close-cloud();
+                                        } else {root.place-shape(key,false,0,0);}
+                                    }
                                     drag(key,step,x,y) => {root.drag-in({from:DragFrom.shape,key:key},step,x,y);}
                                 }
                                 if !root.library-open: Rectangle {
