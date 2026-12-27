@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="LANG"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-OqgTsVbPU09RX9+UHnfLnOPM+QpOvKUr+jOzV1BKwl0='">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rosoom · رسوم</title>
+<style>
+*{box-sizing:border-box}body{margin:0;height:100dvh;display:flex;flex-direction:column;background:#eef2f6;color:#182941;font:15px system-ui}
+header,nav,aside,label{display:flex;align-items:center;gap:.5rem}header,nav,aside{background:white;padding:.6rem;border-bottom:1px solid #cad5de}
+header,aside{flex-wrap:wrap}nav,aside{overflow:auto;max-height:22vh}label,button{white-space:nowrap}
+button,input{border:1px solid #aebbc9;border-radius:6px;background:white;padding:.4rem .7rem;color:inherit;font:inherit}
+button,label,[role=link]{cursor:pointer}button:hover,button[aria-current=true]{background:#164a76;color:white}
+:focus-visible{outline:3px solid #0783bc}main{flex:1;min-height:0;overflow:hidden;position:relative;touch-action:none;cursor:grab;direction:ltr}
+main:active{cursor:grabbing}svg{position:absolute;top:0;left:0;transform-origin:0 0;background:white;box-shadow:0 2px 12px #21375622}
+.hit{outline:4px solid #e56800;outline-offset:3px;filter:drop-shadow(0 0 4px gold)}
+footer{background:white;padding:.5rem;max-height:15vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+</style></head><body>
+<header><strong>Rosoom</strong><button id="less">−</button><output id="percent"></output><button id="more">+</button>
+<button id="fit"></button><button id="actual">100%</button><input type="search" id="query" dir="auto">
+<button id="prev">↑</button><button id="next">↓</button><output id="count"></output><button id="lang"></button></header>
+<nav></nav><aside></aside><main tabindex="0"></main><footer aria-live="polite"></footer>
+<script>
+"use strict";
+addEventListener("DOMContentLoaded",()=>{
+ const $=q=>document.querySelector(q), stage=$("main"),query=$("#query"), info=$("footer");
+ const pages=Array.from(document.querySelectorAll("[data-page]"),el=>{
+   const p=JSON.parse(el.dataset.page);
+   el.remove();
+   p.off=new Set(p.hidden);
+   p.tags=new Set();
+   for(const c of Object.values(p.cells)){
+     const data=new Map(c.data||[]);
+     c.tags=(data.get("tags")||"").split(/\s+/).filter(Boolean);
+     c.tags.forEach(t=>p.tags.add(t));
+     c.hint=[c.label,...Array.from(data,([k,v])=>k+" · "+v)].filter(Boolean).join("\n");
+     try{
+       const url=new URL(data.get("link"));
+       if(["https:","http:","mailto:"].includes(url.protocol)) c.url=url.href;
+     }catch{}
+   }
+   return p;
+ });
+ let ar=document.documentElement.lang==="ar", index=0,svg,scale=1,x=0,y=0,drag,match=-1,results=[];
+ const tr=(en,arabic)=>ar?arabic:en;
+ function paint(){
+   svg.style.transform="translate("+x+"px,"+y+"px) scale("+scale+")";
+   $("#percent").textContent=Math.round(scale*100)+"%";
+ }
+ function fit(){
+   scale=Math.min(stage.clientWidth/svg.width.baseVal.value,stage.clientHeight/svg.height.baseVal.value)*.94;
+   x=(stage.clientWidth-svg.width.baseVal.value*scale)/2;
+   y=(stage.clientHeight-svg.height.baseVal.value*scale)/2;
+   paint();
+ }
+ function zoom(z,a=stage.clientWidth/2,b=stage.clientHeight/2){
+   z=Math.min(64,Math.max(.00001,z));
+   x=a-(a-x)*z/scale;y=b-(b-y)*z/scale;scale=z;paint();
+ }
+ function visible(){
+   const p=pages[index], memo=new Map();
+   function shown(id,depth=0){
+     if(memo.has(id))return memo.get(id);
+     const c=p.cells[id];
+     if(!c)return true;
+     if(depth>65)return false;
+     memo.set(id,false);
+     const ok=!p.layers[c.layer][1]&&!c.tags.some(t=>p.off.has(t))&&c.deps.every(d=>shown(d,depth+1));
+     memo.set(id,ok);return ok;
+   }
+   for(const g of svg.querySelectorAll("[data-cell]"))g.style.display=shown(g.dataset.cell)?"":"none";
+ }
+ function controls(){
+   const p=pages[index],bar=$("aside");
+   bar.replaceChildren();
+   function check(text,on,change){
+     const label=document.createElement("label"),input=document.createElement("input");
+     input.type="checkbox";input.checked=on;input.onchange=()=>{change(input.checked);visible();};
+     label.append(input,text);bar.append(label);
+   }
+   bar.append(tr("Layers","الطبقات"));
+   p.layers.forEach((l,i)=>check(l[0]||String(i+1),!l[1],on=>l[1]=!on));
+   if(p.tags.size)bar.append(tr("Tags","الوسوم"));
+   for(const tag of p.tags)check(tag,!p.off.has(tag),on=>on?p.off.delete(tag):p.off.add(tag));
+   visible();
+ }
+ function show(i){
+   index=i;info.textContent="";
+   const p=pages[i];
+   for(const [j,b] of Array.from($("nav").children).entries())b.setAttribute("aria-current",String(i===j));
+   svg=document.importNode(new DOMParser().parseFromString(p.svg,"image/svg+xml").documentElement,true);
+   if(p.paper)svg.style.backgroundColor="rgb("+p.paper.slice(0,3).join(",")+")";
+   stage.replaceChildren(svg);
+   for(const g of svg.querySelectorAll("[data-cell]")){
+     const c=p.cells[g.dataset.cell];
+     const title=document.createElementNS(svg.namespaceURI,"title");
+     title.textContent=c.hint;g.prepend(title);
+     g.setAttribute("aria-label",c.hint);
+     if(c.hint)g.setAttribute("tabindex","0");
+     g.onpointerenter=()=>info.textContent=c.hint;
+     g.onfocus=()=>{
+       info.textContent=c.hint;
+       const r=g.getBoundingClientRect(),s=stage.getBoundingClientRect();
+       if(r.left<s.left||r.right>s.right||r.top<s.top||r.bottom>s.bottom){
+         x+=s.left+s.width/2-r.left-r.width/2;y+=s.top+s.height/2-r.top-r.height/2;paint();
+       }
+     };
+     if(c.url){
+       g.setAttribute("role","link");
+       g.onclick=()=>window.open(c.url,"_blank","noopener,noreferrer");
+       g.onkeydown=e=>{if(e.key==="Enter")g.onclick();};
+     }
+   }
+   controls();fit();
+ }
+ function search(step){
+   const q=query.value.trim().toLocaleLowerCase();
+   svg.querySelectorAll(".hit").forEach(g=>g.classList.remove("hit"));
+   if(!step){
+     results=[];match=-1;
+     if(q)pages.forEach((p,i)=>{
+       for(const [id,c] of Object.entries(p.cells))if(c.hint.toLocaleLowerCase().includes(q))results.push([i,id]);
+     });
+   }
+   if(!results.length){$("#count").textContent=q?"0":"";return;}
+   match=(match+(step||1)+results.length)%results.length;
+   const [i,id]=results[match],p=pages[i],seen=new Set();
+   function reveal(k){
+     if(seen.has(k)||!p.cells[k])return;
+     seen.add(k);
+     const c=p.cells[k];p.layers[c.layer][1]=false;c.tags.forEach(t=>p.off.delete(t));c.deps.forEach(reveal);
+   }
+   reveal(id);
+   if(index!==i)show(i);else controls();
+   $("#count").textContent=(match+1)+" / "+results.length;
+   info.textContent=p.cells[id].hint;
+   const g=svg.querySelector('[data-cell="'+id+'"]');
+   if(!g)return;
+   g.classList.add("hit");
+   const r=g.getBoundingClientRect(),s=stage.getBoundingClientRect();
+   x+=s.left+s.width/2-r.left-r.width/2;y+=s.top+s.height/2-r.top-r.height/2;paint();
+ }
+ function language(){
+   document.documentElement.lang=ar?"ar":"en";document.documentElement.dir=ar?"rtl":"ltr";
+   $("#lang").textContent=tr("العربية","English");$("#fit").textContent=tr("Fit","احتواء");
+   query.placeholder=tr("Search all pages","بحث في كل الصفحات");query.setAttribute("aria-label",query.placeholder);
+   $("#more").setAttribute("aria-label",tr("Zoom in","تكبير"));$("#less").setAttribute("aria-label",tr("Zoom out","تصغير"));
+   $("#next").setAttribute("aria-label",tr("Next match","النتيجة التالية"));$("#prev").setAttribute("aria-label",tr("Previous match","النتيجة السابقة"));
+   stage.setAttribute("aria-label",tr("Diagram · Arrow keys to pan","الرسم · الأسهم للتحريك"));
+   $("nav").setAttribute("aria-label",tr("Pages","الصفحات"));
+ }
+ pages.forEach((p,i)=>{
+   const b=document.createElement("button");b.textContent=p.name||String(i+1);b.dir="auto";b.onclick=()=>show(i);$("nav").append(b);
+ });
+ $("#lang").onclick=()=>{ar=!ar;language();controls();};
+ $("#more").onclick=()=>zoom(scale*1.25);$("#less").onclick=()=>zoom(scale/1.25);
+ $("#fit").onclick=fit;$("#actual").onclick=()=>zoom(1);
+ $("#prev").onclick=()=>search(-1);$("#next").onclick=()=>search(1);
+ query.oninput=()=>search(0);query.onkeydown=e=>{if(e.key==="Enter")search(e.shiftKey?-1:1);};
+ stage.onwheel=e=>{
+   e.preventDefault();const r=stage.getBoundingClientRect();
+   zoom(scale*Math.exp(-e.deltaY*.002),e.clientX-r.left,e.clientY-r.top);
+ };
+ stage.onpointerdown=e=>{
+   if(e.target.closest("[role=link]"))return;
+   stage.focus();stage.setPointerCapture(e.pointerId);drag=[e.clientX-x,e.clientY-y];
+ };
+ stage.onpointermove=e=>{if(drag){x=e.clientX-drag[0];y=e.clientY-drag[1];paint();}};
+ stage.onlostpointercapture=()=>drag=null;
+ document.onkeydown=e=>{
+   if((e.ctrlKey||e.metaKey)&&e.key==="f"){e.preventDefault();query.select();query.focus();return;}
+   if(e.target===query||e.ctrlKey||e.altKey||e.metaKey)return;
+   switch(e.key){
+     case "+":case "=":zoom(scale*1.25);break;
+     case "-":zoom(scale/1.25);break;
+     case "0":fit();break;
+     case "1":zoom(1);break;
+     case "ArrowLeft":x+=40;break;case "ArrowRight":x-=40;break;
+     case "ArrowUp":y+=40;break;case "ArrowDown":y-=40;break;
+     default:return;
+   }
+   e.preventDefault();paint();
+ };
+ language();show(0);window.onresize=fit;
+});
+</script>

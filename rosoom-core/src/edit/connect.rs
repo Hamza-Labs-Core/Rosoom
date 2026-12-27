@@ -1064,6 +1064,7 @@ impl DiagramPage {
             .map(|(id, _)| id)
             .collect();
         let small = DiagramPage {
+            hidden_tags: Default::default(),
             origin: Default::default(),
             background: None,
             paper: Default::default(),

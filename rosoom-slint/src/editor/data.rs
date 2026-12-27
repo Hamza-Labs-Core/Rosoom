@@ -374,6 +374,98 @@ impl Editor {
     }
 }
 
+impl Editor {
+    pub(super) fn tag_action(&mut self, ui: &EditorWindow, op: i32, tag: &str) -> Result<()> {
+        let ids = || {
+            self.cursor
+                .nodes
+                .iter()
+                .copied()
+                .chain(self.chosen())
+                .collect::<Vec<_>>()
+        };
+        match op {
+            1 | 2 => {
+                let selected = ids();
+                self.session
+                    .assign_tag(self.page, &selected, tag, op == 1)?;
+            }
+            3 | 4 => {
+                self.session.filter_tag(self.page, tag, op == 3)?;
+                self.cursor = Cursor::default();
+            }
+            5 | 6 => {
+                let before = ids();
+                let found: std::collections::HashSet<_> = self
+                    .active()
+                    .tagged_cells()
+                    .filter(|(_, s)| s.split_whitespace().any(|t| t == tag))
+                    .map(|(id, _)| id)
+                    .collect();
+                if op == 5 {
+                    self.cursor = Cursor {
+                        nodes: self
+                            .active()
+                            .selectable()
+                            .into_iter()
+                            .filter(|id| found.contains(id))
+                            .collect(),
+                        ..Default::default()
+                    };
+                } else {
+                    let lines = self.active().open_lines();
+                    self.choose(lines.into_iter().filter(|id| found.contains(id)));
+                }
+                let after = self
+                    .cursor
+                    .nodes
+                    .iter()
+                    .copied()
+                    .chain(self.chosen())
+                    .collect();
+                self.session.record_tag_selection(self.page, before, after);
+            }
+            _ => {}
+        }
+        let selected: std::collections::HashSet<_> = self
+            .cursor
+            .nodes
+            .iter()
+            .copied()
+            .chain(self.chosen())
+            .collect();
+        ui.set_tag_selection(!selected.is_empty());
+        let page = self.active();
+        let mut rows = std::collections::BTreeMap::<&str, bool>::new();
+        for (index, source) in self.session.pages().iter().enumerate() {
+            for (id, s) in source.tagged_cells() {
+                for name in s.split_whitespace() {
+                    *rows.entry(name).or_default() |= index == self.page && selected.contains(&id);
+                }
+            }
+        }
+        for name in page.hidden_tags() {
+            rows.entry(name).or_default();
+        }
+        ui.set_tag_rows(model(rows.into_iter().map(|(name, on)| {
+            let status = match (ui.get_rtl(), on, page.hidden_tags().contains(name)) {
+                (true, true, true) => "محدد · مخفي",
+                (true, true, false) => "محدد",
+                (true, false, true) => "مخفي",
+                (false, true, true) => "Selected · Hidden",
+                (false, true, false) => "Selected",
+                (false, false, true) => "Hidden",
+                _ => "",
+            };
+            DataRow {
+                name: name.into(),
+                value: status.into(),
+            }
+        })));
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
