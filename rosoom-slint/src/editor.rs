@@ -2838,6 +2838,7 @@ fn editor_internal(
     crate::shared::install(&ui);
     ui.set_kubernetes_license(include_str!("../../packaging/KUBERNETES-LICENSE.txt").into());
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+    style::wire_colours(&ui);
     ui.on_copy_version(|| clipboard::copy_version().is_ok());
     ui.global::<TextOps>()
         .on_splice_preedit(|base, preedit, anchor, cursor| {
@@ -3471,14 +3472,17 @@ fn editor_internal(
             };
             let next = format!("{raw};{patch}");
             match editor.apply_style(&w, &next) {
-                Ok(()) => w.set_visual_notice(
-                    if w.get_rtl() {
-                        format!("طُبّق النمط {name}")
-                    } else {
-                        format!("Applied {name}")
-                    }
-                    .into(),
-                ),
+                Ok(()) => {
+                    style::remember_colour(&w, &patch);
+                    w.set_visual_notice(
+                        if w.get_rtl() {
+                            format!("طُبّق النمط {name}")
+                        } else {
+                            format!("Applied {name}")
+                        }
+                        .into(),
+                    );
+                }
                 Err(problem) => w.set_error(problem.into()),
             }
         });

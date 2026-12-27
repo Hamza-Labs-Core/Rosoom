@@ -5121,7 +5121,7 @@ pub use route::{Grip, RouteKind, forget_routes};
 pub(crate) use state::unlocked;
 pub use state::{CellState, Fold, FoldSign};
 pub use style::{BadStyle, Cell, CellStyle, Unworn, Worn};
-pub(crate) use style::{SHARES, split_opacity};
+pub(crate) use style::{SHARES, matching_opacity, split_opacity};
 pub use table::{TableEdit, TablePart, TableText, new_table_size};
 pub use typeface::{Lettering, Retype, Typeface};
 pub use writing::{LabelRows, Spot};

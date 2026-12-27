@@ -365,6 +365,19 @@ impl std::fmt::Display for LongStyle {
 }
 impl std::error::Error for LongStyle {}
 
+/// Reuse the source factors only while they still describe the actual paint.
+/// Direct edits to an RGBA channel can supersede a previously imported factor.
+pub(crate) fn matching_opacity(raw: &str, fill: Option<Color>, stroke: Color) -> bool {
+    let Some(whole) = style_value(raw, "opacity") else {
+        return false;
+    };
+    let matches = |key, c: Color| {
+        drawio::paint_percent(Some(whole), style_value(raw, key))
+            .is_some_and(|p| (p / 100. * 255.).round() as u8 == c[3])
+    };
+    fill.is_none_or(|c| matches("fillOpacity", c)) && matches("strokeOpacity", stroke)
+}
+
 /// Say the opacity of each part, and not of the whole as well: draw.io
 /// multiplies the two. What the new style leaves out is as in the old one.
 pub(crate) fn split_opacity(style: &mut String, from: &str) {
@@ -520,7 +533,9 @@ impl DiagramNode {
             self.stroke_width = n.stroke_width;
             copy_keys(&mut style, theirs, PAINT);
             // The colors have it.
-            set_style(&mut style, "opacity", None);
+            for key in ["opacity", "fillOpacity", "strokeOpacity"] {
+                set_style(&mut style, key, None);
+            }
             if corners && crate::shapes::key(&style) == crate::shapes::key(theirs) {
                 copy_keys(&mut style, theirs, ["rounded", "arcSize"]);
                 self.radius = n.radius;
@@ -645,6 +660,51 @@ impl DiagramEdge {
 }
 
 impl DiagramPage {
+    /// Canvas, fill, stroke and independent label percentages for the inspector.
+    pub fn paint_opacities(&self, cell: Cell) -> [f32; 4] {
+        let (raw, fill, stroke, label) = match cell {
+            Cell::Shape(id) => {
+                let Some(n) = self.nodes.iter().find(|n| n.id == id) else {
+                    return [100.; 4];
+                };
+                (
+                    n.source_style.has_opacity().then_some(&*n.source_style),
+                    n.fill,
+                    n.stroke,
+                    n.text_color,
+                )
+            }
+            Cell::Line(id) => {
+                let Some(e) = self.edges.iter().find(|e| e.id == id) else {
+                    return [100.; 4];
+                };
+                (
+                    e.extra.as_deref(),
+                    None,
+                    e.stroke.color,
+                    e.label_color.unwrap_or([255; 4]),
+                )
+            }
+        };
+        let percent = |c: Color| (f32::from(c[3]) / 2.55).round();
+        if let Some(raw) = raw.filter(|raw| matching_opacity(raw, fill, stroke)) {
+            let part = |key| drawio::paint_percent(None, style_value(raw, key)).unwrap_or(100.);
+            [
+                part("opacity"),
+                part("fillOpacity"),
+                part("strokeOpacity"),
+                percent(label),
+            ]
+        } else {
+            [
+                100.,
+                fill.map_or(100., percent),
+                percent(stroke),
+                percent(label),
+            ]
+        }
+    }
+
     /// Inspect a paint key without serializing the page on every pointer move.
     pub fn effect(&self, cell: Cell, key: &str) -> Option<&str> {
         let raw: &str = match cell {
@@ -843,17 +903,8 @@ fn written(page: &DiagramPage, role: &str) -> Result<String> {
     let mut cells = doc.descendants();
     let cell = cells.find(|n| n.attribute(role) == Some("1"));
     let style = cell.and_then(|n| n.attribute("style")).context("cell")?;
-    let mut text = tidy(style);
-    // Only fill and stroke share the canvas opacity.
-    let [fill, stroke, label] = SHARES.map(|key| style_value(&text, key));
-    if fill.is_some() && fill == stroke && matches!(label, None | Some("100")) {
-        let whole = fill.map(str::to_owned);
-        for key in SHARES {
-            set_style(&mut text, key, None);
-        }
-        set_style(&mut text, "opacity", whole.as_deref());
-    }
-    Ok(text)
+    // Equal fill and stroke values can still be independent slider settings.
+    Ok(tidy(style))
 }
 
 /// A style without spaces around its parts, and with each key once: the last

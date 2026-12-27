@@ -45,17 +45,14 @@ pub(crate) fn contrast(ink: Color, paper: Color) -> f64 {
     a.max(b) / a.min(b)
 }
 
-fn legible(mut c: Color, papers: [Color; 2]) -> Color {
-    if c[3] == 0 || papers.iter().all(|&p| contrast(c, p) >= 3.) {
+fn legible(c: Color, papers: [Color; 2]) -> Color {
+    // A deliberately translucent stroke or label must keep its coverage.
+    if c[3] < 255 || papers.iter().all(|&p| contrast(c, p) >= 3.) {
         return c;
     }
     let [a, b] = papers.map(luminance);
     let low = 3. * (a.min(b) + 0.05) - 0.05;
     let high = (a.max(b) + 0.05) / 3. - 0.05;
-    c[3] = 255;
-    if papers.iter().all(|&p| contrast(c, p) >= 3.) {
-        return c;
-    }
     // In single-paper mode there is no interval between two backgrounds.
     // Pick the nearest accessible luminance on either side of that paper.
     let target = if low >= high {
@@ -176,7 +173,7 @@ fn crossings(
 }
 fn edge_ink(source: Color, papers: [Color; 2], surfaces: &[Color]) -> Color {
     let mut best = legible(source, papers);
-    if source[3] == 0 || surfaces.len() <= 2 {
+    if source[3] < 255 || surfaces.len() <= 2 {
         return best;
     }
     let score = |c| {
@@ -285,7 +282,14 @@ impl PictureOptions {
                     bg = bg.map(|p| over(fill, p));
                 }
                 if !(own.is_some() && page.nodes[i].plain_ink()) {
-                    n.text_color = legible(n.text_color, bg);
+                    // On a known dark surface, black lettering can still switch
+                    // to white without increasing the user's chosen opacity.
+                    n.text_color = match n.text_color {
+                        ink @ [0, 0, 0, 1..=254] if bg[0] == bg[1] => {
+                            crate::plain_ink::ink_on(ink, bg[0])
+                        }
+                        ink => legible(ink, bg),
+                    };
                 }
                 if let Some(html) = n
                     .html_label
@@ -612,6 +616,37 @@ mod tests {
     }
 
     #[test]
+    fn translucent_custom_ink_survives_picture_preparation() -> anyhow::Result<()> {
+        let mut s = DiagramSession::new_blank(300., 200.)?;
+        let id = s.add_node(0, NodeKind::TextBox, Box2::new(10., 10., 90., 40.), "label")?;
+        let cell = crate::edit::Cell::Shape(id);
+        for (hex, percent, expected) in [
+            ("#112233", 35, [17, 34, 51, 89]),
+            ("#000000", 0, [0; 4]),
+            ("#000000", 35, [0, 0, 0, 89]),
+        ] {
+            let style = s.pages()[0].style_text(cell).unwrap();
+            s.set_style_text(
+                0,
+                cell,
+                &format!("{style};fontColor={hex};textOpacity={percent};"),
+            )?;
+            let page = &s.pages()[0];
+            for target in [Background::Any, Background::Light, Background::Dark] {
+                let shown = PictureOptions { target }.prepare(page).nodes[0].text_color;
+                if target == Background::Dark && expected == [0, 0, 0, 89] {
+                    assert_eq!(shown, [255, 255, 255, 89]);
+                    assert!(contrast(shown, GRAPHITE) >= 3.);
+                } else {
+                    assert_eq!(shown, expected, "{target:?}");
+                }
+            }
+            assert_eq!(page.nodes[0].text_color, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn crop_and_composite() -> anyhow::Result<()> {
         let mut s = DiagramSession::new_blank(800., 600.)?;
         s.add_node(
@@ -628,11 +663,15 @@ mod tests {
         p.background = Some("#1b1e25".into());
         let ink = PictureOptions::default().prepare(&p).nodes[0].text_color;
         assert!(contrast(ink, GRAPHITE) >= 3.);
+        assert_eq!(ink[3], 90);
+        assert_eq!(p.nodes[0].text_color, [0, 0, 0, 90]);
         p.background = None;
         let opts = PictureOptions {
             target: Background::Dark,
         };
-        assert!(contrast(opts.prepare(&p).nodes[0].text_color, GRAPHITE) >= 3.);
+        let shown = opts.prepare(&p).nodes[0].text_color;
+        assert!(contrast(shown, GRAPHITE) >= 3.);
+        assert_eq!(shown[3], 90);
         for input in [
             include_bytes!("../../docs/orders-en.drawio").as_slice(),
             include_bytes!("../../docs/orders-ar.drawio").as_slice(),

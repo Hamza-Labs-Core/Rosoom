@@ -524,7 +524,12 @@ fn a_copy_in_another_drawing_has_its_opacity_once() {
     for label in ["half", "picture"] {
         let style = saved(&to, label);
         assert!(said_once(&style), "{style}");
-        assert!(style.contains("fillOpacity=50;"), "{style}");
+        let expected = if label == "picture" {
+            "fillOpacity=50;"
+        } else {
+            "opacity=50;"
+        };
+        assert!(style.contains(expected), "{style}");
     }
 }
 
@@ -1086,4 +1091,78 @@ fn change_selected_text_box_replaces_the_outline_and_keeps_rich_text() {
         assert!(s.undo());
         assert_eq!(shape(&s, "Words"), &old);
     }
+}
+
+#[test]
+fn paint_factors_survive_colour_changes_save_and_undo() {
+    for label in ["Red", "Thick"] {
+        let mut s = session();
+        let original = text(&s, label);
+        let is_shape = label == "Red";
+        let extra = if is_shape {
+            "fillColor=#078AC3;fillOpacity=37;gradientColor=#901CAB;"
+        } else {
+            ""
+        };
+        let patch = format!(
+            "{original};{extra}opacity=43;strokeOpacity=61;textOpacity=29;strokeColor=#102030;fontColor=#405060;"
+        );
+        assert!(set_text(&mut s, label, &patch).unwrap());
+        assert!(s.undo());
+        assert_eq!(text(&s, label), original);
+        assert!(s.redo());
+        let before = text(&s, label);
+        assert!(set_text(&mut s, label, &format!("{before};strokeColor=#AABBCC;")).unwrap());
+        let style = saved(&s, label);
+        for key in ["opacity=43", "strokeOpacity=61", "textOpacity=29"] {
+            assert_eq!(style.split(';').filter(|v| *v == key).count(), 1, "{style}");
+        }
+        let xml = write_drawio(&s).unwrap();
+        let again = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        for doc in [&s, &again] {
+            let prepared = rosoom_core::picture::PictureOptions::default().prepare(&doc.pages()[0]);
+            if is_shape {
+                let n = prepared.nodes.iter().find(|n| n.label == label).unwrap();
+                assert_eq!(n.stroke[3], 67);
+                assert_eq!(n.text_color[3], 74);
+            } else {
+                let e = prepared.edges.iter().find(|e| e.label == label).unwrap();
+                assert_eq!(e.stroke.color[3], 67);
+                assert_eq!(e.label_color.unwrap()[3], 74);
+            }
+            let value = doc.pages()[0].paint_opacities(cell(doc, label));
+            assert_eq!(value, [43., if is_shape { 37. } else { 100. }, 61., 29.]);
+            let (stroke, ink) = if is_shape {
+                let n = shape(doc, label);
+                assert_eq!(n.fill, Some([7, 138, 195, 41]));
+                assert!(text(doc, label).contains("gradientColor=#901CAB"));
+                (n.stroke, n.text_color)
+            } else {
+                let e = line(doc, label);
+                (e.stroke.color, e.label_color.unwrap())
+            };
+            assert_eq!(stroke, [170, 187, 204, 67]);
+            assert_eq!(ink, [64, 80, 96, 74]);
+        }
+    }
+}
+
+#[test]
+fn locked_cells_and_layers_refuse_paint_without_history() {
+    let mut s = session();
+    for label in ["Fixed", "Red", "Thick"] {
+        if label == "Red" {
+            let mut layer = s.pages()[0].layers[0].clone();
+            layer.locked = true;
+            s.change_layer(0, 0, layer).unwrap();
+        }
+        let before = text(&s, label);
+        for patch in ["strokeColor=#123ABC;", "opacity=0;", "textOpacity=0;"] {
+            assert!(set_text(&mut s, label, &format!("{before};{patch}")).is_err());
+            assert_eq!(text(&s, label), before);
+        }
+    }
+    assert!(s.undo());
+    assert!(!s.pages()[0].layers[0].locked);
+    assert!(!s.undo());
 }

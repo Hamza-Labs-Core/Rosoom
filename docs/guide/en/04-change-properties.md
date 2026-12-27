@@ -47,6 +47,18 @@ A group turns by 90° with the buttons, not by any angle. The field says: “Ung
 
 The swatches are **Black**, **Gray**, **Blue**, **Purple**, **Green**, **Orange**, **White** and **No fill**.
 
+## Colour and opacity
+
+Select one shape or connector and open **Colour and opacity** under **Style**. Choose **Fill**, **Stroke** or **Line**, **Text**, or **Gradient end**. A text box offers text only. Choose a fill before setting the end of a gradient.
+
+Type #1769AB or 23, 105, 171, or adjust the red, green and blue sliders. Each channel accepts 0 to 255. The swatch previews the colour. Choose **Apply colour** or press <kbd>Enter</kbd>. The last four colours used in this window are available under **Recent colours**.
+
+The WCAG ratio compares the text with the selected fill or gradient endpoint. Aim for at least 4.5 to 1 for ordinary text. Check the rest of a gradient by eye.
+
+**Canvas opacity** affects both fill and stroke. Each part also has its own slider. With the canvas at 50% and the fill at 40%, the fill appears at 20%. Text opacity is independent. Both ends of a gradient share fill opacity.
+
+Use <kbd>Tab</kbd> to reach a slider and the left and right arrow keys to adjust it. Set 0% to hide the paint or 100% for full strength. Release the slider to finish the change. Press <kbd>Ctrl+Z</kbd> to undo it or <kbd>Ctrl+Y</kbd> to redo it. Unlock a locked shape or layer before editing.
+
 ## Rounded corners
 
 A rounded rectangle has **Corner radius**. Type a number and press <kbd>Enter</kbd>.

@@ -435,6 +435,7 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node, mark: Mar
     // draw.io multiplies the two.
     let source = style_parts(input);
     if cell.attribute("edge") == Some("1")
+        && !b.contains_key("opacity")
         && source.contains_key("opacity")
         && delta.contains_key("strokeOpacity")
     {
@@ -442,6 +443,7 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node, mark: Mar
     }
     // The same for a shape: once one part has its own, all of them do.
     if cell.attribute("vertex") == Some("1")
+        && !b.contains_key("opacity")
         && let Some(&whole) = source.get("opacity")
         && SHARES.iter().any(|key| delta.contains_key(key))
     {
