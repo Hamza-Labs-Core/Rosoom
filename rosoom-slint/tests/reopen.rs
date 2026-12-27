@@ -12,9 +12,11 @@ use maktab_kit::{
         reopen,
     },
 };
+#[path = "support/updater.rs"]
+mod updater;
 use rosoom_slint::{
-    EditorWindow, editor_with_updater,
-    update::{RELEASE_PUB_HEX, UpdateBackend, parse_release_public_key, start_window},
+    EditorWindow,
+    update::{RELEASE_PUB_HEX, parse_release_public_key, start_window},
 };
 use slint::{ComponentHandle, LogicalSize};
 use std::{
@@ -23,6 +25,7 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
     time::{Duration, Instant},
 };
+use updater::{UpdateBackend, editor_with_updater};
 
 #[path = "support/view_only.rs"]
 mod view_only;
@@ -159,7 +162,7 @@ fn window() {
     let ui = if part == "open" {
         let file = (!file.is_empty()).then(|| root.join(&file));
         let backend = Arc::new(Installer(root.clone()));
-        editor_with_updater(file.as_deref(), config, true, backend).unwrap()
+        editor_with_updater(file.as_deref(), config, backend).unwrap()
     } else {
         // As in `main`: no argument, or a file alone.
         let args: Vec<_> = (!file.is_empty())
@@ -494,8 +497,9 @@ fn any_cancel_keeps_every_window_and_its_changes() {
 
     // In the window that is asked.
     app.update_from("a");
-    app.until("b", &["asked=true"]);
-    app.until("clean", &["frozen=true"]);
+    // A peer that has yet to agree is still editing its diagram.
+    app.until("b", &["Idle []", "asked=true", "frozen=false"]);
+    app.until("clean", &["Closing", "frozen=true"]);
     app.tell("b", "keep");
     app.until(
         "a",
@@ -505,6 +509,7 @@ fn any_cancel_keeps_every_window_and_its_changes() {
         ],
     );
     app.until("clean", &["Idle", "frozen=false"]);
+    app.until("b", &["Idle []", "asked=false", "frozen=false"]);
     assert_eq!(app.state("b"), drawn);
     app.all_open();
 
@@ -513,8 +518,8 @@ fn any_cancel_keeps_every_window_and_its_changes() {
     app.until("b", &["asked=true"]);
     app.tell("a", "cancel");
     app.until("a", &["The update was canceled.", "frozen=false"]);
-    app.until("b", &["asked=false"]);
     app.until("clean", &["Idle", "frozen=false"]);
+    app.until("b", &["Idle []", "asked=false", "frozen=false"]);
     assert_eq!(app.state("b"), drawn);
     app.all_open();
 

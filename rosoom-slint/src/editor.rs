@@ -2453,16 +2453,14 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
 pub fn editor_with_updater(
     input: Option<&Path>,
     config: maktab_kit::update::UpdateConfig,
-    installed: bool,
-    backend: Arc<dyn crate::update::UpdateBackend>,
+    backend: Option<crate::update::UpdateBackend>,
 ) -> Result<EditorWindow> {
-    editor_internal(input, Some((config, installed, backend)))
+    editor_internal(input, Some((config, backend)))
 }
 
 type CustomUpdater = (
     maktab_kit::update::UpdateConfig,
-    bool,
-    Arc<dyn crate::update::UpdateBackend>,
+    Option<crate::update::UpdateBackend>,
 );
 
 fn is_update_installing(flag: &AtomicBool, ui: &EditorWindow) -> bool {
@@ -2705,7 +2703,7 @@ fn editor_internal(
     });
 
     let install_dir = match &custom_updater {
-        Some((cfg, _, _)) => Some(cfg.install_dir.clone()),
+        Some((cfg, _)) => Some(cfg.install_dir.clone()),
         None => crate::update::default_update_config()
             .ok()
             .map(|cfg| cfg.install_dir)
@@ -2751,27 +2749,18 @@ fn editor_internal(
             }),
         }
     };
-    let update_handle = match custom_updater {
-        Some((config, installed, backend)) => Some(crate::update::attach_editor_with_backend(
-            &ui,
-            config,
-            installed,
-            installing.clone(),
-            guards,
-            backend,
-        )),
-        None => crate::update::attach_editor(&ui, installing.clone(), guards),
-    };
+    let update_handle =
+        crate::update::attach_editor(&ui, installing.clone(), guards, custom_updater);
     let update_handle = Rc::new(update_handle);
 
     {
-        let weak = ui.as_weak();
         let handle = update_handle.clone();
+        let weak = ui.as_weak();
         ui.on_refresh_language(move || {
+            if let Some(h) = handle.as_ref() {
+                h.refresh_language();
+            }
             if let Some(w) = weak.upgrade() {
-                if let Some(h) = handle.as_ref() {
-                    h.refresh_language(w.get_rtl());
-                }
                 w.invoke_refresh_view();
             }
         });
