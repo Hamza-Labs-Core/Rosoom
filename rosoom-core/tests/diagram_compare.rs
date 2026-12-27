@@ -69,14 +69,13 @@ fn detects_added_removed_moved_resized_and_text_style_changed_shapes_and_connect
             "Worker",
         )
         .unwrap();
-    let n_style = v1
-        .add_node(
-            0,
-            NodeKind::Diamond,
-            Box2::new(300.0, 240.0, 130.0, 90.0),
-            "مسموح؟",
-        )
-        .unwrap();
+    v1.add_node(
+        0,
+        NodeKind::Diamond,
+        Box2::new(300.0, 240.0, 130.0, 90.0),
+        "مسموح؟",
+    )
+    .unwrap();
     let n_removed = v1
         .add_node(
             0,

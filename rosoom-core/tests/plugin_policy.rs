@@ -99,7 +99,7 @@ fn detects_drawio_plugins_scripts_and_preserves_them_untouched_on_save() {
         .unwrap()
         .id;
     session
-        .set_node_label(0, db_id, "قاعدة البيانات".into(), Some(true))
+        .set_node_label(0, db_id, "قاعدة البيانات", Some(true))
         .unwrap();
     session.move_node(0, db_id, 20.0, 15.0).unwrap();
 
@@ -199,7 +199,7 @@ fn detects_visio_vba_macros_and_preserves_vba_streams_untouched_on_roundtrip() {
             .unwrap();
     let nid = session.pages()[0].nodes[0].id;
     session
-        .set_node_label(0, nid, "عقدة محدّثة".into(), Some(true))
+        .set_node_label(0, nid, "عقدة محدّثة", Some(true))
         .unwrap();
 
     let saved = session.write_vsdx(Some(&vsdm)).unwrap();
