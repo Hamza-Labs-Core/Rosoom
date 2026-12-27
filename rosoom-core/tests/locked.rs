@@ -1248,6 +1248,34 @@ fn only_a_route_of_its_own_changes_for_a_folded_lane() {
             assert!(own || right > 490., "{mark} {points:?}");
             let saved = write_drawio(&s).unwrap();
             assert!(saved.contains(&line), "{mark}\n{saved}");
+            if own {
+                let step = id(&s, "step");
+                s.move_node(0, step, 40., 0.).unwrap();
+                let saved = write_drawio(&s).unwrap();
+                assert!(!saved.contains(r#"<Array as="points">"#), "{saved}");
+                assert!(saved.contains("rosoomRoute=0;"));
+                let mut again = open(&saved);
+                let lane = id(&again, "two");
+                let edge = &again.pages()[0].edges[0];
+                assert!(edge.finds_its_way());
+                assert_eq!(
+                    again.pages()[0].route(edge.id).unwrap().points,
+                    s.pages()[0].route(s.pages()[0].edges[0].id).unwrap().points
+                );
+                again.fold(0, lane, false).unwrap();
+                let page = &again.pages()[0];
+                let path = page.outline(&page.edges[0]);
+                assert!(!page.edges[0].waypoints.is_empty());
+                assert_eq!(path[0].0, node(&again, "step").bounds.center().0);
+                assert_eq!(
+                    path.last().unwrap().0,
+                    node(&again, "last").bounds.center().0
+                );
+                assert!(
+                    path.windows(2)
+                        .all(|w| w[0].0 == w[1].0 || w[0].1 == w[1].1)
+                );
+            }
         }
     }
 }
@@ -1638,4 +1666,66 @@ fn output_can_swap_hidden_and_visible_layers_without_editing() {
     let saved = open(&xml);
     assert!(saved.pages()[0].layers[1].locked && saved.pages()[0].layers[1].hidden);
     assert!(node(&saved, "private").locked);
+}
+
+#[test]
+fn stack_reflow_skips_fixed_cells_and_hidden_strips() {
+    for fixed in ["movable=0;", "locked=1;"] {
+        let mut s = open(&file(&[
+            shape("pool", "1", "", STACK, [40, 40, 300, 340]),
+            shape("first", "pool", "", LANE, [0, 20, 300, 100]),
+            shape("strip", "pool", r#"visible="0""#, "", [0, 120, 300, 20]),
+            shape("second", "pool", "", LANE, [0, 140, 300, 100]),
+            shape(
+                "fixed",
+                "pool",
+                "",
+                &format!("{LANE}{fixed}"),
+                [0, 240, 300, 100],
+            ),
+            shape("note", "pool", "", fixed, [60, 160, 40, 20]),
+        ]));
+        let before = places(&s);
+        s.resize_node(0, id(&s, "first"), Box2::new(40., 60., 300., 150.))
+            .unwrap();
+        assert_eq!(node(&s, "second").bounds.y, 210.);
+        for name in ["fixed", "note", "strip"] {
+            assert_eq!(node(&s, name).bounds, before_of(&before, name));
+        }
+    }
+}
+
+#[test]
+fn folding_keeps_the_turned_corner() {
+    let mut s = open(&file(&[shape(
+        "box",
+        "1",
+        "",
+        "swimlane;rotation=90;startSize=30;",
+        [300, 300, 300, 150],
+    )]));
+    let id = id(&s, "box");
+    for fold in [true, false] {
+        s.fold(0, id, fold).unwrap();
+        let b = node(&s, "box").bounds;
+        assert!((b.x + (b.w + b.h) / 2. - 525.).abs() < 0.001);
+        assert!((b.y + (b.h - b.w) / 2. - 225.).abs() < 0.001);
+    }
+}
+
+#[test]
+fn opening_a_drawio_branch_follows_sibling_edges() {
+    let mut s = open(&file(&[
+        shape("root", "1", r#"collapsed="1""#, "", [30, 40, 80, 30]),
+        shape("child", "1", r#"visible="0""#, "", [180, 40, 80, 30]),
+        shape("leaf", "1", r#"visible="0""#, "", [320, 40, 80, 30]),
+        shape("other", "1", r#"visible="0""#, "", [320, 140, 80, 30]),
+        line("a", "1", "root", "child"),
+        line("b", "1", "child", "leaf").replace("edge=", r#"visible="0" edge="#),
+    ]));
+    let before = places(&s);
+    s.fold(0, id(&s, "root"), false).unwrap();
+    assert_eq!(seen(&s), ["child", "leaf", "root"]);
+    assert_eq!(places(&s), before);
+    assert!(s.pages()[0].edges.iter().all(|e| !e.state.hidden));
 }

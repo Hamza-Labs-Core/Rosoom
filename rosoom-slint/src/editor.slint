@@ -579,39 +579,6 @@ component Inspector inherits Rectangle {
                         clicked => { root.edit(Field.dash,i); }
                     }
                 }
-                if root.item.edge: Rectangle {
-                    height: 30px;
-                    Tool {
-                        width: parent.width; ghost: true; quiet: true;
-                        enabled: !root.frozen; active: root.item.flow-animated;
-                        label: Tokens.rtl ? "تحريك التدفق" : "Flow animation";
-                        clicked => { root.step-action(5, 0); }
-                    }
-                }
-                if !root.frozen: Rectangle {
-                    height: 30px;
-                    Caption {
-                        x: Tokens.rtl ? parent.width - 74px : 0px; width: 74px; height: parent.height;
-                        text: (Tokens.rtl ? "الخطوة " : "Step ") + (root.item.step-number > 0 ? ("" + root.item.step-number) : "—");
-                    }
-                    Tool {
-                        x: Tokens.rtl ? 72px : parent.width - 104px; width: 30px; ghost: true; quiet: true;
-                        label: "−"; hint: Tokens.rtl ? "الخطوة السابقة للشكل" : "Decrease step number";
-                        enabled: root.item.step-number > 1;
-                        clicked => { root.step-action(6, root.item.step-number - 1); }
-                    }
-                    Tool {
-                        x: Tokens.rtl ? 38px : parent.width - 70px; width: 30px; ghost: true; quiet: true;
-                        label: "+"; hint: Tokens.rtl ? "تعيين أو زيادة رقم الخطوة" : "Assign or increase step number";
-                        clicked => { root.step-action(6, root.item.step-number + 1); }
-                    }
-                    Tool {
-                        x: Tokens.rtl ? 0px : parent.width - 36px; width: 36px; ghost: true; quiet: true;
-                        label: "×"; hint: Tokens.rtl ? "مسح رقم الخطوة" : "Clear step number";
-                        enabled: root.item.step-number > 0;
-                        clicked => { root.step-action(6, 0); }
-                    }
-                }
                 if !root.many: PropertyRow { caption:Tokens.rtl ? "الاتجاه" : "Direction"; value:root.item.rtl ? (Tokens.rtl ? "من اليمين" : "Right to left") : (Tokens.rtl ? "من اليسار" : "Left to right"); }
             }
             if !root.many: Rule {}
@@ -1003,6 +970,39 @@ component Inspector inherits Rectangle {
                     }
                 }
                 Text { text: root.visual-notice; color: Tokens.ink-body; wrap: word-wrap; accessible-role: text; accessible-label: self.text; accessible-live-region: AccessibleLiveness.polite; }
+                if root.item.edge: Rectangle {
+                    height: 30px;
+                    Tool {
+                        width: parent.width; ghost: true; quiet: true;
+                        enabled: !root.frozen; active: root.item.flow-animated;
+                        label: Tokens.rtl ? "تحريك التدفق" : "Flow animation";
+                        clicked => { root.step-action(5, 0); }
+                    }
+                }
+                if !root.frozen: Rectangle {
+                    height: 30px;
+                    Caption {
+                        x: Tokens.rtl ? parent.width - 74px : 0px; width: 74px; height: parent.height;
+                        text: (Tokens.rtl ? "الخطوة " : "Step ") + (root.item.step-number > 0 ? ("" + root.item.step-number) : "—");
+                    }
+                    Tool {
+                        x: Tokens.rtl ? 72px : parent.width - 104px; width: 30px; ghost: true; quiet: true;
+                        label: "−"; hint: Tokens.rtl ? "الخطوة السابقة للشكل" : "Decrease step number";
+                        enabled: root.item.step-number > 1;
+                        clicked => { root.step-action(6, root.item.step-number - 1); }
+                    }
+                    Tool {
+                        x: Tokens.rtl ? 38px : parent.width - 70px; width: 30px; ghost: true; quiet: true;
+                        label: "+"; hint: Tokens.rtl ? "تعيين أو زيادة رقم الخطوة" : "Assign or increase step number";
+                        clicked => { root.step-action(6, root.item.step-number + 1); }
+                    }
+                    Tool {
+                        x: Tokens.rtl ? 0px : parent.width - 36px; width: 36px; ghost: true; quiet: true;
+                        label: "×"; hint: Tokens.rtl ? "مسح رقم الخطوة" : "Clear step number";
+                        enabled: root.item.step-number > 0;
+                        clicked => { root.step-action(6, 0); }
+                    }
+                }
             }
         }
     }
@@ -2075,6 +2075,25 @@ export component EditorWindow inherits Window {
     in-out property <bool> diagram-mode;
     in-out property <bool> replacing-page;
     callback open-source();
+    in-out property <bool> input-mode;
+    in-out property <bool> input-table;
+    in-out property <int> input-direction;
+    pure callback input-summary(string,bool,bool) -> string;
+    property <string> starter: root.input-table
+        ? (root.rtl ? "معرف,الاسم,المدير\n1,الإدارة,\n2,التصميم,1" : "id,label,manager\n1,Director,\n2,Design,1")
+        : (root.rtl ? "flowchart RL\nA[الطلب] -->|دفع| B[الإيصال]" : "flowchart LR\nA[Order] -->|pay| B[Receipt]");
+    public function open-input() {
+        if root.view-only || root.update-installing || !root.settle-fields() { return; }
+        root.open-source();
+        if root.style-open {
+            root.input-mode = true;
+            root.input-table = false;
+            root.input-direction = 0;
+            root.replacing-page = false;
+            root.style-text = root.starter;
+        }
+    }
+    changed style-text => { if root.input-mode {root.style-problem = "";} }
     in-out property <bool> style-open;
     in property <[string]> bpmn-labels;
     in property <[string]> bpmn-styles;
@@ -2090,7 +2109,7 @@ export component EditorWindow inherits Window {
     callback apply-style(string) -> bool;
     function close-style() {
         root.style-open = false;
-        root.diagram-mode = false;
+        root.diagram-mode = false; root.input-mode = false;
         root.style-problem = "";
         root.focus-editor();
     }
@@ -3524,9 +3543,10 @@ export component EditorWindow inherits Window {
         { id: 95, ar: "تحرير البيانات", en: "Edit data", keys: "Ctrl+M" },
         { id: 96, ar: "نسخ البيانات", en: "Copy data", keys: "" },
         { id: 97, ar: "لصق البيانات", en: "Paste data", keys: "" },
+        { id: 203, ar: "إدراج من نص أو جدول… CSV", en: "Insert from Text or Table… CSV", keys: "" },
         { id: 206, ar: "بيانات من جدول والتقارير", en: "Data from a sheet and reports", keys: "Ctrl+Shift+M" },
         { id: 207, ar: "تحديث بيانات الجدول المرتبط", en: "Refresh linked sheet data", keys: "" },
-        { id: 203, ar: "تحريك تدفق الموصل", en: "Connector flow animation", keys: "" },
+        { id: 209, ar: "تحريك تدفق الموصل", en: "Connector flow animation", keys: "" },
         { id: 204, ar: "عرض الخطوات تباعًا", en: "Step-by-step playback", keys: "F5" },
         { id: 205, ar: "ترقيم الخطوات حسب اتجاه القراءة", en: "Number steps in reading order", keys: "" },
         { id: 208, ar: "فحص قواعد المخطط", en: "Check diagram rules", keys: "Ctrl+F9" },
@@ -3691,7 +3711,8 @@ export component EditorWindow inherits Window {
         else if id == 95 { root.command(Command.edit-data); }
         else if id == 96 { if root.selection.can-copy-data { root.command(Command.copy-data); } }
         else if id == 97 { if root.data-copied && (root.selection.node || root.selection.edge) { root.command(Command.paste-data); } }
-        else if id == 203 { if root.selection.edge && !root.view-only { root.step-action(5, 0); } }
+        else if id == 203 { root.open-input(); }
+        else if id == 209 { if root.selection.edge && !root.view-only { root.step-action(5, 0); } }
         else if id == 204 { if !root.view-only { root.step-action(0, 0); } }
         else if id == 205 { if !root.view-only { root.step-action(7, 0); } }
         else if id == 206 { if !root.view-only { root.open-sheet(); } }
@@ -4916,15 +4937,16 @@ export component EditorWindow inherits Window {
                         VerticalLayout {
                             visible: root.inspector-shown;
                             x: root.rtl ? 0px : parent.width - self.width; width:root.end-size;
-                            y:parent.height - 94px; height:94px; padding:10px; spacing:6px;
+                            y:parent.height - 128px; height:128px; padding:10px; spacing:6px;
                             Rule {}
+                            Tool { width:100%; ghost:true; enabled: !root.update-installing && !root.view-only; label:root.rtl ? "إدراج من نص أو جدول…" : "Insert from Text or Table…"; clicked => {root.open-input();} }
                             Tool { width:100%; ghost:true; enabled: !root.update-installing; label:root.rtl ? "ترتيب الأشكال" : "Arrange"; clicked => {root.open-design(false);} }
                             Tool { width:100%; ghost:true; enabled: !root.update-installing; label:root.rtl ? "ألوان المخطط" : "Diagram theme"; clicked => {root.open-design(true);} }
                         }
                         inspector := Inspector {
                             visual-notice: root.visual-notice;
                             visual-style(p,n) => { if root.flush() { root.visual-style(p,n); } }
-                            y:0px; height:parent.height - 94px;
+                            y:0px; height:parent.height - 128px;
                             visible: root.inspector-shown;
                             width: root.end-size;
                             clip: true;
@@ -6011,16 +6033,16 @@ export component EditorWindow inherits Window {
                 background:Tokens.scrim;
                 TouchArea {}
                 Rectangle {
-                    width:min(560px,parent.width - 24px); height:min(340px,parent.height - 24px);
+                    width:min(560px,parent.width - 24px); height:min(root.input-mode ? 440px : 340px,parent.height - 24px);
                     accessible-role:groupbox; accessible-label:style-title.text;
                     x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
                     background:Tokens.popover; border-radius:10px; border-width:1px; border-color:Tokens.border-control;
                     VerticalLayout {
                         padding:16px; spacing:12px;
                         style-title := Text { font-size:13.5px; font-weight:600; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left;
-                            text:root.diagram-mode ? (root.rtl ? "رسم من نص" : "Diagram from text") : root.rtl ? "تحرير النمط" : "Edit style"; }
+                            text:root.input-mode ? (root.rtl ? "إدراج من نص أو جدول" : "Insert from Text or Table") : root.diagram-mode ? (root.rtl ? "رسم من نص" : "Diagram from text") : root.rtl ? "تحرير النمط" : "Edit style"; }
                         Text { font-size:12.5px; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; wrap:word-wrap;
-                            text:root.diagram-mode ? (root.replacing-page
+                            text:root.input-mode ? (root.rtl ? "ألصق النص لإنشاء صفحة جديدة قابلة للتحرير." : "Paste source to create a new editable page.") : root.diagram-mode ? (root.replacing-page
                                 ? (root.rtl ? "إعادة الإنشاء تستبدل كل الأشكال والتعديلات في هذه الصفحة." : "Regenerating replaces all shapes and edits on this page.")
                                 : (root.rtl ? "ألصق نص SQL أو PlantUML أو Mermaid لإنشاء صفحة جديدة. يُحفظ النص في الملف." : "Paste SQL, PlantUML or Mermaid to create a new page. The file will contain your source."))
                                 : root.rtl ? "هذا هو النمط كما يكتبه draw.io. افصل بين الأجزاء بفاصلة منقوطة (;)." : "This is the style as draw.io writes it. Separate the parts with semicolons (;)."; }
@@ -6029,6 +6051,26 @@ export component EditorWindow inherits Window {
                             model: root.bpmn-labels;
                             enabled: !root.update-installing;
                             selected(value) => { root.style-text = root.bpmn-styles[self.current-index]; }
+                        }
+                        if root.input-mode: HorizontalLayout {
+                            spacing:8px;
+                            ComboBox {
+                                accessible-label:root.rtl ? "نوع الإدخال" : "Input format";
+                                model: ["Mermaid",root.rtl ? "جدول أو CSV" : "CSV or table"];
+                                selected(value) => {
+                                    if root.style-text == root.starter {
+                                        root.input-table = self.current-index == 1;
+                                        root.style-text = root.starter;
+                                    } else { root.input-table = self.current-index == 1; }
+                                    root.style-problem = "";
+                                }
+                            }
+                            ComboBox {
+                                accessible-label:root.rtl ? "اتجاه التخطيط" : "Layout direction";
+                                model:root.rtl ? ["تلقائي","من اليسار إلى اليمين","من اليمين إلى اليسار"] : ["Automatic","Left to right","Right to left"];
+                                current-index <=> root.input-direction;
+                            }
+                            Tool { label:root.rtl ? "مثال" : "Example"; clicked => {root.style-text = root.starter;} }
                         }
                         style-field := TextEdit {
                             accessible-label:style-title.text;
@@ -6039,11 +6081,11 @@ export component EditorWindow inherits Window {
                         }
                         // It keeps its height, so the field does not jump.
                         Text { font-size:12.5px; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; wrap:word-wrap; min-height:18px;
-                            text:root.style-problem; accessible-role:AccessibleRole.text; accessible-label:root.style-problem; accessible-live-region:AccessibleLiveness.assertive; }
+                            text:root.input-mode && root.style-problem == "" ? root.input-summary(root.style-text,root.input-table,root.rtl) : root.style-problem; accessible-role:AccessibleRole.text; accessible-label:self.text; accessible-live-region:AccessibleLiveness.assertive; }
                         HorizontalLayout {
                             alignment:root.rtl ? start : end; spacing:8px;
                             Tool { ghost:true; label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-style();} }
-                            Tool { primary:true; enabled:!root.update-installing; label:root.diagram-mode ? (root.replacing-page ? (root.rtl ? "إعادة الإنشاء" : "Regenerate") : (root.rtl ? "إنشاء" : "Generate")) : root.rtl ? "تطبيق" : "Apply"; clicked => {root.use-style();} }
+                            Tool { primary:true; enabled:!root.update-installing; label:root.input-mode ? (root.rtl ? "إدراج" : "Insert") : root.diagram-mode ? (root.replacing-page ? (root.rtl ? "إعادة الإنشاء" : "Regenerate") : (root.rtl ? "إنشاء" : "Generate")) : root.rtl ? "تطبيق" : "Apply"; clicked => {root.use-style();} }
                         }
                     }
                 }

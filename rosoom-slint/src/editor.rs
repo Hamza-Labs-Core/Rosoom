@@ -1554,7 +1554,19 @@ impl Editor {
         };
         let before = self.session.clone();
         let page = self.page;
-        let Ok(index) = self.session.generate_diagram(page, text, rtl) else {
+        let generated = if ui.get_input_mode() {
+            let table = ui.get_input_table();
+            DiagramSession::preview_input(text, table, rtl).map_err(|e| e.to_string())?;
+            let direction = match ui.get_input_direction() {
+                1 => Some(false),
+                2 => Some(true),
+                _ => None,
+            };
+            self.session.insert_input(text, table, direction, rtl)
+        } else {
+            self.session.generate_diagram(page, text, rtl)
+        };
+        let Ok(index) = generated else {
             tracing::debug!("text diagram refused");
             return Err(error.into());
         };
@@ -3515,6 +3527,7 @@ fn editor_internal(
                 return;
             }
             let source = editor.session.diagram_source(editor.page);
+            w.set_input_mode(false);
             w.set_diagram_mode(true);
             w.set_replacing_page(source.is_some());
             w.set_style_text(source.unwrap_or_default().into());
@@ -3575,6 +3588,18 @@ fn editor_internal(
             done.is_ok()
         });
     }
+    ui.on_input_summary(|text, table, ar| {
+        match DiagramSession::preview_input(&text, table, ar) {
+            Ok((n, e)) if ar => format!("{n} أشكال · {e} وصلات"),
+            Ok((n, e)) => format!(
+                "{n} {} · {e} {}",
+                if n == 1 { "node" } else { "nodes" },
+                if e == 1 { "edge" } else { "edges" }
+            ),
+            Err(e) => e.to_string(),
+        }
+        .into()
+    });
     data::wire(&ui);
     {
         let weak = ui.as_weak();
