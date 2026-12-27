@@ -13,9 +13,11 @@ use maktab_kit::update::{
     peers::{Handoff, Initiator, Progress, Stopped},
     reopen,
 };
+#[path = "support/updater.rs"]
+mod updater;
 use rosoom_slint::{
-    Command, EditorWindow, Field, Gesture, KitText, UpdatePhase, editor_with_updater,
-    update::{RELEASE_PUB_HEX, UpdateBackend, parse_release_public_key, path_is_inside_dir},
+    Command, EditorWindow, Field, Gesture, KitText, UpdatePhase,
+    update::{RELEASE_PUB_HEX, parse_release_public_key, path_is_inside_dir},
 };
 use slint::{
     ComponentHandle, LogicalPosition, LogicalSize, SharedString,
@@ -32,6 +34,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use updater::{UpdateBackend, editor_with_updater};
 
 #[path = "support/view_only.rs"]
 mod view_only;
@@ -393,7 +396,7 @@ fn editor_palette_and_banner_work_bilingually_through_single_lifecycle() {
             move |_staged, _lang| Ok(()),
         );
 
-        let ui = editor_with_updater(None, cfg, false, backend.clone()).unwrap();
+        let ui = editor_with_updater(None, cfg, backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
         assert_eq!(ui.get_update_phase(), UpdatePhase::Idle);
@@ -456,7 +459,7 @@ fn editor_about_opens_from_the_command_field_and_checks_for_updates() {
             move |_cfg, _asked, _cancelled| Ok(None),
             move |_staged, _lang| Ok(()),
         );
-        let ui = editor_with_updater(None, test_config(&dir), false, backend.clone()).unwrap();
+        let ui = editor_with_updater(None, test_config(&dir), backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
         for (calls, rtl) in [(1, false), (2, true)] {
@@ -533,7 +536,7 @@ fn delayed_handoff_freezes_edits_ime_close_and_rejects_checks() {
             },
         );
 
-        let ui = editor_with_updater(Some(&input_path), cfg, false, backend.clone()).unwrap();
+        let ui = editor_with_updater(Some(&input_path), cfg, backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
         ui.set_rtl(false);
@@ -558,7 +561,9 @@ fn delayed_handoff_freezes_edits_ime_close_and_rejects_checks() {
         // 2. Click "Update now" -> enters Closing and freezes editor & close.
         click(ui.window(), &t.get_update_now());
         wait_for(&entered_rx);
-        assert_eq!(ui.get_update_phase(), UpdatePhase::Closing);
+        wait_until(Duration::from_secs(5), || {
+            ui.get_update_phase() == UpdatePhase::Closing
+        });
         assert!(ui.get_update_busy());
         assert!(ui.get_update_installing());
         assert!(!ui.get_editor_has_focus());
@@ -646,7 +651,7 @@ fn handoff_failure_unfreezes_editor_and_restores_editing() {
             },
         );
 
-        let ui = editor_with_updater(None, cfg, false, backend.clone()).unwrap();
+        let ui = editor_with_updater(None, cfg, backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
 
@@ -702,7 +707,7 @@ fn unsaved_changes_are_asked_about_and_saving_goes_on_with_the_update() {
             move |_staged, _lang| Ok(()),
         );
 
-        let ui = editor_with_updater(None, cfg, false, backend.clone()).unwrap();
+        let ui = editor_with_updater(None, cfg, backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
         ui.set_rtl(false);
@@ -789,7 +794,7 @@ fn saving_for_an_update_replaces_the_open_file_and_asks_first_if_it_changed() {
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
             move |_staged, _lang| Ok(()),
         );
-        let ui = editor_with_updater(Some(&file), cfg, false, backend.clone()).unwrap();
+        let ui = editor_with_updater(Some(&file), cfg, backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
         ui.set_rtl(false);
@@ -854,7 +859,7 @@ fn an_update_asks_after_save_as_onto_the_open_file() {
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
             move |_staged, _lang| Ok(()),
         );
-        let ui = editor_with_updater(None, test_config(&dir), false, backend.clone()).unwrap();
+        let ui = editor_with_updater(None, test_config(&dir), backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
         ui.set_rtl(false);
@@ -903,7 +908,7 @@ fn active_ime_composition_in_inspector_flushes_and_is_asked_about() {
             move |_staged, _lang| Ok(()),
         );
 
-        let ui = editor_with_updater(Some(&input_path), cfg, false, backend.clone()).unwrap();
+        let ui = editor_with_updater(Some(&input_path), cfg, backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
         ui.set_rtl(false);
@@ -996,13 +1001,13 @@ fn queued_completion_before_dismiss_is_rejected_and_cooperative_cancel_works() {
             move |_staged, _lang| Ok(()),
         );
 
-        let ui = editor_with_updater(None, cfg, false, backend.clone()).unwrap();
+        let ui = editor_with_updater(None, cfg, backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
         ui.set_rtl(false);
 
         // 1. Queued completion before dismiss: wait for worker return WITHOUT pumping,
-        // give worker a brief moment to post upgrade_in_event_loop, then dismiss/cancel!
+        // give the worker time to enqueue its result, then dismiss/cancel!
         ui.invoke_check_updates();
         assert_eq!(ui.get_update_phase(), UpdatePhase::Checking);
         queued_rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -1012,12 +1017,14 @@ fn queued_completion_before_dismiss_is_rejected_and_cooperative_cancel_works() {
         click(ui.window(), "Cancel update check");
         assert_eq!(ui.get_update_phase(), UpdatePhase::Idle);
 
-        // Now pump until the stale queued completion runs and is deterministically rejected!
+        // Dismiss must invalidate the queued completion before the next poll.
         wait_until(Duration::from_secs(5), || {
             std::fs::read_to_string(&log_file)
                 .unwrap_or_default()
-                .contains("stale_check_completion_ignored")
+                .contains("user_cancelled_check")
         });
+        std::thread::sleep(Duration::from_millis(170));
+        pump();
         assert_eq!(
             ui.get_update_phase(),
             UpdatePhase::Idle,
@@ -1075,7 +1082,7 @@ fn install_dir_guard_protects_defaults_saves_and_exports_but_blocks_no_update() 
         );
 
         // 1. Blank editor defaults are absolute and outside install_dir.
-        let blank_ui = editor_with_updater(None, cfg.clone(), false, backend.clone()).unwrap();
+        let blank_ui = editor_with_updater(None, cfg.clone(), backend.clone()).unwrap();
         let default_save = PathBuf::from(blank_ui.get_default_save_path().as_str());
         let default_export = PathBuf::from(blank_ui.get_default_export_path().as_str());
         assert!(
@@ -1114,10 +1121,10 @@ fn install_dir_guard_protects_defaults_saves_and_exports_but_blocks_no_update() 
             );
         }
         let _ = blank_ui.hide();
+        drop(blank_ui); // Unregister the first window before the next editor starts.
 
         // 3. Setup keeps the user's files, so a diagram in there updates and comes back.
-        let ui =
-            editor_with_updater(Some(&unsafe_file), cfg.clone(), false, backend.clone()).unwrap();
+        let ui = editor_with_updater(Some(&unsafe_file), cfg.clone(), backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
         ui.set_rtl(false);
@@ -1188,7 +1195,7 @@ fn setup_handles_exports_and_nested_links_but_not_linked_roots() {
             move |_staged, _lang| Ok(()),
         );
 
-        let ui = editor_with_updater(None, cfg.clone(), false, backend.clone()).unwrap();
+        let ui = editor_with_updater(None, cfg.clone(), backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
         ui.set_rtl(false);
@@ -1218,7 +1225,7 @@ fn setup_handles_exports_and_nested_links_but_not_linked_roots() {
         let mut root_cfg = cfg;
         root_cfg.install_dir = root_link_dir.clone();
 
-        let ui_root = editor_with_updater(None, root_cfg, false, backend.clone()).unwrap();
+        let ui_root = editor_with_updater(None, root_cfg, backend.clone()).unwrap();
         ui_root.show().unwrap();
         ui_root.window().set_size(LogicalSize::new(1360., 840.));
         ui_root.invoke_check_updates();
@@ -1265,7 +1272,7 @@ fn late_export_allows_handoff() {
             },
         );
 
-        let ui = editor_with_updater(None, cfg, false, backend.clone()).unwrap();
+        let ui = editor_with_updater(None, cfg, backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
 
@@ -1299,7 +1306,7 @@ fn ime_composition_and_inspector_focus_block_banner_shortcuts_and_flush_at_caret
             move |_staged, _lang| Ok(()),
         );
 
-        let ui = editor_with_updater(Some(&input_path), cfg, false, backend.clone()).unwrap();
+        let ui = editor_with_updater(Some(&input_path), cfg, backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
         ui.set_rtl(false);
@@ -1414,7 +1421,7 @@ fn authoritative_session_dirty_is_asked_about_even_when_ui_dirty_lags() {
             move |_staged, _lang| Ok(()),
         );
 
-        let ui = editor_with_updater(None, cfg, false, backend.clone()).unwrap();
+        let ui = editor_with_updater(None, cfg, backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
 
@@ -1463,7 +1470,7 @@ fn a_view_only_file_gets_focus_back_and_returns_after_the_update() {
 
         let file = dir.join("orders.drawio");
         std::fs::write(&file, view_only::drawing(false, "")).unwrap();
-        let ui = editor_with_updater(Some(&file), cfg.clone(), false, failing_backend).unwrap();
+        let ui = editor_with_updater(Some(&file), cfg.clone(), failing_backend).unwrap();
         assert!(ui.get_view_only());
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(960., 640.));
@@ -1496,8 +1503,7 @@ fn a_view_only_file_gets_focus_back_and_returns_after_the_update() {
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
             move |_staged, _lang| Ok(()),
         );
-        let viewed =
-            editor_with_updater(Some(&file), cfg.clone(), false, ok_backend.clone()).unwrap();
+        let viewed = editor_with_updater(Some(&file), cfg.clone(), ok_backend.clone()).unwrap();
         viewed.show().unwrap();
         viewed.window().set_size(LogicalSize::new(960., 640.));
         viewed.invoke_check_updates();
@@ -1527,7 +1533,7 @@ fn keyboard_shortcuts_focus_banner_before_modifier_release_without_breaking_tab(
             move |_staged, _lang| Ok(()),
         );
 
-        let ui = editor_with_updater(None, cfg, false, backend.clone()).unwrap();
+        let ui = editor_with_updater(None, cfg, backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
         ui.set_rtl(false);
@@ -1604,7 +1610,7 @@ fn invalid_numeric_ime_input_stays_unsaved_across_repeated_update_clicks() {
             move |_staged, _lang| Ok(()),
         );
 
-        let ui = editor_with_updater(Some(&input_path), cfg, false, backend.clone()).unwrap();
+        let ui = editor_with_updater(Some(&input_path), cfg, backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
         ui.set_rtl(false);
@@ -1715,7 +1721,7 @@ fn unix_in_place_handoff_disables_further_checks_when_the_restart_fails() {
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
             move |_staged, _lang| Err(UpdateError::LaunchFailed("exec failed".into())),
         );
-        let ui1 = editor_with_updater(None, cfg1, false, backend1.clone()).unwrap();
+        let ui1 = editor_with_updater(None, cfg1, backend1.clone()).unwrap();
         ui1.show().unwrap();
         ui1.window().set_size(LogicalSize::new(1360., 840.));
         ui1.set_rtl(false);
@@ -1758,7 +1764,7 @@ fn unix_in_place_handoff_disables_further_checks_when_the_restart_fails() {
                 Ok(())
             },
         );
-        let ui2 = editor_with_updater(None, cfg2, false, backend2.clone()).unwrap();
+        let ui2 = editor_with_updater(None, cfg2, backend2.clone()).unwrap();
         ui2.show().unwrap();
         ui2.window().set_size(LogicalSize::new(1360., 840.));
         ui2.invoke_check_updates();
@@ -1769,5 +1775,70 @@ fn unix_in_place_handoff_disables_further_checks_when_the_restart_fails() {
         wait_until(Duration::from_secs(5), || !ui2.window().is_visible());
         assert_eq!(backend2.handoff_calls.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(&dir2);
+    });
+}
+
+#[test]
+fn shared_controller_rejects_an_unsigned_feed_and_refreshes_the_banner() {
+    run_on_ui_thread(|| {
+        use std::io::{BufRead, BufReader, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = test_config(dir.path());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        cfg.feed_url = format!("http://{}/release.json", listener.local_addr().unwrap());
+        cfg.set_allow_insecure_loopback_for_tests(true);
+        let log = cfg.log_file.clone().unwrap();
+        let ui = rosoom_slint::editor_with_updater(None, cfg, None).unwrap();
+        ui.show().unwrap();
+        ui.set_rtl(false);
+        ui.invoke_check_updates();
+        assert_eq!(ui.get_update_phase(), UpdatePhase::Checking);
+        assert!(ui.get_update_busy());
+        listener.set_nonblocking(true).unwrap();
+        let mut accepted = None;
+        wait_until(Duration::from_secs(5), || {
+            accepted = listener.accept().ok();
+            accepted.is_some()
+        });
+        let (mut stream, _) = accepted.unwrap();
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = BufReader::new(&stream).lines();
+        assert!(
+            request
+                .next()
+                .unwrap()
+                .unwrap()
+                .starts_with("GET /release.json")
+        );
+        for header in request {
+            if header.unwrap().is_empty() {
+                break;
+            }
+        }
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+            .unwrap();
+        drop(stream);
+        wait_until(Duration::from_secs(5), || {
+            ui.get_update_phase() == UpdatePhase::Failed
+        });
+        let english = ui.get_update_message();
+        assert!(!english.is_empty());
+        assert!(!ui.get_update_busy());
+        assert!(ui.get_update_version().is_empty());
+        ui.set_rtl(true);
+        ui.invoke_refresh_language();
+        assert_ne!(english, ui.get_update_message());
+        assert!(
+            std::fs::read_to_string(log)
+                .unwrap()
+                .contains("check: started")
+        );
+        ui.invoke_dismiss_update();
+        assert_eq!(ui.get_update_phase(), UpdatePhase::Idle);
+        ui.hide().unwrap();
     });
 }

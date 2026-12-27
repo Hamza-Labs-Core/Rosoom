@@ -12,9 +12,11 @@ use maktab_kit::{
         reopen,
     },
 };
+#[path = "support/updater.rs"]
+mod updater;
 use rosoom_slint::{
-    EditorWindow, editor_with_updater,
-    update::{RELEASE_PUB_HEX, UpdateBackend, parse_release_public_key, start_window},
+    EditorWindow,
+    update::{RELEASE_PUB_HEX, parse_release_public_key, start_window},
 };
 use slint::{ComponentHandle, LogicalSize};
 use std::{
@@ -23,6 +25,7 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
     time::{Duration, Instant},
 };
+use updater::{UpdateBackend, editor_with_updater};
 
 #[path = "support/view_only.rs"]
 mod view_only;
@@ -159,7 +162,7 @@ fn window() {
     let ui = if part == "open" {
         let file = (!file.is_empty()).then(|| root.join(&file));
         let backend = Arc::new(Installer(root.clone()));
-        editor_with_updater(file.as_deref(), config, true, backend).unwrap()
+        editor_with_updater(file.as_deref(), config, backend).unwrap()
     } else {
         // As in `main`: no argument, or a file alone.
         let args: Vec<_> = (!file.is_empty())
