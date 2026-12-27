@@ -186,13 +186,13 @@ impl Editor {
     }
 
     pub(super) fn data_selection(&self, ui: &EditorWindow, s: &mut Selection) {
-        let target =
-            self.data_cell()
-                .map(|(id, _)| id)
-                .or_else(|| match self.cursor.fixed.as_slice() {
-                    [id] => Some(*id),
-                    _ => None,
-                });
+        let target = self
+            .data_cell()
+            .map(|(id, _)| id)
+            .or(match self.cursor.fixed.as_slice() {
+                [id] => Some(*id),
+                _ => None,
+            });
         self.focus_target(ui, target);
         s.can_copy_data = self.copyable().is_some();
         ui.set_data_copied(COPIED.with_borrow(|entries| !entries.is_empty()));
