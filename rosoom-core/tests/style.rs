@@ -1097,7 +1097,6 @@ fn change_selected_text_box_replaces_the_outline_and_keeps_rich_text() {
 fn paint_factors_survive_colour_changes_save_and_undo() {
     for label in ["Red", "Thick"] {
         let mut s = session();
-        let target = cell(&s, label);
         let original = text(&s, label);
         let is_shape = label == "Red";
         let extra = if is_shape {
