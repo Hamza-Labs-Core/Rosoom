@@ -931,6 +931,7 @@ component ShapeShelf inherits Rectangle {
             color:Tokens.ink; font-size:13px; vertical-alignment:center;
             text <=> root.query; horizontal-alignment:Tokens.rtl ? right : left;
             accessible-label:Tokens.rtl ? "البحث في الأشكال" : "Search shapes";
+            accessible-description:root.current >= 0 && root.current < root.rows.length ? root.rows[root.current].label : "";
             edited => {root.current = -1;grid.content-y=0px;root.search(self.text);}
             changed has-focus => {root.focused(self.has-focus);}
             accepted => {if root.rows.length>0 {root.insert(root.rows[max(0,root.current)].key);root.current=-1;grid.content-y=0px;}}

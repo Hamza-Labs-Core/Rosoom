@@ -670,3 +670,49 @@ fn a_new_list_under_the_pressed_tile_ends_the_drag() {
         }
     }
 }
+
+#[test]
+fn architecture_search_announces_and_inserts_from_the_keyboard() {
+    for rtl in [false, true] {
+        let hand = Hand::new(rtl);
+        let ui = &hand.0;
+        hand.open(Source::Shelf);
+        let query = if rtl { "نظام C4" } else { "C4 system" };
+        ui.set_shape_query(query.into());
+        ui.invoke_search_shapes(query.into());
+        hand.wait();
+        let name = if rtl { "نظام C4" } else { "C4 system" };
+        assert!(hand.find(name).is_some());
+        hand.key(Key::DownArrow);
+        hand.key(Key::Return);
+        hand.wait();
+        assert_eq!(ui.get_error(), "");
+        let page = hand.page();
+        assert_eq!(page.nodes.len(), 1);
+        assert_eq!(page.nodes[0].rtl, Some(rtl));
+        assert!(
+            page.nodes[0]
+                .source_style
+                .contains("rosoomArchitecture=c4System")
+        );
+    }
+}
+
+#[test]
+fn dragging_a_relation_leaves_only_a_connector() {
+    let hand = Hand::new(false);
+    let ui = &hand.0;
+    hand.open(Source::Shelf);
+    ui.set_shape_query("C4 relation".into());
+    ui.invoke_search_shapes(ui.get_shape_query());
+    hand.wait();
+    let source = hand.find("C4 relation").unwrap();
+    let view = ui.invoke_view_centre();
+    let to = hand.carry(source, (view.x, view.y));
+    hand.release(to);
+    assert_eq!(ui.get_error(), "");
+    let page = hand.page();
+    assert!(page.nodes.is_empty());
+    assert_eq!(page.edges.len(), 1);
+    assert!(page.edges[0].stroke.end_arrow);
+}

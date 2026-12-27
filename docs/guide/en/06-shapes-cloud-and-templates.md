@@ -12,6 +12,14 @@ The shapes are in groups, such as **General**, **Arrows**, **Basic**, **Flowchar
 
 With the keyboard, use <kbd>↑</kbd> and <kbd>↓</kbd> in the search field and press <kbd>Enter</kbd> to add the result. The six shapes you used most recently are listed first under **Recent**. When nothing matches, choose **Clear search**. To go back, press <kbd>Esc</kbd> or choose **Close library**.
 
+## Describe a software system
+
+- In **All shapes**, search for **C4**. Use the arrow keys to hear the result names and press <kbd>Enter</kbd> to add one. Start with a person and a system. Add a relation and drag its ends onto the two shapes.
+- For a closer view, add a boundary first, then place containers and components inside its dashed outline. Resize the boundary to leave room for its heading.
+- Select a shape or line and press <kbd>Ctrl+M</kbd> for **Edit data**. Change `title`, `description` and, where present, `technology`. For example, name a container “Orders API” and describe it as “Receives orders from the shop”. The label shows the values on separate lines. Keep the placeholders when editing the label.
+- Search for **Data flow** to connect an external entity, a process and a store. Use **Threat model** to mark trust boundaries and threats. Under **Integration patterns**, follow a message through a queue, router and translator.
+- Arabic templates wrap descriptions and align them to the right. Save as **.drawio** to keep the editable shapes, connectors and data.
+
 ## Make a three-step poster
 
 - In **All shapes**, search for **Step ribbon** under **Infographics**. Add one and type the first step. Press **Ctrl+D** twice, move the copies into a row and edit their labels.

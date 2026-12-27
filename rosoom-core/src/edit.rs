@@ -4651,6 +4651,7 @@ mod tests {
     }
 }
 
+mod architecture;
 mod arrange;
 mod caption;
 pub mod comments;

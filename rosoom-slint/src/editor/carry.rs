@@ -58,7 +58,15 @@ impl Editor {
         let copy = self.session.without_history();
         let session = std::mem::replace(&mut self.session, copy);
         let cursor = self.cursor.clone();
-        let made = self.add(ui, &item, middle, catalog).and_then(|()| {
+        // The drag image needs a vertex. Use the library arrow for the
+        // temporary copy only. Dropping it creates an editable connector.
+        let preview = match &item {
+            Item::Shape(key) if matches!(key.as_str(), "c4Relation" | "dfdFlow") => {
+                &Item::Shape("singleArrow".into())
+            }
+            other => other,
+        };
+        let made = self.add(ui, preview, middle, catalog).and_then(|()| {
             let seen = self.active().visible_selection_bounds(&self.cursor.nodes);
             let seen = seen.context("nothing to drag")?;
             let page = self.session.shown_page(self.page);

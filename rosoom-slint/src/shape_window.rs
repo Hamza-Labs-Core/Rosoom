@@ -234,6 +234,30 @@ impl Editor {
             b.x += fit(x, w, page.width);
             b.y += fit(y, h, page.height);
         }
+        if matches!(
+            entry.group,
+            "C4" | "Data flow" | "Threat model" | "Integration patterns"
+        ) {
+            use rosoom_core::edit::Cell;
+            let rtl = ui.get_rtl();
+            match self.session.insert_architecture(
+                self.page,
+                ui.get_layer() as usize,
+                key,
+                b,
+                rtl,
+            )? {
+                Cell::Shape(id) => self.select_new(id),
+                Cell::Line(id) => {
+                    self.cursor = Cursor {
+                        edge: Some(id),
+                        ..Default::default()
+                    }
+                }
+            }
+            tracing::debug!(shape = entry.key, rtl, "inserted architecture template");
+            return Ok(());
+        }
         let id = if entry.group == "UML" {
             let rtl = ui.get_rtl();
             let id = self

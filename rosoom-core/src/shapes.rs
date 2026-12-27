@@ -689,6 +689,63 @@ pub static LIBRARY: &[Entry] = &[
     drawn("mxgraph.er.weak_entity", "Chen", "Weak entity", "كيان ضعيف"),
     drawn("mxgraph.er.attribute", "Chen", "Attribute", "صفة"),
     drawn("mxgraph.er.relationship", "Chen", "Relationship", "علاقة"),
+    drawn("c4Person", "C4", "C4 person", "شخص C4"),
+    drawn("c4System", "C4", "C4 system", "نظام C4"),
+    drawn("c4Container", "C4", "C4 container", "حاوية C4"),
+    drawn("c4Component", "C4", "C4 component", "مكوّن C4"),
+    drawn("c4Boundary", "C4", "C4 boundary", "حدود C4"),
+    drawn("c4Relation", "C4", "C4 relation", "علاقة C4"),
+    drawn("dfdEntity", "Data flow", "External entity", "كيان خارجي"),
+    drawn("dfdProcess", "Data flow", "Data process", "عملية معالجة"),
+    drawn("dfdStore", "Data flow", "Data store", "مخزن بيانات"),
+    drawn(
+        "dfdFlow",
+        "Data flow",
+        "Data flow arrow",
+        "سهم تدفق البيانات",
+    ),
+    drawn(
+        "threatBoundary",
+        "Threat model",
+        "Trust boundary",
+        "حدود الثقة",
+    ),
+    drawn(
+        "threatActor",
+        "Threat model",
+        "Threat actor",
+        "مصدر التهديد",
+    ),
+    drawn(
+        "threatRisk",
+        "Threat model",
+        "Threat scenario",
+        "سيناريو تهديد",
+    ),
+    drawn(
+        "eipMessage",
+        "Integration patterns",
+        "Integration message",
+        "رسالة تكامل",
+    ),
+    drawn(
+        "eipQueue",
+        "Integration patterns",
+        "Message queue",
+        "طابور الرسائل",
+    ),
+    drawn(
+        "eipRouter",
+        "Integration patterns",
+        "Message router",
+        "موجّه الرسائل",
+    ),
+    drawn(
+        "eipTranslator",
+        "Integration patterns",
+        "Message translator",
+        "محوّل الرسائل",
+    ),
 ];
 // Snapshots share both the original style and its last local outline. Translation,
 // paint and text changes do not invalidate guides. A resize replaces one entry.
@@ -962,6 +1019,12 @@ pub fn unknown(raw: &str) -> Option<&str> {
 /// The shape of the library that a saved style shows. draw.io has several
 /// names for some of them.
 pub fn entry(raw: &str) -> Option<&'static Entry> {
+    if let Some(role) = crate::formats::drawio::said(raw, "rosoomArchitecture")
+        && let Some(spec) = crate::panel::architecture(role)
+        && key(spec.native) == key(raw)
+    {
+        return LIBRARY.iter().find(|e| e.key == role);
+    }
     if let Some(role) = crate::formats::drawio::said(raw, "rosoomUml")
         && let Some(e) = LIBRARY.iter().find(|e| e.group == "UML" && e.key == role)
         && let Some(style) = crate::panel::uml_style(role)
@@ -1094,6 +1157,9 @@ fn band(b: Box2, horizontal: bool, [first, last]: [f32; 2]) -> Option<crate::Pat
     path.finish()
 }
 pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
+    if let Some(spec) = crate::panel::architecture(raw) {
+        return geometry(&spec.style(raw), b);
+    }
     if let Some(style) = crate::panel::uml_style(raw) {
         return geometry(&style, b);
     }
