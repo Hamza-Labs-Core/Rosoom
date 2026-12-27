@@ -186,13 +186,8 @@ Press **F4** again to leave mind map mode. To continue a saved map or the Mind m
 | F3 | Copy the whole map as a tab-indented list, including folded ideas |
 | Shift+F3 | Create a map from clipboard text, even outside mind map mode |
 
-Copy one title per line with a single root. Indent each level by two spaces or one tab. For example, copy these lines and press **Shift+F3** on the drawing.
+Write one title per line. Start with a single root and indent each level by two spaces or one tab.
 
-```text
-Workshop
-  Guests
-    Invitations
-  Venue
-```
+For example, type `Workshop` on the first line. Start the second line with two spaces followed by `Guests`, the third with four spaces followed by `Invitations`, and the fourth with two spaces followed by `Venue`. Copy the four lines, focus the drawing and press **Shift+F3**.
 
 The drawing’s accessible label includes the selected idea, level, number of children and fold state. Save as draw.io to keep the shapes, connectors, colours and hidden branches. Use Space in Rosoom to reopen a folded branch.
