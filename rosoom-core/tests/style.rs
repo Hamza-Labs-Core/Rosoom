@@ -936,7 +936,7 @@ fn change_shape_keeps_identity_formatting_and_both_ends_in_one_step() {
             (&old.label, old.fill, old.stroke, old.font_size),
             (&new.label, new.fill, new.stroke, new.font_size)
         );
-        if old.locked {
+        if old.locked || !ids.contains(&old.id) {
             assert_eq!(old, new);
         } else {
             assert_eq!(new.kind, NodeKind::Diamond);
@@ -1053,5 +1053,37 @@ fn replacement_search_matches_both_languages_and_excludes_compound_templates() {
         if matches!(entry.key, "pool" | "table" | "umlClass" | "umlSequence") {
             assert!(!replacement(entry));
         }
+    }
+}
+
+#[test]
+fn change_selected_text_box_replaces_the_outline_and_keeps_rich_text() {
+    for (source, target, kind) in [
+        ("text", "rhombus", NodeKind::Diamond),
+        ("shape=text", "ellipse", NodeKind::Ellipse),
+    ] {
+        let xml=FILE.replace(r#"value="Words" style="text;html=0;"#, &format!(r#"value="&lt;b&gt;Words&lt;/b&gt;" style="{source};html=1;autosize=1;fontSize=19;align=right;"#));
+        let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let old = shape(&s, "Words").clone();
+        assert_eq!(old.kind, NodeKind::TextBox);
+        assert!(old.html_label.is_some());
+        assert_eq!(s.change_shape(0, &[old.id], target).unwrap(), 1);
+        let saved = write_drawio(&s).unwrap();
+        let reopened = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+        for doc in [&s, &reopened] {
+            let n = shape(doc, "Words");
+            assert_eq!(n.kind, kind);
+            assert_eq!(n.bounds, old.bounds);
+            assert_eq!(n.html_label, old.html_label);
+            assert_eq!(n.font_size, old.font_size);
+            assert!(n.source_style.contains("align=right;"));
+            assert!(
+                !n.source_style
+                    .split(';')
+                    .any(|part| matches!(part, "text" | "shape=text" | "autosize=1"))
+            );
+        }
+        assert!(s.undo());
+        assert_eq!(shape(&s, "Words"), &old);
     }
 }

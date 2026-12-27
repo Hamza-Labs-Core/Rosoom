@@ -1420,10 +1420,18 @@ impl DiagramSession {
             }
             let mut style = outline.clone();
             for part in n.own_style().split(';').filter(|p| !p.is_empty()) {
-                if part
-                    .split_once('=')
-                    .map_or_else(|| drawio::only_look(part), |(k, _)| !outline_parameter(k))
-                {
+                // Bare text and shape=text both describe the old outline. A
+                // label-sized text box must also stop resizing to its contents.
+                let keep = match part.split_once('=') {
+                    None => drawio::only_look(part),
+                    Some(("autosize" | "autoSize", "1" | "true"))
+                        if n.kind == NodeKind::TextBox =>
+                    {
+                        false
+                    }
+                    Some((key, _)) => !outline_parameter(key),
+                };
+                if keep {
                     style.push_str(part);
                     style.push(';');
                 }
