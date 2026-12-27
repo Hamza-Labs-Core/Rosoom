@@ -118,13 +118,14 @@ impl Editor {
                 styled.background.clone_from(&page.background);
                 page = std::borrow::Cow::Owned(styled);
             }
-            let jpeg = matches!(ext, "jpeg" | "jpg");
+            let opaque_only = matches!(ext, "jpeg" | "jpg" | "gif");
             let fill = ui.get_picture_fill();
             if fill != 0 && page.paper.has_photo() {
                 page.to_mut().paper.clear_photo();
             }
             if fill == 2
-                || (jpeg && (fill == 1 || page.background_color().is_none_or(|c| c[3] != 255)))
+                || (opaque_only
+                    && (fill == 1 || page.background_color().is_none_or(|c| c[3] != 255)))
             {
                 let [r, g, b, _] = look.map_or([255; 4], |dark| dark.paper);
                 page.to_mut().background = Some(format!("#{r:02x}{g:02x}{b:02x}"));
@@ -138,6 +139,7 @@ impl Editor {
                 "png" => rosoom_render::png_with_diagram(
                     &page, options, region, size, &LocalText, diagram,
                 )?,
+                "gif" => rosoom_render::picture_gif(&page, options, region, size, &LocalText)?,
                 _ => rosoom_render::picture_encoded(
                     &page,
                     options,

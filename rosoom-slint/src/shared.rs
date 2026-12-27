@@ -56,6 +56,8 @@ pub(crate) fn hand_over(dark: bool, arabic: bool, white: bool) {
 /// Give a window the shared Settings and help. From here on it follows the
 /// shared choices.
 pub(crate) fn install(ui: &EditorWindow) {
+    ui.global::<crate::Tokens>()
+        .set_reduced_motion(maktab_kit::motion::reduced());
     if !settings::active() {
         let own = Choices {
             language: language(true),

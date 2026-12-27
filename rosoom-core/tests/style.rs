@@ -836,7 +836,15 @@ fn visual_properties_round_trip_and_undo_together() {
             );
         }
         let svg = rosoom_core::write::write_svg(&s, 0).unwrap();
-        assert!(!svg.contains("stroke-dasharray"));
+        // Only the `flowAnimation=1` connector ("Thick") uses CSS `stroke-dasharray`;
+        // static dashed shapes and connectors bake their dashes into `<path>` segments.
+        assert_eq!(svg.matches("stroke-dasharray").count(), 1, "{svg}");
+        assert_eq!(
+            svg.matches(r#"class="rosoom-flow" stroke-dasharray="#)
+                .count(),
+            1,
+            "{svg}"
+        );
         rosoom_core::parse(svg.as_bytes()).unwrap();
         assert!(s.undo());
         assert_eq!(text(&s, label), old);

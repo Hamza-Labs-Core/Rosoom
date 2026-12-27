@@ -6,11 +6,13 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 
 | Keys | What it does |
 |---|---|
+| <kbd>F5</kbd> | Start or stop step-by-step playback in an editable drawing (outside mind map mode) |
 | <kbd>F7</kbd> | Check the spelling across all pages in an editable diagram, or go to the next word. In a view-only drawing, show or hide the overview map |
 | <kbd>Alt+F7</kbd> | Show or hide the overview map |
 | <kbd>Alt+Arrow</kbd> | Pan with the map open |
 | <kbd>F9</kbd> | Search the shape outline in an editable diagram |
 | <kbd>Shift+F9</kbd> | Read diagram and check accessibility in an editable drawing |
+| <kbd>Ctrl+F9</kbd> | Check diagram rules for Flowcharts and BPMN |
 | <kbd>Ctrl+Shift+B</kbd> | Compare the active diagram with another version on disk |
 | <kbd>F11</kbd> | Toggle full screen. Esc exits |
 | <kbd>Page Up</kbd> / <kbd>Page Down</kbd> | Previous or next page in full screen |
@@ -49,6 +51,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Ctrl+H</kbd> | Find and replace diagram labels |
 | <kbd>F3</kbd>, <kbd>Shift+F3</kbd> | Next or previous result while searching |
 | <kbd>Ctrl+M</kbd> | Edit the data of the selection, the page and the file. <kbd>Ctrl+Enter</kbd> applies it |
+| <kbd>Ctrl+Shift+M</kbd> | Link data from a sheet, configure data graphics and export reports |
 | <kbd>Ctrl+Home</kbd>, <kbd>Ctrl+End</kbd> | Fold or unfold the selected container |
 | <kbd>Shift+F10</kbd> | Open the menu for the selection |
 | <kbd>F6</kbd> or <kbd>Alt+U</kbd> | Go to the update bar or the plug-in and macro notice, when shown |
@@ -182,6 +185,26 @@ These keys work in cells, labels and every other text field.
 | <kbd>Enter</kbd> | Replace the word with the selected suggestion, or run the selected action |
 | <kbd>F7</kbd> | Move to the next misspelled word |
 | <kbd>Esc</kbd> | Close the spelling card |
+
+## In step-by-step playback
+
+| Keys | What it does |
+|---|---|
+| <kbd>→</kbd>, <kbd>←</kbd> | Next or previous step (reversed in right-to-left Arabic diagrams) |
+| <kbd>Space</kbd>, <kbd>↓</kbd>, <kbd>Page Down</kbd> | Next step |
+| <kbd>Backspace</kbd>, <kbd>↑</kbd>, <kbd>Page Up</kbd> | Previous step |
+| <kbd>Home</kbd>, <kbd>End</kbd> | First or last step |
+| <kbd>Esc</kbd> or <kbd>F5</kbd> | Exit step-by-step playback |
+
+## In Check diagram rules
+
+| Keys | What it does |
+|---|---|
+| <kbd>↑</kbd>, <kbd>↓</kbd>, <kbd>Page Up</kbd>, <kbd>Page Down</kbd> | Move through findings and highlight each item on the page |
+| <kbd>Enter</kbd> | Jump to the selected item and close the checker |
+| <kbd>Delete</kbd> | Ignore the selected finding on that cell |
+| <kbd>Shift+Delete</kbd> | Ignore that rule on the page |
+| <kbd>Esc</kbd> | Close the rule checker |
 
 ## While comparing versions
 
