@@ -855,13 +855,26 @@ pub(crate) fn canonical_page(
     p_idx: usize,
     saving: bool,
 ) -> Result<String> {
+    page_xml(page, p_idx, saving, false)
+}
+
+fn page_xml(
+    page: &crate::edit::DiagramPage,
+    p_idx: usize,
+    saving: bool,
+    plain_recovery: bool,
+) -> Result<String> {
     let mut out = String::new();
     out.push_str(&format!("  <diagram id=\"page-{}\" name=\"", p_idx + 1));
     escape_xml_attr(&page.name, &mut out);
     out.push_str("\">\n    <mxGraphModel page=\"1\" pageScale=\"1\"");
     optional_attr("background", page.background.as_deref(), &mut out);
     let p = &page.paper;
-    optional_attr("gridSize", Some(&p.grid.to_string()), &mut out);
+    // Plain recovery is read by Rosoom, which supplies its own default.
+    // Normal draw.io files need explicit spacing for other editors.
+    if !plain_recovery || p.grid != crate::edit::Paper::default().grid {
+        optional_attr("gridSize", Some(&p.grid.to_string()), &mut out);
+    }
     optional_attr("gridColor", p.grid_color.as_deref(), &mut out);
     optional_attr("backgroundImage", p.source.as_deref(), &mut out);
     optional_attr("rosoomUnit", Some(p.unit.symbol()), &mut out);
@@ -1651,7 +1664,7 @@ pub(crate) fn write_wide(session: &DiagramSession, keep: bool) -> Result<(String
     around.open(session.pages().len(), vars, &mut out)?;
     for (index, page) in session.pages().iter().enumerate() {
         around.between(index, &mut out);
-        let mut generated = canonical_page(page, index, true)?;
+        let mut generated = page_xml(page, index, true, !keep)?;
         let mut diagram = String::new();
         if !keep || page.origin.write(&generated, &mut diagram).is_err() {
             if page.origin.is_some() {
@@ -1659,7 +1672,7 @@ pub(crate) fn write_wide(session: &DiagramSession, keep: bool) -> Result<(String
                 // Written once more, now that the file has nothing of it.
                 let mut page = page.clone();
                 page.origin = Default::default();
-                generated = canonical_page(&page, index, true)?;
+                generated = page_xml(&page, index, true, true)?;
             }
             diagram = generated;
         }

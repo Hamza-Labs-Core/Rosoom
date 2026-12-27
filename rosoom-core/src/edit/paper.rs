@@ -124,7 +124,7 @@ impl Paper {
         };
         p.grid = number("gridSize")
             .filter(|n| (0.01..=MAX_COORD).contains(n))
-            .unwrap_or(20.);
+            .unwrap_or(p.grid);
         p.margin = number("rosoomMargin")
             .filter(|n| (0. ..=MAX_COORD).contains(n))
             .unwrap_or(0.);
