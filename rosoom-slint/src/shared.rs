@@ -24,6 +24,7 @@ pub fn start_settings() {
     // A style can be copied from one window to another. Each is a process.
     if let Some(folder) = editor::kept() {
         editor::share_styles(&folder);
+        editor::persist_in(folder);
     }
 }
 

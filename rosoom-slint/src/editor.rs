@@ -53,7 +53,9 @@ mod paper;
 mod picture;
 #[path = "print.rs"]
 pub mod print;
+mod recent;
 mod saving;
+pub(crate) use recent::persist_in;
 #[path = "shape_window.rs"]
 mod shape_window;
 mod stand_in;
@@ -2283,6 +2285,7 @@ impl Editor {
                 self.rendered = None;
             }
             self.current_file = Some(resolved.clone());
+            ui.invoke_remember_saved(resolved.to_string_lossy().as_ref().into());
             ui.set_doc_name(file_name(path).into());
             let save_default = crate::update::default_document_path(
                 false,
@@ -2515,7 +2518,6 @@ fn set_default_paths(ui: &EditorWindow, editor: &Editor) {
 /// A file marked as locked is shown view only too, until someone who was asked
 /// wants to `edit` it.
 fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path, edit: bool) -> Result<()> {
-    crate::store::restore_missing(file);
     let bytes = read_file(file)?;
     // Those of the drawing that is open until now. Reading a file finds its own.
     rosoom_core::edit::forget_routes();
@@ -2618,8 +2620,8 @@ fn with_composed(base: &str, preedit: &str, anchor: i32, cursor: i32) -> (String
 /// The files the picker offers. A flat .fodg drawing cannot be read.
 const OPEN_TYPES: &[&str] = &["drawio", "dio", "xml", "svg", "png", "vsdx", "odg"];
 
-/// Opens a file. The flag lets a file that is locked for reading be edited.
-type OpenFile = Rc<dyn Fn(&Path, bool)>;
+/// Open a file, optionally unlocking it or skipping backup recovery for a recent entry.
+type OpenFile = Rc<dyn Fn(&Path, bool, bool)>;
 
 /// The system's file picker and the file it returns.
 fn wire_open(
@@ -2630,14 +2632,19 @@ fn wire_open(
     updates: &Rc<Option<crate::update::UpdateHandle>>,
 ) {
     let updates = updates.clone();
+    let history = recent::install(ui, state.borrow().current_file.as_deref());
     let open: OpenFile = {
+        let list = history.list.clone();
         let weak = ui.as_weak();
         let (state, installing, catalog) = (state.clone(), installing.clone(), catalog.clone());
-        Rc::new(move |path, edit| {
+        Rc::new(move |path, edit, from_recent| {
             let Some(w) = weak.upgrade() else { return };
             if is_update_installing(&installing, &w) {
                 tracing::debug!("blocked open while update installation is in progress");
                 return;
+            }
+            if !from_recent {
+                crate::store::restore_missing(path);
             }
             let opened = show_file(&w, &mut state.borrow_mut(), path, edit);
             if let Err(error) = opened {
@@ -2651,6 +2658,7 @@ fn wire_open(
             if let Some(updates) = updates.as_ref() {
                 updates.opened(path);
             }
+            list.opened(path);
             let has_sets = catalog.lock().unwrap().has_sets();
             if has_sets {
                 w.invoke_apply_cloud_art();
@@ -2661,22 +2669,29 @@ fn wire_open(
         })
     };
     let chosen = open.clone();
-    ui.on_open_file(move |path| chosen(Path::new(path.as_str()), false));
+    ui.on_open_file(move |path| chosen(Path::new(path.as_str()), false, false));
     let (unlock, locked) = (open.clone(), state.clone());
     ui.on_edit_locked(move || {
         let file = locked.borrow().current_file.clone();
         if let Some(file) = file {
-            unlock(&file, true);
+            unlock(&file, true, false);
         }
     });
     let weak = ui.as_weak();
     let state = state.clone();
     ui.on_pick_file(move || {
         let Some(w) = weak.upgrade() else { return };
+        if w.get_from_recent() {
+            w.set_from_recent(false);
+            if let Some(path) = history.pending.take() {
+                open(&path, false, true);
+            }
+            return;
+        }
         let dropped = w.get_dropped_file();
         if !dropped.is_empty() {
             w.set_dropped_file(Default::default());
-            open(Path::new(dropped.as_str()), false);
+            open(Path::new(dropped.as_str()), false, false);
             return;
         }
         let folder = state.borrow().current_file.clone();
@@ -2701,7 +2716,7 @@ fn wire_open(
         if let Some(path) = picked
             && !w.get_confirm_close()
         {
-            open(&path, false);
+            open(&path, false, false);
         }
     });
 }
@@ -2842,6 +2857,7 @@ fn editor_internal(
     });
     first.painter = Some(painter.clone());
     if let Some(file) = input {
+        crate::store::restore_missing(file);
         show_file(&ui, &mut first, file, false)?;
     } else {
         set_default_paths(&ui, &first);
