@@ -1282,6 +1282,35 @@ fn page_xml(
             let mark = crate::edit::route_mark(&edge.waypoints);
             edge_style.push_str(&format!("rosoomRoute={mark};"));
         }
+        match edge.stroke.line_shape {
+            crate::LineShape::Connector => {}
+            crate::LineShape::Link => edge_style.push_str("shape=link;"),
+            crate::LineShape::FlexArrow => edge_style.push_str("shape=flexArrow;"),
+        }
+        if let Some(width) = edge.stroke.line_width {
+            edge_style.push_str(&format!("width={width};"));
+        }
+        for (key, alias, distance) in [
+            (
+                "sourcePerimeterSpacing",
+                "startSpacing",
+                edge.stroke.start_space,
+            ),
+            (
+                "targetPerimeterSpacing",
+                "endSpacing",
+                edge.stroke.end_space,
+            ),
+        ] {
+            if distance != 0. {
+                edge_style.push_str(&format!("{key}={distance};{alias}={distance};"));
+            }
+        }
+        if edge.stroke.line_shape == crate::LineShape::FlexArrow
+            && !edge_style.contains("fillColor=")
+        {
+            edge_style.push_str(&format!("fillColor={stroke_color};"));
+        }
         if let Some(jump) = edge.stroke.jump {
             let kind = match jump.kind {
                 crate::JumpKind::Arc => "arc",
@@ -1367,24 +1396,39 @@ fn page_xml(
         }
         if let Some(sz) = edge.stroke.start_size {
             edge_style.push_str(&format!("startSize={sz};"));
-        } else if edge.sleek && edge.stroke.start_arrow {
+        } else if edge.sleek
+            && edge.stroke.line_shape == crate::LineShape::Connector
+            && edge.stroke.start_arrow
+        {
             let sz = crate::arrow::sleek_drawio_marker_size(&edge.stroke, edge.stroke.start_kind);
             edge_style.push_str(&format!("startSize={sz};"));
         }
         if let Some(sz) = edge.stroke.end_size {
             edge_style.push_str(&format!("endSize={sz};"));
-        } else if edge.sleek && edge.stroke.end_arrow {
+        } else if edge.sleek
+            && edge.stroke.line_shape == crate::LineShape::Connector
+            && edge.stroke.end_arrow
+        {
             let sz = crate::arrow::sleek_drawio_marker_size(&edge.stroke, edge.stroke.end_kind);
             edge_style.push_str(&format!("endSize={sz};"));
         }
+        if edge.stroke.dash.is_empty() && !edge.stroke.fixed_dash {
+            edge_style.push_str("fixDash=0;");
+        }
         if !edge.stroke.dash.is_empty() {
-            edge_style.push_str("dashed=1;fixDash=1;dashPattern=");
+            let fixed = edge.stroke.fixed_dash;
+            let scale = if fixed { 1. } else { edge.stroke.width.max(1.) };
+            edge_style.push_str(if fixed {
+                "dashed=1;fixDash=1;dashPattern="
+            } else {
+                "dashed=1;fixDash=0;dashPattern="
+            });
             edge_style.push_str(
                 &edge
                     .stroke
                     .dash
                     .iter()
-                    .map(f32::to_string)
+                    .map(|v| (v / scale).to_string())
                     .collect::<Vec<_>>()
                     .join(" "),
             );

@@ -2267,3 +2267,55 @@ fn selection_menu_exposes_named_actions_in_both_languages() {
         assert!(h.0.get_selection().multiple);
     }
 }
+
+#[test]
+fn connector_controls_have_translated_names_and_edit_the_selected_line() {
+    use i_slint_backend_testing::ElementHandle;
+    let h = Hand::joined(Command::RouteStraight);
+    for rtl in [false, true] {
+        h.0.set_rtl(rtl);
+        for (en, ar) in [
+            ("Line type", "نوع الخط"),
+            ("Line jump", "قفزة الخط"),
+            ("Start gap", "مسافة البداية"),
+            ("End gap", "مسافة النهاية"),
+            ("Jump size", "حجم القفزة"),
+            ("Body width", "عرض الخط"),
+            ("Dash pattern", "نمط الشرط"),
+        ] {
+            let name = if rtl { ar } else { en };
+            assert!(
+                ElementHandle::find_by_accessible_label(&h.0, name)
+                    .next()
+                    .is_some(),
+                "{name}"
+            );
+        }
+    }
+    for (field, value) in [
+        (Field::LineShape, "1"),
+        (Field::LineWidth, "12"),
+        (Field::JumpKind, "3"),
+        (Field::JumpSize, "9"),
+        (Field::StartSpace, "4"),
+        (Field::EndSpace, "7"),
+        (Field::EndFill, "0"),
+        (Field::FixedDash, "1"),
+        (Field::Pattern, "1 4 6 4"),
+    ] {
+        h.0.invoke_edit(field, value.into());
+    }
+    let s = h.stroke();
+    assert_eq!(s.line_shape, rosoom_core::LineShape::Link);
+    assert_eq!(s.line_width, Some(12.));
+    assert_eq!(
+        s.jump,
+        Some(rosoom_core::Jump {
+            kind: rosoom_core::JumpKind::Sharp,
+            size: 9.
+        })
+    );
+    assert_eq!((s.start_space, s.end_space), (4., 7.));
+    assert!(s.fixed_dash && !s.end_fill);
+    assert_eq!(s.dash, [1., 4., 6., 4.]);
+}

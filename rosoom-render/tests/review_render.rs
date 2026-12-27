@@ -235,3 +235,42 @@ fn r30_worst_case_frame_time() {
     let r = render(&d.pages[0], 2800, 2800, &LocalText);
     eprintln!("frame render {:?} {:?}", t.elapsed(), r.err());
 }
+
+#[test]
+fn double_and_wide_connectors_use_distinct_cached_geometry() {
+    let draw = |style: &str| {
+        let xml = format!(
+            r#"<mxGraphModel pageWidth="240" pageHeight="120"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" edge="1" parent="1" style="strokeWidth=2;endArrow=block;{style}"><mxGeometry relative="1" as="geometry"><mxPoint x="20" y="60" as="sourcePoint"/><mxPoint x="220" y="60" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel>"#
+        );
+        let doc = parse(xml.as_bytes()).unwrap();
+        render(&doc.pages[0], 240, 120, &LocalText)
+            .unwrap()
+            .data()
+            .to_vec()
+    };
+    let mut images = std::collections::HashSet::new();
+    for style in [
+        "",
+        "shape=link;width=6;",
+        "shape=link;width=18;",
+        "shape=flexArrow;width=6;",
+        "shape=flexArrow;width=18;",
+    ] {
+        assert!(
+            images.insert(draw(style)),
+            "identical rendering for {style}"
+        );
+    }
+    let line = Stroke {
+        line_shape: LineShape::Link,
+        line_width: Some(12.),
+        width: 1.,
+        ..Default::default()
+    };
+    let built =
+        rosoom_core::arrow::build_connector(&[(0., 0.), (100., 0.), (100., 50.)], &line).unwrap();
+    let rails = built.shaft_paths[0].points();
+    assert_eq!(rails.len(), 6);
+    assert_eq!((rails[0].y, rails[5].y), (6., -6.));
+    assert_eq!((rails[2].x, rails[3].x), (94., 106.));
+}
