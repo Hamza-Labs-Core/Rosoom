@@ -1410,6 +1410,12 @@ fn arrange_and_theme_commands_preview_cancel_and_undo() {
         data
     };
     let initial = save("before.drawio");
+    ui.invoke_open_design(false);
+    keys(&ui, "t");
+    assert!(ui.get_design_open());
+    assert!(ui.get_design_message().contains("person"));
+    key(Key::Escape);
+    assert_eq!(initial, save("team-without-person.drawio"));
     for (theme, query) in [(false, "arrange"), (true, "diagram theme")] {
         run_command(&ui, query, true);
         assert!(
@@ -2068,4 +2074,33 @@ fn a_png_is_exported_as_drawn_or_in_4k_or_8k() {
     assert!(sizes[0].0.max(sizes[0].1) < 2000, "{sizes:?}");
     assert_eq!(sizes[1].0.max(sizes[1].1), 3840);
     assert_eq!(sizes[2].0.max(sizes[2].1), 7680);
+}
+
+#[test]
+fn select_a_team_from_the_keyboard_after_reopening() {
+    let ui = window();
+    speak(false);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chart.drawio");
+    let mut s = rosoom_core::edit::DiagramSession::new_blank(800., 600.).unwrap();
+    s.org_chart(
+        0,
+        b"name,manager\nPat,\nKim,Pat\nLee,Kim",
+        false,
+        false,
+        false,
+        |_| unreachable!(),
+    )
+    .unwrap();
+    let b = s.pages()[1].nodes[0].bounds;
+    fs::write(&path, rosoom_core::write::write_drawio(&s).unwrap()).unwrap();
+    ui.invoke_open_file(path.to_str().unwrap().into());
+    ui.invoke_switch_page(1);
+    click(&ui, b.x + b.w / 2., b.y + b.h / 2., false);
+    assert_eq!(ui.get_selection().label.as_str(), "Pat");
+    ui.invoke_open_design(false);
+    keys(&ui, "t");
+    assert!(!ui.get_design_open());
+    assert!(ui.get_selection().multiple);
+    assert!(!ui.get_dirty());
 }
