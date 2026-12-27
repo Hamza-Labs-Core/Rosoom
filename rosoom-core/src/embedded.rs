@@ -271,7 +271,9 @@ impl Budget {
         let mut count = 0;
         for pixel in original
             .data()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .step_by(((w * h) as usize / 1024).max(1))
         {
             for (total, component) in sum.iter_mut().zip(pixel) {
