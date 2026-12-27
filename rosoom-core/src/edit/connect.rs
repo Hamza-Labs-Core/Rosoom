@@ -923,10 +923,15 @@ pub(crate) fn met_on(edge: &DiagramEdge, sites: [Option<&Site>; 2]) -> Met {
 /// Read custom snap points only when showing or editing them. An empty
 /// array deliberately disables the preset points.
 pub(super) fn custom_ports(value: &str) -> Option<Vec<Port>> {
-    let points: Vec<[f32; 2]> = serde_json::from_str(value).ok()?;
+    let points: Vec<Vec<f32>> = serde_json::from_str(value).ok()?;
     points
         .into_iter()
-        .map(|[x, y]| ((0. ..=1.).contains(&x) && (0. ..=1.).contains(&y)).then(|| Port::at(x, y)))
+        .map(|pt| {
+            ((2..=5).contains(&pt.len())
+                && (0. ..=1.).contains(&pt[0])
+                && (0. ..=1.).contains(&pt[1]))
+            .then(|| Port::at(pt[0], pt[1]))
+        })
         .collect()
 }
 
@@ -972,6 +977,15 @@ impl DiagramNode {
             return points
                 .into_iter()
                 .map(|port| (port, site.fixed(port, Fixing::default())))
+                .collect();
+        }
+        if let Some(ratios) = crate::shapes::engineering::ports_of(&self.source_style) {
+            return ratios
+                .iter()
+                .map(|&(x, y)| {
+                    let port = Port::at(x, y);
+                    (port, site.fixed(port, Fixing::default()))
+                })
                 .collect();
         }
         let mut ports = SIDES.to_vec();
@@ -1095,8 +1109,16 @@ impl DiagramPage {
         to: Terminal,
         kind: RouteKind,
     ) -> DiagramEdge {
-        let curved = kind == RouteKind::Curved;
-        let orthogonal = kind == RouteKind::RightAngled;
+        let is_schematic = [from, to].into_iter().any(|t| match t {
+            Terminal::Node(id, _) => self
+                .nodes
+                .iter()
+                .find(|n| n.id == id)
+                .is_some_and(|n| n.source_style.is_schematic()),
+            Terminal::Point(..) => false,
+        });
+        let curved = !is_schematic && kind == RouteKind::Curved;
+        let orthogonal = is_schematic || kind == RouteKind::RightAngled;
         let stroke = Stroke {
             color: if curved {
                 [6, 182, 212, 255]
@@ -1104,7 +1126,7 @@ impl DiagramPage {
                 Stroke::default().color
             },
             width: if curved { 2.0 } else { Stroke::default().width },
-            end_arrow: true,
+            end_arrow: !is_schematic,
             ..Default::default()
         };
         let split = |t: Terminal| match t {
@@ -1151,7 +1173,7 @@ impl DiagramPage {
             jetty: [super::JETTY; 2],
             layer,
             curved,
-            rounded: orthogonal.then_some(true),
+            rounded: orthogonal.then_some(!is_schematic),
             auto_route: orthogonal,
             extra: None,
             locked: false,

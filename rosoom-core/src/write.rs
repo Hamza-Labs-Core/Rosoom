@@ -667,8 +667,18 @@ fn svg_view(
             "@media (prefers-reduced-motion: reduce){.rosoom-flow{animation:none !important;}}</style></defs>\n",
         );
     }
+    let has_schematic = page.has_schematic_nodes();
     for (nodes, lines) in page.paint_layers() {
+        let mut layer_walls: Vec<(crate::Box2, &str, Color, f32)> = Vec::new();
         for node in nodes.filter(|n| !hidden.contains(&n.id)) {
+            if node.source_style.is_wall() && node.rotation_deg.abs() < 0.1 {
+                layer_walls.push((
+                    node.bounds,
+                    &node.source_style,
+                    node.fill.unwrap_or(crate::shapes::floorplan::WALL_FILL),
+                    node.stroke_width,
+                ));
+            }
             let b = node.bounds;
             let (cx, cy) = b.center();
             let tf = if node.rotation_deg.abs() > 0.01 {
@@ -911,8 +921,20 @@ fn svg_view(
                         crate::Box2::new(x, b.y + 9., 20., 20.),
                     )?;
                 }
-                if !node.label.is_empty() {
-                    let (text, angle, subtitle) = node.caption_text(caption, &node.label);
+                let computed_dim = if node.label.is_empty() && node.source_style.is_dimension() {
+                    crate::shapes::floorplan::dimension_label_for(
+                        &node.source_style,
+                        node.bounds,
+                        page.paper.plan_scale,
+                        page.paper.plan_unit,
+                        page.paper.arabic_digits,
+                    )
+                } else {
+                    None
+                };
+                let effective_label = computed_dim.as_deref().unwrap_or(&node.label);
+                if !effective_label.is_empty() {
+                    let (text, angle, subtitle) = node.caption_text(caption, effective_label);
                     match node.sections(&text) {
                         Some(sections) => {
                             svg_sections(engine, &mut out, &sections, angle, text.bounds)?
@@ -935,6 +957,21 @@ fn svg_view(
                 out.push_str("</g>");
             }
         }
+        if layer_walls.len() >= 2 {
+            for patch in crate::shapes::floorplan::wall_seam_patches(&layer_walls) {
+                if let Some(crate::Fill::Solid(c)) = patch.fill {
+                    let (h, a) = hex_rgba(c);
+                    out.push_str("<path d=\"");
+                    write_svg_path_d(&patch.path, &mut out);
+                    out.push_str(&format!("\" fill=\"{h}\" fill-opacity=\"{a:.3}\"/>\n"));
+                }
+            }
+        }
+        let junction_dots = if has_schematic {
+            page.junction_shapes_for(&lines)
+        } else {
+            Vec::new()
+        };
 
         // The standalone SVG reader accepts paths but rejects CSS dash arrays.
         for conn in lines {
@@ -980,6 +1017,14 @@ fn svg_view(
             }
             if description.is_some() {
                 out.push_str("</g>");
+            }
+        }
+        for dot in junction_dots {
+            if let Some(crate::Fill::Solid(c)) = dot.fill {
+                let (h, a) = hex_rgba(c);
+                out.push_str("<path d=\"");
+                write_svg_path_d(&dot.path, &mut out);
+                out.push_str(&format!("\" fill=\"{h}\" fill-opacity=\"{a:.3}\"/>\n"));
             }
         }
     }
@@ -1180,6 +1225,15 @@ fn page_xml(
     optional_attr("gridColor", p.grid_color.as_deref(), &mut out);
     optional_attr("backgroundImage", p.source.as_deref(), &mut out);
     optional_attr("rosoomUnit", Some(p.unit.symbol()), &mut out);
+    if p.plan_unit != crate::edit::PlanUnit::Meter {
+        optional_attr("rosoomPlanUnit", Some(p.plan_unit.symbol()), &mut out);
+    }
+    if (p.plan_scale - 100.).abs() > 1e-3 {
+        optional_attr("rosoomPlanScale", Some(&p.plan_scale.to_string()), &mut out);
+    }
+    if p.arabic_digits {
+        optional_attr("rosoomArabicDigits", Some("1"), &mut out);
+    }
     optional_attr("rosoomMargin", Some(&p.margin.to_string()), &mut out);
     optional_attr(
         "rosoomRuler",
@@ -1489,6 +1543,14 @@ fn page_xml(
             }
             value = Some(text);
         }
+        if value.as_deref() == Some("")
+            && node.html_label.is_none()
+            && node.source_style.is_dimension()
+            && node.source_style.contains("rosoomDimAuto=1")
+            && let Some(dim) = page.dimension_text(node.id)
+        {
+            value = Some(dim);
+        }
         out.push_str("        ");
         let key = format!("n{}", node.id);
         let end = open_cell(&key, value.as_deref(), node.data.as_deref(), &mut out);
@@ -1499,6 +1561,7 @@ fn page_xml(
             b.x, b.y, b.w, b.h
         ));
     }
+    let schematic_junctions = page.schematic_junctions();
     for edge in &page.edges {
         ensure!(
             edge.label.len() <= crate::edit::MAX_LABEL_BYTES,
@@ -1709,11 +1772,46 @@ fn page_xml(
                 }
             }
         };
+        let near_junction = |pt: Option<(f32, f32)>| {
+            pt.is_some_and(|(px, py)| {
+                schematic_junctions
+                    .iter()
+                    .any(|&(jx, jy)| (px - jx).hypot(py - jy) <= 2.0)
+            })
+        };
+        let auto_start_dot = !schematic_junctions.is_empty()
+            && !edge.stroke.start_arrow
+            && edge.from_node.is_none()
+            && near_junction(edge.from_point);
+        let auto_end_dot = !schematic_junctions.is_empty()
+            && !edge.stroke.end_arrow
+            && edge.to_node.is_none()
+            && near_junction(edge.to_point);
         edge_style.push_str(&format!(
             "startArrow={};endArrow={};",
-            marker(edge.stroke.start_arrow, edge.stroke.start_kind),
-            marker(edge.stroke.end_arrow, edge.stroke.end_kind)
+            if auto_start_dot {
+                "oval"
+            } else {
+                marker(edge.stroke.start_arrow, edge.stroke.start_kind)
+            },
+            if auto_end_dot {
+                "oval"
+            } else {
+                marker(edge.stroke.end_arrow, edge.stroke.end_kind)
+            }
         ));
+        if auto_start_dot {
+            edge_style.push_str("startSize=5;");
+        }
+        if auto_end_dot {
+            edge_style.push_str("endSize=5;");
+        }
+        match (auto_start_dot, auto_end_dot) {
+            (true, true) => edge_style.push_str("rosoomAutoDot=both;"),
+            (true, false) => edge_style.push_str("rosoomAutoDot=start;"),
+            (false, true) => edge_style.push_str("rosoomAutoDot=end;"),
+            (false, false) => {}
+        }
         if !edge.stroke.start_fill {
             edge_style.push_str("startFill=0;");
         }

@@ -39,7 +39,9 @@ impl Hand {
         }
         ui.global::<Tokens>().set_reduced_motion(false);
         ui.show().unwrap();
-        ui.window().set_size(LogicalSize::new(1360.0, 960.0));
+        // Tall enough that lower Inspector controls inside `scroller := Flickable`
+        // stay within the Flickable viewport when the test backend walks accessibility.
+        ui.window().set_size(LogicalSize::new(1360.0, 2400.0));
         ui.invoke_focus_editor();
         let hand = Self(ui);
         wait(5);
@@ -78,9 +80,12 @@ impl Hand {
         self.0.invoke_pointer(Gesture::Down, x, y, false);
         self.0.invoke_pointer(Gesture::Up, x, y, false);
         wait(5);
+        self.draw();
+        wait(5);
     }
 
     fn press_button(&self, label: &str) {
+        self.draw();
         let btn = ElementHandle::find_by_accessible_label(&self.0, label)
             .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
             .filter(|e| e.size().width > 0.0)
