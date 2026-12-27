@@ -104,7 +104,7 @@ fn document_xml<'a>(s: &'a str, room: &Room) -> Result<Xml<'a>> {
     );
     Ok(d)
 }
-fn parse_xml(s: &str, nodes_limit: u32) -> Result<Xml<'_>> {
+pub(crate) fn parse_xml(s: &str, nodes_limit: u32) -> Result<Xml<'_>> {
     ensure!(weight::can_be_parsed(s), TOO_MANY_NAMES);
     let d = Xml::parse_with_options(
         s,
@@ -299,35 +299,61 @@ pub(crate) fn parse_cached(
     }
     let mut d = Document::default();
     if bytes.starts_with(b"PK") {
-        office::package(&mut d, bytes)?
-    } else {
-        let png;
-        let web = drawio::web_xml(bytes)?;
-        let s = if let Some(xml) = web.as_deref() {
-            xml
-        } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            png = drawio::png(bytes)?;
-            &png
+        if let Some(imported) = crate::import::import_zip_package(bytes)? {
+            for p in imported.session.pages() {
+                push_page(&mut d, p.lower()?)?;
+            }
         } else {
-            std::str::from_utf8(bytes)?
-        };
-        let doc = document_xml(s, &USUAL)?;
-        let root = doc.root_element();
-        match tag(root) {
-            "svg" => {
-                if let Some(content) = field(root, "content") {
-                    drawio::load(&mut d, xml(content)?.root_element(), shown)?
-                } else {
-                    svg::load(&mut d, s, root, fonts)?
+            office::package(&mut d, bytes)?
+        }
+    } else {
+        let stripped = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+        let trimmed = stripped.trim_ascii_start();
+        if trimmed.starts_with(b"{") || trimmed.starts_with(b"[") {
+            let imported = crate::import::import_json_bytes(stripped, None)?
+                .ok_or_else(|| anyhow::anyhow!("unsupported drawing"))?;
+            for p in imported.session.pages() {
+                push_page(&mut d, p.lower()?)?;
+            }
+        } else {
+            let png;
+            let web = drawio::web_xml(bytes)?;
+            let s = if let Some(xml) = web.as_deref() {
+                xml
+            } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                png = drawio::png(bytes)?;
+                &png
+            } else {
+                std::str::from_utf8(stripped)?
+            };
+            let doc = document_xml(s, &USUAL)?;
+            let root = doc.root_element();
+            match tag(root) {
+                "svg" => {
+                    if let Some(content) = field(root, "content") {
+                        drawio::load(&mut d, xml(content)?.root_element(), shown)?
+                    } else if let Some(imported) = crate::import::import_miro_svg_node(s, root)? {
+                        for p in imported.session.pages() {
+                            push_page(&mut d, p.lower()?)?;
+                        }
+                    } else {
+                        svg::load(&mut d, s, root, fonts)?
+                    }
                 }
+                "graphml" => {
+                    let imported = crate::import::import_graphml_node(root)?;
+                    for p in imported.session.pages() {
+                        push_page(&mut d, p.lower()?)?;
+                    }
+                }
+                "mxfile" | "mxGraphModel" => drawio::load_cached(&mut d, root, cache, shown)?,
+                "sp" | "cxnSp" | "spPr" | "prstGeom" | "grpSp" | "wsDr" | "spTree" | "pic" => {
+                    office::drawing(&mut d, root)?
+                }
+                "document-content" => office::odf(&mut d, root)?,
+                "PageContents" => visio::part(&mut d, root, "Page")?,
+                _ => bail!("unsupported drawing"),
             }
-            "mxfile" | "mxGraphModel" => drawio::load_cached(&mut d, root, cache, shown)?,
-            "sp" | "cxnSp" | "spPr" | "prstGeom" | "grpSp" | "wsDr" | "spTree" | "pic" => {
-                office::drawing(&mut d, root)?
-            }
-            "document-content" => office::odf(&mut d, root)?,
-            "PageContents" => visio::part(&mut d, root, "Page")?,
-            _ => bail!("unsupported drawing"),
         }
     }
     ensure!(

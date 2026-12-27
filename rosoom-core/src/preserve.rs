@@ -747,6 +747,37 @@ impl Origin {
     pub(crate) fn is_some(&self) -> bool {
         self.0.is_some()
     }
+
+    /// Map internal session node/edge IDs back to their original source XML cell IDs.
+    pub(crate) fn source_ids(&self) -> (HashMap<u64, String>, HashMap<u64, String>) {
+        let mut nodes = HashMap::new();
+        let mut edges = HashMap::new();
+        let Some(source) = self.0.as_ref() else {
+            return (nodes, edges);
+        };
+        let (scoped, base) = source.scoped_model();
+        let Ok(orig) = Document::parse(&scoped) else {
+            return (nodes, edges);
+        };
+        let Some(root) = orig.descendants().find(|n| n.has_tag_name("mxGraphModel")) else {
+            return (nodes, edges);
+        };
+        for c in root.descendants().filter(|c| c.has_tag_name("mxCell")) {
+            let Some(xml_id) = cell_id(c) else { continue };
+            let Some(offset) = c.range().start.checked_sub(base) else {
+                continue;
+            };
+            let Some(k) = source.keys.get(&offset) else {
+                continue;
+            };
+            if let Some(num) = k.strip_prefix('n').and_then(|s| s.parse::<u64>().ok()) {
+                nodes.insert(num, xml_id.to_string());
+            } else if let Some(num) = k.strip_prefix('e').and_then(|s| s.parse::<u64>().ok()) {
+                edges.insert(num, xml_id.to_string());
+            }
+        }
+        (nodes, edges)
+    }
     /// Preserve the entire original wrapper and payload without recompressing.
     pub(crate) fn unchanged_compressed(&self, generated: &str) -> Option<&str> {
         if self.1.is_some() {
