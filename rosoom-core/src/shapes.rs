@@ -893,6 +893,7 @@ struct StyleData {
     cached: std::sync::OnceLock<Cached>,
     spacing: bool,
     opacity: bool,
+    effects: bool,
     border: edit::Border,
     pose: edit::Pose,
     holds: edit::table::Holds,
@@ -911,11 +912,13 @@ struct Cached {
 impl From<String> for ShapeStyle {
     fn from(raw: String) -> Self {
         let shape = key(&raw);
+        let (opacity, effects) = crate::formats::drawio::paint_flags(&raw);
         if shape == "group" {
             // It is seen by its label alone, whatever shape its style says.
             return Self(std::sync::Arc::new(StyleData {
                 spacing: crate::formats::drawio::said(&raw, "spacing").is_some(),
-                opacity: raw.split(';').any(|v| v.starts_with("opacity=")),
+                opacity,
+                effects,
                 pose: edit::Pose::of(&raw),
                 raw,
                 ..Default::default()
@@ -935,7 +938,8 @@ impl From<String> for ShapeStyle {
         });
         Self(std::sync::Arc::new(StyleData {
             spacing: crate::formats::drawio::said(&raw, "spacing").is_some(),
-            opacity: raw.split(';').any(|v| v.starts_with("opacity=")),
+            opacity,
+            effects,
             border: edit::Border::of(&raw),
             pose: edit::Pose::of(&raw),
             holds: edit::table::Holds::of(&raw),
@@ -965,6 +969,9 @@ impl PartialEq for ShapeStyle {
     }
 }
 impl ShapeStyle {
+    pub(crate) fn has_effects(&self) -> bool {
+        self.0.effects
+    }
     pub(crate) fn has_spacing(&self) -> bool {
         self.0.spacing
     }
@@ -1113,6 +1120,11 @@ impl edit::DiagramNode {
             if key.starts_with("mxgraph.bpmn.") {
                 bpmn::ink(&self.source_style, i, sh);
             }
+        }
+        if !self.source_style.has_effects() {
+            return Ok(g);
+        }
+        for sh in &mut g.layers {
             crate::effects::paint(sh, &self.source_style, self.bounds);
         }
         g.layers = g
@@ -1135,6 +1147,9 @@ pub(crate) fn plain(raw: &str) -> bool {
 }
 /// Normalize a saved style to its library key.
 pub fn key(raw: &str) -> &str {
+    if plain(raw) {
+        return "rectangle";
+    }
     let first = raw.split(';').next().unwrap_or("");
     match raw
         .rsplit(';')

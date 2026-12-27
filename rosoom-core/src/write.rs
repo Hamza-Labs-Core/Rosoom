@@ -90,7 +90,41 @@ fn svg_connector(
     color: &str,
     alpha: f32,
 ) -> Result<()> {
-    let built = crate::arrow::build_geometry(pts, stroke, None, false, 1)?;
+    let mut built = crate::arrow::build_geometry(pts, stroke, None, false, 1)?;
+    // The SVG reader bounds individual numeric literals. Keep long shafts
+    // and their arrowheads in the same local coordinate system.
+    let extent = built
+        .shaft_paths
+        .iter()
+        .chain(&built.head_fills)
+        .chain(&built.head_strokes)
+        .chain(built.head_blanks.iter().flatten())
+        .map(|path| {
+            let b = path.bounds();
+            b.left()
+                .abs()
+                .max(b.right().abs())
+                .max(b.top().abs())
+                .max(b.bottom().abs())
+        })
+        .fold(0_f32, f32::max);
+    let unit = (extent / 10000.).ceil().max(1.);
+    if unit > 1. {
+        let tf = crate::Transform::from_scale(1. / unit, 1. / unit);
+        for path in built
+            .shaft_paths
+            .iter_mut()
+            .chain(&mut built.head_fills)
+            .chain(&mut built.head_strokes)
+            .chain(built.head_blanks.iter_mut().flatten())
+        {
+            *path = path
+                .clone()
+                .transform(tf)
+                .context("SVG connector coordinates")?;
+        }
+        out.push_str(&format!(r#"<g transform="scale({unit})">"#));
+    }
     let cap = match built.shaft_cap {
         crate::LineCap::Round => "round",
         crate::LineCap::Square => "square",
@@ -103,7 +137,7 @@ fn svg_connector(
     };
     let line = format!(
         r#"fill="none" stroke="{color}" stroke-opacity="{alpha:.3}" stroke-width="{}" stroke-linecap="{cap}" stroke-linejoin="{join}""#,
-        stroke.width
+        stroke.width / unit
     );
     let fill = format!(r#"fill="{color}" fill-opacity="{alpha:.3}""#);
 
@@ -134,13 +168,16 @@ fn svg_connector(
         write_svg_path_d(path, out);
         out.push_str(&format!(
             "\" fill=\"none\" stroke=\"{color}\" stroke-opacity=\"{alpha:.3}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"{}\"/>\n",
-            built.head_stroke_width,
+            built.head_stroke_width/unit,
             if built.head_stroke_join == crate::LineJoin::Round {
                 "round"
             } else {
                 "miter"
             }
         ));
+    }
+    if unit > 1. {
+        out.push_str("</g>");
     }
     Ok(())
 }
@@ -436,6 +473,15 @@ fn svg_view(
                 .all(|v| v.is_finite()),
         "invalid SVG viewport"
     );
+    // Preserve aspect ratio within the reader's maximum canvas dimensions.
+    let extent = view.w.max(view.h).max(view.x.abs()).max(view.y.abs());
+    let scale = if extent > 10000. { 9999. / extent } else { 1. };
+    let view = Box2::new(
+        view.x * scale,
+        view.y * scale,
+        view.w * scale,
+        view.h * scale,
+    );
     let mut out = String::with_capacity(2048);
     out.push_str(&format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
@@ -448,6 +494,9 @@ fn svg_view(
     if let Some(color) = options.background(page) {
         let (hex, a) = hex_rgba(color);
         out.push_str(&format!(r#"<rect id="page-background" x="{}" y="{}" width="{}" height="{}" fill="{hex}" fill-opacity="{a}"/>"#,view.x,view.y,view.w,view.h));
+    }
+    if scale < 1. {
+        out.push_str(&format!(r#"<g transform="scale({scale})">"#));
     }
     let mut logos = std::collections::HashMap::new();
     if let Some(pic) = &page.paper.image {
@@ -753,6 +802,9 @@ fn svg_view(
         }
     }
 
+    if scale < 1. {
+        out.push_str("</g>");
+    }
     out.push_str("</svg>\n");
     ensure!(out.len() <= crate::MAX_DOCUMENT_BYTES, "SVG export budget");
     roxmltree::Document::parse_with_options(
@@ -992,7 +1044,8 @@ fn page_xml(
             node.label.len() <= crate::edit::MAX_LABEL_BYTES,
             "node label exceeds reader 4,096-byte cap"
         );
-        let mut style = String::new();
+        use std::fmt::Write as _;
+        let mut style = String::with_capacity(node.source_style.len() + 160);
         if node.group && node.source_style.is_empty() {
             style.push_str("group;")
         } else if node.source_style.is_empty() {
@@ -1032,19 +1085,22 @@ fn page_xml(
         let [fill_from, stroke_from, text_from] = {
             let keys = ["fillColor", "strokeColor", "fontColor"];
             let source: &str = &node.source_style;
-            let inks = node.inks();
             if source.contains("=inherit") {
+                let inks = node.inks();
                 for key in keys {
                     crate::edit::set_style(&mut style, key, None);
                 }
+                [0, 1, 2].map(|i| {
+                    page.inherits(source, keys[i], node.group_id, inks[i], node.plain_ink())
+                })
+            } else {
+                [false; 3]
             }
-            [0, 1, 2]
-                .map(|i| page.inherits(source, keys[i], node.group_id, inks[i], node.plain_ink()))
         };
         if let Some(fill) = node.fill {
             let (h, a) = hex_rgba(fill);
             let h = if fill_from { "inherit" } else { &h };
-            style.push_str(&format!("fillColor={h};"));
+            write!(style, "fillColor={h};")?;
             if inherited || fill[3] < 255 {
                 style.push_str(&format!("fillOpacity={};", (a * 100.0).round() as u32));
             }
@@ -1055,10 +1111,11 @@ fn page_xml(
         }
         let (sh, sa) = hex_rgba(node.stroke);
         let sh = if stroke_from { "inherit" } else { &sh };
-        style.push_str(&format!(
+        write!(
+            style,
             "strokeColor={sh};strokeWidth={};fontSize={};",
             node.stroke_width, node.font_size
-        ));
+        )?;
         // A new cell with a style of its own, such as a copy, shows the spacing
         // of that style. One that the file has keeps what is written there.
         let styled =

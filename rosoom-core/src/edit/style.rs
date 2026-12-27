@@ -1010,9 +1010,16 @@ impl DiagramNode {
             }
             self.rotation_deg = new.rotation_deg.rem_euclid(360.);
         }
+        // Canonical style text supplies a spacing default for the writer. A
+        // paint-only edit must not turn it into explicit padding on the label.
+        let implicit_spacing = !self.source_style.has_spacing()
+            && style_value(before, "spacing") == style_value(text, "spacing");
         take!(self, old, new: kind, source_style, fill, stroke, stroke_width, font_size,
             font_family, text_color, plain_ink, radius, headline, rtl);
         let mut style = self.own_style().to_owned();
+        if implicit_spacing {
+            set_style(&mut style, "spacing", None);
+        }
         for key in INKS {
             // The writer says it for as long as the color is still that one.
             let asked = style_value(text, key).filter(|v| *v == "inherit");

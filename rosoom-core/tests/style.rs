@@ -873,3 +873,24 @@ fn sketch_preserves_arabic_runs_and_label_layout() {
     }
     assert_eq!(before, labels(&s));
 }
+
+#[test]
+fn paint_edits_preserve_implicit_and_explicit_spacing() {
+    let mut s = session();
+    let label = "شكل";
+    for spacing in [None, Some("9"), Some("0")] {
+        let mut raw = text(&s, label);
+        if let Some(value) = spacing {
+            raw.push_str(&format!(";spacing={value};"));
+        }
+        raw.push_str(";glass=1;");
+        set_text(&mut s, label, &raw).unwrap();
+        let raw = text(&s, label);
+        set_text(&mut s, label, &format!("{raw};shadow=1;")).unwrap();
+        let source = &shape(&s, label).source_style;
+        assert_eq!(
+            source.split(';').find_map(|v| v.strip_prefix("spacing=")),
+            spacing
+        );
+    }
+}

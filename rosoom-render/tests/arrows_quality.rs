@@ -1273,7 +1273,9 @@ fn clipped_parity() {
     assert!(!svg.contains("stroke-dasharray"));
     // Each visible dash now has geometry in the safe SVG subset.
     assert!(svg.len() < 512 * 1024);
-    rosoom_core::parse(svg.as_bytes()).unwrap();
+    let page = rosoom_core::parse(svg.as_bytes()).unwrap().pages.remove(0);
+    assert!(page.width <= 10000. && page.width > 9000.);
+    assert!(page.height > 0. && page.width / page.height > 100.);
 }
 
 #[test]

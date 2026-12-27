@@ -160,27 +160,24 @@ pub(crate) fn finish(mut s: Shape, raw: &str, b: Box2) -> impl Iterator<Item = S
     [Some(s), hatch, glass].into_iter().flatten()
 }
 
-pub(crate) fn connector(
+pub(crate) fn connector_shadow(
     items: &mut Vec<crate::Item>,
-    points: Vec<(f32, f32)>,
-    stroke: crate::Stroke,
+    points: &[(f32, f32)],
+    stroke: &crate::Stroke,
 ) {
     use crate::Item;
-    if stroke.shadow {
-        let mut shade = stroke.clone();
-        shade.shadow = false;
-        shade.color = [0, 0, 0, stroke.color[3] / 5];
-        items.push(Item::Shadow(vec![Item::Group {
-            opacity: 1.,
-            transform: Transform::from_translate(2., 3.),
-            clip: None,
-            items: vec![Item::Connector {
-                points: points.clone(),
-                stroke: shade,
-            }],
-        }]));
-    }
-    items.push(Item::Connector { points, stroke });
+    let mut shade = stroke.clone();
+    shade.shadow = false;
+    shade.color = [0, 0, 0, stroke.color[3] / 5];
+    items.push(Item::Shadow(vec![Item::Group {
+        opacity: 1.,
+        transform: Transform::from_translate(2., 3.),
+        clip: None,
+        items: vec![Item::Connector {
+            points: points.to_vec(),
+            stroke: shade,
+        }],
+    }]));
 }
 pub(crate) fn shadow(s: &Shape, raw: &str) -> Option<Shape> {
     if (s.stroke.is_some() || matches!(s.fill, Some(Fill::Solid(_))))
