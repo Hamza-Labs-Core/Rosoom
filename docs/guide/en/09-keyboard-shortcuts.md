@@ -174,25 +174,25 @@ These keys work in cells, labels and every other text field.
 
 ## Mind maps by keyboard
 
-Focus the drawing and press **F4** on an empty page to start. Type a title, press **Tab**, type the first idea, then press **Enter** for the next idea at the same level. Press **Esc** to finish typing without adding another idea. Use **F2** to edit a title later.
+Focus the drawing and press <kbd>F4</kbd> on an empty page to start. Type a title, press <kbd>Tab</kbd>, type the first idea, then press <kbd>Enter</kbd> for the next idea at the same level. Press <kbd>Esc</kbd> to finish typing without adding another idea. Use <kbd>F2</kbd> to edit a title later.
 
-Press **F4** again to leave mind map mode. To continue a saved map or the Mind map template, select one idea and press **F4**. Use a tree with one incoming connector per idea except the root. Editing the tree rearranges its shapes and replaces manual connector bends. In Arabic the root starts on the right.
+Press <kbd>F4</kbd> again to leave mind map mode. To continue a saved map or the Mind map template, select one idea and press <kbd>F4</kbd>. Use a tree with one incoming connector per idea except the root. Editing the tree rearranges its shapes and replaces manual connector bends. In Arabic the root starts on the right.
 
 | Keys | What it does |
 |---|---|
-| Tab | Add a child, opening a folded branch |
-| Enter | Add a sibling immediately below this idea. The root has no siblings |
-| Shift+Tab | Go to the parent |
-| ← / → | Go to the parent or first child. Directions reverse in Arabic |
-| ↑ / ↓ | Go to the previous or next sibling |
-| Shift+↑ / Shift+↓ | Move a branch with all its children among its siblings |
-| Space | Fold or open the branch |
-| F5 | Cycle the outline and connector colour for the whole branch |
-| F3 | Copy the whole map as a tab-indented list, including folded ideas |
-| Shift+F3 | Create a map from clipboard text, even outside mind map mode |
+| <kbd>Tab</kbd> | Add a child, opening a folded branch |
+| <kbd>Enter</kbd> | Add a sibling immediately below this idea. The root has no siblings |
+| <kbd>Shift+Tab</kbd> | Go to the parent |
+| <kbd>←</kbd> / <kbd>→</kbd> | Go to the parent or first child. Directions reverse in Arabic |
+| <kbd>↑</kbd> / <kbd>↓</kbd> | Go to the previous or next sibling |
+| <kbd>Shift+↑</kbd> / <kbd>Shift+↓</kbd> | Move a branch with all its children among its siblings |
+| <kbd>Space</kbd> | Fold or open the branch |
+| <kbd>F5</kbd> | Cycle the outline and connector colour for the whole branch |
+| <kbd>F3</kbd> | Copy the whole map as a tab-indented list, including folded ideas |
+| <kbd>Shift+F3</kbd> | Create a map from clipboard text, even outside mind map mode |
 
 Write one title per line. Start with a single root and indent each level by two spaces or one tab.
 
-For example, type `Workshop` on the first line. Start the second line with two spaces followed by `Guests`, the third with four spaces followed by `Invitations`, and the fourth with two spaces followed by `Venue`. Copy the four lines, focus the drawing and press **Shift+F3**.
+For example, type `Workshop` on the first line. Start the second line with two spaces followed by `Guests`, the third with four spaces followed by `Invitations`, and the fourth with two spaces followed by `Venue`. Copy the four lines, focus the drawing and press <kbd>Shift+F3</kbd>.
 
 The drawing’s accessible label includes the selected idea, level, number of children and fold state. Save as draw.io to keep the shapes, connectors, colours and hidden branches. Use Space in Rosoom to reopen a folded branch.

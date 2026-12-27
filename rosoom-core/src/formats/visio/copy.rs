@@ -74,7 +74,7 @@ impl DiagramSession {
                     "visioLayerStarts",
                     &serde_json::to_string(&starts)?,
                 );
-                for (i, l) in info.layers.iter().enumerate().filter(|(_, l)| !l.print) {
+                for (i, _l) in info.layers.iter().enumerate().filter(|(_, l)| !l.print) {
                     attr(&mut out, &format!("visioPrint{i}"), "0");
                 }
             }
