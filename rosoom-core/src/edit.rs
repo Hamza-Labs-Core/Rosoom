@@ -3938,6 +3938,15 @@ fn resolve_as_seen(
         })
     };
 
+    let effective_stroke = |edge: &DiagramEdge| {
+        let mut stroke = edge.stroke.clone();
+        if stroke.dash.is_empty() && edge.flow_animation().is_some() {
+            stroke.dash = steps::FLOW_DEFAULT_DASH.to_vec();
+            stroke.fixed_dash = true;
+        }
+        stroke
+    };
+
     let multi_inputs: Vec<crate::arrow::MultiEdgeInput> = visible
         .iter()
         .zip(&met)
@@ -3946,7 +3955,7 @@ fn resolve_as_seen(
             to: attach(met[1]),
             from_point: edge.from_point,
             to_point: edge.to_point,
-            stroke: edge.stroke.clone(),
+            stroke: effective_stroke(edge),
             // A line to a folded shape has its own place on the side already.
             sleek: edge.sleek && !(edge.auto_route && nodes(edge) != nodes(own_of(i))),
         })
@@ -3955,7 +3964,7 @@ fn resolve_as_seen(
 
     let mut staged = Vec::with_capacity(visible.len());
     for ((vis_idx, &(own, edge)), (met, mut bends)) in visible.iter().enumerate().zip(met) {
-        let mut stroke = edge.stroke.clone();
+        let mut stroke = effective_stroke(edge);
         if let Some(visual) = edge.extra.as_deref() {
             stroke.sketch = crate::effects::sketch(visual);
             stroke.shadow = crate::formats::drawio::said(visual, "shadow") == Some("1");
@@ -5101,9 +5110,12 @@ pub use paper::{Paper, Unit};
 mod layers;
 mod photo;
 mod route;
+mod rules;
 mod selection;
+mod sheet;
 mod source;
 mod state;
+mod steps;
 mod style;
 pub(crate) mod table;
 mod uml;
@@ -5133,8 +5145,14 @@ pub use outline::outline_curve;
 use route::Scene;
 pub(crate) use route::{CURVE_MARK, is_route, right_angled, route_mark};
 pub use route::{Grip, RouteKind, forget_routes};
+pub use rules::{DiagramRule, RuleFinding};
+pub use sheet::{
+    BadgeKind, DataGraphicRule, RuleCondition, RuleGraphic, SheetLinkConfig, SheetLinkOutcome,
+    SheetTable, normalize_property_name, parse_sheet_table,
+};
 pub(crate) use state::unlocked;
 pub use state::{CellState, Fold, FoldSign};
+pub use steps::{FLOW_DEFAULT_DASH, FlowAnimation, StepGroup, StepSource};
 pub use style::{BadStyle, Cell, CellStyle, Unworn, Worn};
 pub(crate) use style::{SHARES, matching_opacity, split_opacity};
 pub use table::{TableEdit, TablePart, TableText, new_table_size};

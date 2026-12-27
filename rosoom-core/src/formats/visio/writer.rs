@@ -150,10 +150,8 @@ fn properties(out: &mut String, data: Option<&CellData>) {
         {
             destinations.insert(i);
         } else if !key.starts_with("visio")
-            && !matches!(
-                key.as_str(),
-                "link" | "tooltip" | "description" | crate::edit::comments::KEY
-            )
+            && !key.starts_with("rosoom")
+            && !matches!(key.as_str(), "link" | "tooltip" | "description")
         {
             let ix = props.len();
             write!(props, r#"<Row N="Custom{ix}">"#).unwrap();

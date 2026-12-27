@@ -55,12 +55,15 @@ mod picture;
 #[path = "print.rs"]
 pub mod print;
 mod recent;
+mod rules_ui;
 mod saving;
 pub(crate) use recent::persist_in;
 #[path = "shape_window.rs"]
 mod shape_window;
+mod sheet_ui;
 mod stand_in;
 mod state;
+mod steps_ui;
 mod style;
 pub use style::share_styles;
 mod table;
@@ -404,8 +407,17 @@ fn raster_tiles(
     Ok((tiles, partial))
 }
 
-/// The revision, the page, the dark page it is on, and whether it is in Arabic.
-type PaintKey = (u64, usize, Option<Dark>, bool, Option<u64>);
+/// The revision, the page, the dark page it is on, whether it is in Arabic,
+/// raw edited label, optional step-playback state, and flow-animation tick.
+type PaintKey = (
+    u64,
+    usize,
+    Option<Dark>,
+    bool,
+    Option<u64>,
+    Option<(usize, bool)>,
+    u32,
+);
 
 /// The dark page chosen in Settings, while pages are shown on one.
 fn dark_look(ui: &EditorWindow) -> Option<Dark> {
@@ -546,6 +558,10 @@ struct Editor {
     /// What is dragged from a pane onto the drawing, and what has just landed.
     carried: Option<carry::Carried>,
     landed: Option<carry::Landed>,
+    /// Dash-offset tick for `flowAnimation=1` connectors when motion is enabled.
+    flow_tick: u32,
+    /// Last user-picked `.csv`/`.xlsx` sheet path in this session for explicit refresh.
+    last_sheet_path: Option<PathBuf>,
     /// The window reads from right to left.
     rtl: bool,
 }
@@ -650,7 +666,7 @@ fn png_path(path: &str) -> String {
     let folder = path.ends_with(['/', '\\']);
     let known = !folder
         && (OPEN_TYPES.contains(&extension.as_str())
-            || matches!(extension.as_str(), "jpg" | "jpeg" | "webp"));
+            || matches!(extension.as_str(), "jpg" | "jpeg" | "webp" | "gif"));
     let name = if known {
         &path[..path.len() - extension.len() - 1]
     } else {
@@ -698,6 +714,8 @@ impl Editor {
             pending: Vec::new(),
             carried: None,
             landed: None,
+            flow_tick: 0,
+            last_sheet_path: None,
             at: None,
             shift: false,
             lines: None,
@@ -733,12 +751,22 @@ impl Editor {
     /// What the painted pixels depend on. A viewed page does not depend on
     /// the language.
     fn paint_key(&self, ui: &EditorWindow, page: usize) -> PaintKey {
+        let editable = self.view.is_none();
+        let step = (editable && ui.get_steps_open())
+            .then(|| (ui.get_step_index().max(0) as usize, ui.get_step_rtl()));
+        let tick = if editable && !ui.global::<Tokens>().get_reduced_motion() {
+            self.flow_tick
+        } else {
+            0
+        };
         (
             self.session.revision(),
             page,
             self.dark_look(ui, page),
-            self.view.is_none() && ui.get_rtl(),
+            editable && ui.get_rtl(),
             self.raw_label(page),
+            step,
+            tick,
         )
     }
     /// The layout of the window depends on these, so set them before drawing.
@@ -875,6 +903,11 @@ impl Editor {
         }
         let target_page = self.page.min(self.session.pages().len() - 1);
         let page = &self.session.pages()[target_page];
+        let has_flow = page.has_flow_animation();
+        if !has_flow {
+            self.flow_tick = 0;
+        }
+        ui.set_has_flow_animation(has_flow);
         // Compute fit with the candidate dimensions before committing a page switch.
         let raster_scale = ui.invoke_page_raster_scale(
             page.width,
@@ -1044,6 +1077,7 @@ impl Editor {
         self.state_selection(&mut selection);
         self.style_selection(ui, &mut selection);
         self.data_selection(ui, &mut selection);
+        self.steps_selection(&mut selection);
         ui.set_has_hidden(page.hidden_cells() > 0);
         ui.set_has_locked(page.has_locked());
         selection.has_table = selection.table > 0 || page.has_table(&selected);
@@ -1232,6 +1266,7 @@ impl Editor {
         ui.set_label_boxes(Default::default());
         ui.set_comment_marks(Default::default());
         ui.set_fold_signs(Default::default());
+        ui.set_has_flow_animation(false);
         Ok(())
     }
 
@@ -2255,7 +2290,7 @@ impl Editor {
         let bytes = match extension.as_str() {
             "vsdx" => self.session.write_vsdx(self.saving.visio_source())?,
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
-            "svg" | "png" | "jpg" | "jpeg" | "webp" if export => {
+            "svg" | "png" | "gif" | "jpg" | "jpeg" | "webp" if export => {
                 self.export_pictures(ui, path, &extension)?;
                 ui.set_dialog_open(false);
                 ui.set_route_status(
@@ -2939,11 +2974,23 @@ fn editor_internal(
     {
         let handle = update_handle.clone();
         let weak = ui.as_weak();
+        let state_lang = state.clone();
         ui.on_refresh_language(move || {
             if let Some(h) = handle.as_ref() {
                 h.refresh_language();
             }
             if let Some(w) = weak.upgrade() {
+                if let Ok(mut s) = state_lang.try_borrow_mut() {
+                    if w.get_rules_open() {
+                        s.refresh_rules(&w, false);
+                    }
+                    if w.get_sheet_open() {
+                        s.refresh_sheet_labels(&w);
+                    }
+                    if w.get_steps_open() {
+                        let _ = s.refresh_steps(&w, false);
+                    }
+                }
                 w.invoke_refresh_view();
             }
         });
@@ -3638,6 +3685,9 @@ fn editor_internal(
     }
     wire_open(&ui, &state, &installing, &catalog, &update_handle);
     org::wire(&ui, &state, &installing);
+    steps_ui::wire(&ui, &state, &installing);
+    sheet_ui::wire(&ui, &state, &installing);
+    rules_ui::wire(&ui, &state, &installing);
     picture::wire(&ui, &state, &installing);
     unsaved::wire(&ui, &state);
     links::wire(&ui, &state);
@@ -3702,6 +3752,10 @@ fn editor_internal(
                     if target < s.page_count() {
                         s.page = target;
                         s.cursor = Cursor::default();
+                        if w.get_steps_open() {
+                            w.set_steps_open(false);
+                            w.set_step_status(Default::default());
+                        }
                     }
                     s.sync(&w)
                 });
@@ -4297,6 +4351,8 @@ mod tests {
             pending: Vec::new(),
             carried: None,
             landed: None,
+            flow_tick: 0,
+            last_sheet_path: None,
             at: None,
             shift: false,
             lines: None,
@@ -4311,6 +4367,8 @@ mod tests {
             current_file: None,
             saving: Default::default(),
             copies: Default::default(),
+            flow_tick: 0,
+            last_sheet_path: None,
             rtl: false,
         };
         editor
@@ -4347,6 +4405,8 @@ mod tests {
             pending: Vec::new(),
             carried: None,
             landed: None,
+            flow_tick: 0,
+            last_sheet_path: None,
             at: None,
             shift: false,
             lines: None,
@@ -4361,6 +4421,8 @@ mod tests {
             current_file: None,
             saving: Default::default(),
             copies: Default::default(),
+            flow_tick: 0,
+            last_sheet_path: None,
             rtl: false,
         };
         editor.sync(&ui).unwrap();
@@ -4537,6 +4599,8 @@ mod tests {
             pending: Vec::new(),
             carried: None,
             landed: None,
+            flow_tick: 0,
+            last_sheet_path: None,
             at: None,
             shift: false,
             lines: None,
@@ -4550,6 +4614,8 @@ mod tests {
             current_file: None,
             saving: Default::default(),
             copies: Default::default(),
+            flow_tick: 0,
+            last_sheet_path: None,
             rtl: false,
         };
         editor.sync(&ui).unwrap();

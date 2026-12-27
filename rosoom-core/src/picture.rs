@@ -543,6 +543,51 @@ pub fn png_metadata(xml: &str) -> String {
     percent_encoding::utf8_percent_encode(xml, percent_encoding::NON_ALPHANUMERIC).to_string()
 }
 
+/// Encode one or more straight-RGBA frames into an infinitely looping `.gif`.
+pub fn encode_gif(
+    frames: &[Vec<u8>],
+    (w, h): (u32, u32),
+    delay_ms: u32,
+) -> anyhow::Result<Vec<u8>> {
+    use image::{
+        Delay, Frame, RgbaImage,
+        codecs::gif::{GifEncoder, Repeat},
+    };
+    anyhow::ensure!(
+        !frames.is_empty() && w > 0 && h > 0,
+        "invalid GIF dimensions"
+    );
+    let expected = u64::from(w) * u64::from(h) * 4;
+    let delay = Delay::from_numer_denom_ms(delay_ms.clamp(20, 10_000), 1);
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = GifEncoder::new_with_speed(&mut bytes, 10);
+        encoder.set_repeat(Repeat::Infinite)?;
+        for raw in frames {
+            anyhow::ensure!(raw.len() as u64 == expected, "invalid GIF frame raster");
+            let img = RgbaImage::from_raw(w, h, raw.clone())
+                .ok_or_else(|| anyhow::anyhow!("invalid GIF frame buffer"))?;
+            encoder.encode_frame(Frame::from_parts(img, 0, 0, delay))?;
+        }
+    }
+    Ok(bytes)
+}
+
+/// Decode all frames of a `.gif` into `(width, height, rgba8)` tuples.
+pub fn decode_gif_frames(bytes: &[u8]) -> anyhow::Result<Vec<(u32, u32, Vec<u8>)>> {
+    use image::{AnimationDecoder, codecs::gif::GifDecoder};
+    let decoder = GifDecoder::new(std::io::Cursor::new(bytes))?;
+    let frames = decoder.into_frames().collect_frames()?;
+    Ok(frames
+        .into_iter()
+        .map(|f| {
+            let buf = f.into_buffer();
+            let (w, h) = buf.dimensions();
+            (w, h, buf.into_raw())
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

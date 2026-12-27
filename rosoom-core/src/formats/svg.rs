@@ -116,7 +116,7 @@ fn svg_options(db: &Arc<Database>, family: &str) -> usvg::Options<'static> {
         ..Default::default()
     }
 }
-fn validate(g: &usvg::Group, budget: &mut usize) -> Result<()> {
+fn validate(g: &usvg::Group, budget: &mut usize, embedded: bool) -> Result<()> {
     ensure!(
         g.blend_mode() == usvg::BlendMode::Normal,
         "unsupported blend"
@@ -133,8 +133,8 @@ fn validate(g: &usvg::Group, budget: &mut usize) -> Result<()> {
             "SVG bounds"
         );
         match n {
-            usvg::Node::Group(group) => validate(group, budget)?,
-            usvg::Node::Text(t) => validate(t.flattened(), budget)?,
+            usvg::Node::Group(group) => validate(group, budget, embedded)?,
+            usvg::Node::Text(t) => validate(t.flattened(), budget, embedded)?,
             usvg::Node::Path(p) => {
                 *budget = budget
                     .checked_sub(p.data().points().len())
@@ -147,10 +147,21 @@ fn validate(g: &usvg::Group, budget: &mut usize) -> Result<()> {
                     "unsafe path coordinates"
                 );
                 if let Some(st) = p.stroke() {
+                    let dash_ok = match st.dasharray() {
+                        None => true,
+                        Some(arr) => {
+                            embedded
+                                && !arr.is_empty()
+                                && arr.len() <= 32
+                                && arr
+                                    .iter()
+                                    .all(|v| v.is_finite() && *v >= 0.5 && *v <= 10000.)
+                        }
+                    };
                     ensure!(
                         st.width().get() * scale <= 1024.
                             && st.miterlimit().get() <= 32.
-                            && st.dasharray().is_none(),
+                            && dash_ok,
                         "unsafe SVG stroke"
                     )
                 }
@@ -330,13 +341,24 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
     let mut p = Page::new("SVG", 1., 1.);
     let embedded = root.attribute("data-rosoom-export") == Some("1");
     let mut raster_budget = 32 * 1024 * 1024usize;
-    let effect = |n: Node| matches!(tag(n), "clipPath" | "mask" | "pattern" | "marker");
+    let effect = |n: Node| {
+        matches!(tag(n), "clipPath" | "mask" | "pattern" | "marker")
+            || (embedded && tag(n) == "style")
+    };
     // Check and report the original tree: the effects removed below can hold
     // scripts and external references too.
     for n in root.descendants().filter(Node::is_element) {
         // A resource inside an effect is reported without a place on the page.
         let mut hidden = Page::new("", 1., 1.);
         let inside = n.ancestors().any(effect);
+        if embedded && tag(n) == "style" {
+            let css = n.text().unwrap_or_default().to_ascii_lowercase();
+            ensure!(
+                !css.contains("url(") && !css.contains("@import"),
+                "unsafe SVG style"
+            );
+            numbers(&css)?;
+        }
         ensure!(
             matches!(
                 tag(n),
@@ -366,7 +388,7 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
                     | "mask"
                     | "pattern"
                     | "marker"
-            ),
+            ) || (embedded && tag(n) == "style"),
             "unsupported SVG element {}",
             tag(n)
         );
@@ -409,12 +431,29 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
             ) {
                 numbers(&v)?;
             }
-            ensure!(
-                !v.contains("var(")
-                    && !v.contains("stroke-dasharray")
-                    && a.name() != "stroke-dasharray",
-                "unsafe SVG style"
-            );
+            if embedded && a.name() == "stroke-dasharray" {
+                numbers(&v)?;
+                let vals: Vec<f64> = v
+                    .split(|c: char| c == ',' || c.is_ascii_whitespace())
+                    .filter(|s| !s.is_empty())
+                    .map(str::parse::<f64>)
+                    .collect::<std::result::Result<_, _>>()?;
+                ensure!(
+                    !vals.is_empty()
+                        && vals.len() <= 32
+                        && vals
+                            .iter()
+                            .all(|x| x.is_finite() && (0.5..=10000.).contains(x)),
+                    "unsafe SVG style"
+                );
+            } else {
+                ensure!(
+                    !v.contains("var(")
+                        && !v.contains("stroke-dasharray")
+                        && a.name() != "stroke-dasharray",
+                    "unsafe SVG style"
+                );
+            }
             if a.name() == "gradientTransform" {
                 let t = a.value().parse::<svgtypes::Transform>()?;
                 let t =
@@ -574,7 +613,7 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
             && t.clip_paths().is_empty(),
         "SVG layer limit"
     );
-    validate(t.root(), &mut 250000)?;
+    validate(t.root(), &mut 250000, embedded)?;
     p.width = t.size().width();
     p.height = t.size().height();
     p.items.insert(0, Item::Svg(SvgTree(Arc::new(t))));
