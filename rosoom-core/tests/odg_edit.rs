@@ -175,6 +175,18 @@ fn editable_odg_imports_pages_layers_styles_connectors_groups_images_and_arabic_
     assert_eq!(start.rtl, Some(true));
     assert!(start.headline);
 
+    // Grouped ellipse and text-box frame labels are preserved without XML indentation noise.
+    assert!(
+        p0.nodes
+            .iter()
+            .any(|n| n.label == "A" && n.group_id.is_some())
+    );
+    assert!(
+        p0.nodes.iter().any(|n| n.label == "عنوان فرعي"
+            && n.kind == NodeKind::TextBox
+            && n.group_id.is_some())
+    );
+
     // Decision custom-shape maps to Diamond with gradient fill.
     let decision = p0.nodes.iter().find(|n| n.label == "فحص الاعتماد").unwrap();
     assert_eq!(decision.kind, NodeKind::Diamond);

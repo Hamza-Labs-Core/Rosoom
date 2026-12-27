@@ -606,28 +606,86 @@ struct ExtractedText {
     style: ResolvedStyle,
 }
 
-fn extract_text(node: Node, base_style: &ResolvedStyle, catalog: &OdgCatalog) -> ExtractedText {
-    let mut out = String::new();
-    let mut eff = base_style.clone();
-    let mut applied_para = false;
-    let mut applied_span = false;
+struct ParaState {
+    start: usize,
+    trailing_pretty_space: bool,
+}
 
-    fn walk(
-        n: Node,
-        out: &mut String,
-        eff: &mut ResolvedStyle,
-        applied_para: &mut bool,
-        applied_span: &mut bool,
-        catalog: &OdgCatalog,
-    ) {
+struct TextCollector<'a> {
+    out: String,
+    eff: ResolvedStyle,
+    applied_para: bool,
+    applied_span: bool,
+    seen_para: bool,
+    para: Option<ParaState>,
+    catalog: &'a OdgCatalog,
+}
+
+impl TextCollector<'_> {
+    fn push_text(&mut self, raw: &str) {
+        let Some(p) = self.para.as_mut() else {
+            return;
+        };
+        if raw.is_empty() {
+            return;
+        }
+        if !raw.contains(['\n', '\r']) {
+            let room = crate::edit::MAX_LABEL_BYTES.saturating_sub(self.out.len());
+            let slice = &raw[..raw.floor_char_boundary(room)];
+            if !slice.is_empty() {
+                self.out.push_str(slice);
+                p.trailing_pretty_space = false;
+            }
+            return;
+        }
+        // Multi-line pretty-printed XML inside `<text:p>` / `<text:h>` (ODF 1.2 §6.1.2):
+        // collapse ASCII whitespace runs into a single space while stripping paragraph-edge
+        // indentation.
+        let mut pending_space = false;
+        for ch in raw.chars() {
+            if self.out.len() >= crate::edit::MAX_LABEL_BYTES {
+                break;
+            }
+            if matches!(ch, ' ' | '\t' | '\r' | '\n') {
+                pending_space = true;
+            } else {
+                if pending_space
+                    && self.out.len() > p.start
+                    && !self.out.ends_with([' ', '\t', '\n'])
+                {
+                    self.out.push(' ');
+                    p.trailing_pretty_space = true;
+                    if self.out.len() >= crate::edit::MAX_LABEL_BYTES {
+                        break;
+                    }
+                }
+                pending_space = false;
+                if self.out.len() + ch.len_utf8() <= crate::edit::MAX_LABEL_BYTES {
+                    self.out.push(ch);
+                    p.trailing_pretty_space = false;
+                } else {
+                    break;
+                }
+            }
+        }
+        if pending_space
+            && self.out.len() > p.start
+            && !self.out.ends_with([' ', '\t', '\n'])
+            && self.out.len() < crate::edit::MAX_LABEL_BYTES
+        {
+            self.out.push(' ');
+            p.trailing_pretty_space = true;
+        }
+    }
+
+    fn walk(&mut self, n: Node) {
         for c in n.children() {
-            if out.len() >= crate::edit::MAX_LABEL_BYTES {
+            if self.out.len() >= crate::edit::MAX_LABEL_BYTES {
                 break;
             }
             if c.is_text() {
                 if let Some(t) = c.text() {
-                    let room = crate::edit::MAX_LABEL_BYTES.saturating_sub(out.len());
-                    out.push_str(&t[..t.floor_char_boundary(room)]);
+                    self.push_text(t);
                 }
                 continue;
             }
@@ -636,61 +694,107 @@ fn extract_text(node: Node, base_style: &ResolvedStyle, catalog: &OdgCatalog) ->
             }
             match tag(c) {
                 "p" | "h" => {
-                    if !out.is_empty()
-                        && !out.ends_with('\n')
-                        && out.len() < crate::edit::MAX_LABEL_BYTES
+                    if let Some(outer) = self.para.as_mut()
+                        && outer.trailing_pretty_space
+                        && self.out.ends_with(' ')
                     {
-                        out.push('\n');
+                        self.out.pop();
+                        outer.trailing_pretty_space = false;
                     }
-                    if !*applied_para && let Some(sname) = field(c, "style-name") {
-                        let pstyle = catalog.resolve("paragraph", Some(sname));
-                        merge_text_props(eff, &pstyle);
-                        *applied_para = true;
+                    if self.seen_para && self.out.len() < crate::edit::MAX_LABEL_BYTES {
+                        self.out.push('\n');
                     }
-                    walk(c, out, eff, applied_para, applied_span, catalog);
+                    self.seen_para = true;
+                    if !self.applied_para
+                        && let Some(sname) = field(c, "style-name")
+                    {
+                        let pstyle = self.catalog.resolve("paragraph", Some(sname));
+                        merge_text_props(&mut self.eff, &pstyle);
+                        self.applied_para = true;
+                    }
+                    let saved = self.para.replace(ParaState {
+                        start: self.out.len(),
+                        trailing_pretty_space: false,
+                    });
+                    self.walk(c);
+                    if let Some(finished) = self.para.take()
+                        && finished.trailing_pretty_space
+                        && self.out.ends_with(' ')
+                    {
+                        self.out.pop();
+                    }
+                    self.para = saved;
                 }
                 "span" | "a" => {
-                    if !*applied_span && let Some(sname) = field(c, "style-name") {
-                        let tstyle = catalog.resolve("text", Some(sname));
-                        merge_text_props(eff, &tstyle);
-                        *applied_span = true;
+                    if !self.applied_span
+                        && let Some(sname) = field(c, "style-name")
+                    {
+                        let tstyle = self.catalog.resolve("text", Some(sname));
+                        merge_text_props(&mut self.eff, &tstyle);
+                        self.applied_span = true;
                     }
-                    walk(c, out, eff, applied_para, applied_span, catalog);
+                    self.walk(c);
                 }
                 "line-break" | "br" => {
-                    if out.len() < crate::edit::MAX_LABEL_BYTES {
-                        out.push('\n');
+                    if let Some(p) = self.para.as_mut() {
+                        if p.trailing_pretty_space && self.out.ends_with(' ') {
+                            self.out.pop();
+                        }
+                        p.trailing_pretty_space = false;
+                        if self.out.len() < crate::edit::MAX_LABEL_BYTES {
+                            self.out.push('\n');
+                        }
                     }
                 }
                 "tab" => {
-                    if out.len() < crate::edit::MAX_LABEL_BYTES {
-                        out.push('\t');
+                    if let Some(p) = self.para.as_mut() {
+                        p.trailing_pretty_space = false;
+                        if self.out.len() < crate::edit::MAX_LABEL_BYTES {
+                            self.out.push('\t');
+                        }
                     }
                 }
                 "s" => {
-                    let count = field(c, "c")
-                        .and_then(|v| v.parse::<usize>().ok())
-                        .unwrap_or(1)
-                        .min(64);
-                    for _ in 0..count {
-                        if out.len() >= crate::edit::MAX_LABEL_BYTES {
-                            break;
+                    if let Some(p) = self.para.as_mut() {
+                        p.trailing_pretty_space = false;
+                        let count = field(c, "c")
+                            .and_then(|v| v.parse::<usize>().ok())
+                            .unwrap_or(1)
+                            .min(64);
+                        for _ in 0..count {
+                            if self.out.len() >= crate::edit::MAX_LABEL_BYTES {
+                                break;
+                            }
+                            self.out.push(' ');
                         }
-                        out.push(' ');
                     }
                 }
                 "list" | "list-item" | "table" | "table-row" | "table-cell" => {
-                    walk(c, out, eff, applied_para, applied_span, catalog);
+                    let saved = self.para.take();
+                    self.walk(c);
+                    self.para = saved;
                 }
                 // Skip non-label subtrees such as enhanced-geometry, glue-point, title/desc metadata.
                 "enhanced-geometry" | "glue-point" | "title" | "desc" | "image" | "object"
                 | "object-ole" | "applet" | "plugin" | "contour-polygon" | "contour-path" => {}
                 _ => {
-                    walk(c, out, eff, applied_para, applied_span, catalog);
+                    self.walk(c);
                 }
             }
         }
     }
+}
+
+fn extract_text(node: Node, base_style: &ResolvedStyle, catalog: &OdgCatalog) -> ExtractedText {
+    let mut collector = TextCollector {
+        out: String::new(),
+        eff: base_style.clone(),
+        applied_para: false,
+        applied_span: false,
+        seen_para: false,
+        para: None,
+        catalog,
+    };
 
     // For frames, prefer reading from text-box / table children.
     if tag(node) == "frame" {
@@ -698,30 +802,16 @@ fn extract_text(node: Node, base_style: &ResolvedStyle, catalog: &OdgCatalog) ->
             .children()
             .filter(|c| matches!(tag(*c), "text-box" | "table"))
         {
-            walk(
-                child,
-                &mut out,
-                &mut eff,
-                &mut applied_para,
-                &mut applied_span,
-                catalog,
-            );
+            collector.walk(child);
         }
     } else {
-        walk(
-            node,
-            &mut out,
-            &mut eff,
-            &mut applied_para,
-            &mut applied_span,
-            catalog,
-        );
+        collector.walk(node);
     }
 
-    let trimmed = out.trim_matches(['\r', '\n']).to_owned();
+    let trimmed = collector.out.trim_matches(['\r', '\n']).to_owned();
     ExtractedText {
         text: trimmed,
-        style: eff,
+        style: collector.eff,
     }
 }
 
