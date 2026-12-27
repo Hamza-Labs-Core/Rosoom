@@ -2173,7 +2173,7 @@ fn model(
         staged
             .iter()
             .map(|e| e.points.as_slice())
-            .chain(resolved.trunks.iter().map(|(pts, _)| pts.as_slice()))
+            .chain(resolved.trunks.iter().map(|(pts, ..)| pts.as_slice()))
             .collect()
     } else {
         Vec::new()
@@ -2240,7 +2240,7 @@ fn model(
         }
         p.items.extend(caption_items);
     }
-    for (points, stroke) in resolved.trunks {
+    for (points, stroke, _) in resolved.trunks {
         if stroke.width > 0.0 {
             p.items.push(Item::Connector { points, stroke });
         }

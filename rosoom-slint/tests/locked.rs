@@ -417,3 +417,32 @@ fn screen_reader_names_the_shape_and_isolates_the_page_in_both_languages() {
         );
     }
 }
+
+#[test]
+fn layer_buttons_and_lock_shortcut_work_in_both_languages() {
+    for rtl in [false, true] {
+        let hand = Hand::new(rtl);
+        hand.click(A);
+        hand.lock_key();
+        assert_eq!(hand.0.get_selection().locked, 1);
+        hand.lock_key();
+        hand.button(if rtl {
+            "تكرار الطبقة"
+        } else {
+            "Duplicate layer"
+        });
+        assert_eq!(hand.0.get_layers().row_count(), 2);
+        hand.button(if rtl {
+            "إرجاع الطبقة"
+        } else {
+            "Send layer backward"
+        });
+        assert_eq!(hand.0.get_layer(), 0);
+        hand.button(if rtl {
+            "تحديد عناصر الطبقة"
+        } else {
+            "Select all on layer"
+        });
+        assert!(hand.0.get_selection().multiple);
+    }
+}

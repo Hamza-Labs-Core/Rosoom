@@ -138,10 +138,12 @@ impl Editor {
         let chosen = self.drawn_edge().map(|e| e.id).filter(|_| !locked);
         let page = self.active();
         let shape = self.session.hit_test_node(self.page, p.0, p.1);
+        let floor = page.line_floor(p.0, p.1);
         let free = |spot: &&LabelSpot| {
-            Some(spot.edge) == chosen
+            (floor == 0 && Some(spot.edge) == chosen)
                 || page.edges.iter().any(|e| {
                     e.id == spot.edge
+                        && e.layer >= floor
                         && e.locked == locked
                         && page.layers[e.layer].editable()
                         && (shape.is_none()
@@ -161,6 +163,10 @@ impl Editor {
             })
             .filter(free)
             .collect();
+        if page.layers.len() > 1 {
+            // Label spots already follow the layer order of the resolved routes.
+            return under.first().map(|s| (s.edge, s.label));
+        }
         under
             .iter()
             .find(|s| Some(s.edge) == chosen)

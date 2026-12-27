@@ -512,296 +512,304 @@ fn svg_view(
     }
     let hidden = page.hidden();
     let mut table_lines = page.table_lines(&hidden);
-    for node in page.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
-        let b = node.bounds;
-        let (cx, cy) = b.center();
-        let tf = if node.rotation_deg.abs() > 0.01 {
-            format!(" transform=\"rotate({} {} {})\"", node.rotation_deg, cx, cy)
-        } else {
-            String::new()
-        };
-        let family = if node.font_family == "Alexandria" {
-            r#" font-family="Alexandria""#
-        } else {
-            ""
-        };
-        out.push_str(&format!("<g{tf}{family}>"));
-        if !node.label.is_empty() {
-            out.push_str("<title>");
-            escape_xml_text(&node.label, &mut out);
-            out.push_str("</title>");
-        }
-        svg_description(&mut out, node.description());
-        let mut caption = node.caption_bounds();
-        if let Some(tree) = node.logo()? {
-            svg_logo(&mut out, &mut logos, &tree, b)?;
-        } else if node.picture.is_none()
-            && let Some(raw) = node.cloud_style.as_deref()
-        {
-            let sign =
-                crate::cloud::colored_symbol(crate::cloud::category(raw), options.frame_ink(page))?;
-            svg_logo(&mut out, &mut logos, &sign, b)?;
-        } else if node.kind != NodeKind::TextBox && node.picture.as_ref().is_none_or(|p| p.label) {
-            use std::fmt::Write;
-            use usvg::tiny_skia_path::PathSegment::*;
-            let g = node.outline()?;
-            if node.frame.is_none() && node.picture.is_none() {
-                caption = g.text_rect;
-            }
-            for layer in g.layers.into_iter().flat_map(|s| {
-                crate::effects::shadow(&s, &node.source_style)
-                    .into_iter()
-                    .chain(std::iter::once(s))
-            }) {
-                let mut attrs = String::new();
-                let id = out.len();
-                match &layer.fill {
-                    Some(crate::Fill::Solid(c)) => {
-                        let (h, a) = hex_rgba(*c);
-                        write!(attrs, r#"fill="{h}" fill-opacity="{a:.3}""#)?;
-                    }
-                    Some(crate::Fill::Linear { start, end, stops }) => {
-                        write!(
-                            out,
-                            r#"<defs><linearGradient id="paint{id}" gradientUnits="userSpaceOnUse" x1="{}" y1="{}" x2="{}" y2="{}">"#,
-                            start.0, start.1, end.0, end.1
-                        )?;
-                        for &(at, c) in stops {
-                            let (h, a) = hex_rgba(c);
-                            write!(
-                                out,
-                                r#"<stop offset="{at}" stop-color="{h}" stop-opacity="{a:.3}"/>"#
-                            )?;
-                        }
-                        write!(out, "</linearGradient></defs>")?;
-                        write!(attrs, r#"fill="url(#paint{id})""#)?;
-                    }
-                    Some(crate::Fill::Hatch {
-                        foreground, tile, ..
-                    }) => {
-                        let (h, a) = hex_rgba(*foreground);
-                        let step = if tile[0].count_ones() > 1 { 2 } else { 4 };
-                        let dy = if tile[0] & 1 == 1 { step } else { -step };
-                        write!(
-                            out,
-                            r#"<defs><linearGradient id="paint{id}" gradientUnits="userSpaceOnUse" spreadMethod="repeat" x1="0" y1="0" x2="{step}" y2="{dy}"><stop offset="0" stop-color="{h}" stop-opacity="{a}"/><stop offset="0.18" stop-color="{h}" stop-opacity="{a}"/><stop offset="0.19" stop-color="{h}" stop-opacity="0"/></linearGradient></defs>"#
-                        )?;
-                        write!(attrs, r#"fill="url(#paint{id})""#)?;
-                    }
-                    _ => attrs.push_str(r#"fill="none""#),
-                }
-                if layer.rule == crate::FillRule::EvenOdd {
-                    attrs.push_str(r#" fill-rule="evenodd""#);
-                }
-                if let Some(st) = layer.stroke {
-                    let (h, a) = hex_rgba(st.color);
-                    // Keep the closed fill intact. Only the border is split into
-                    // subpaths, so the gaps stay transparent on any background.
-                    if !st.dash.is_empty() {
-                        let bounds = layer.path.bounds();
-                        let cycle = st.dash.iter().sum::<f32>();
-                        let repeats = 2. * (bounds.width() + bounds.height()) / cycle;
-                        if repeats * st.dash.len() as f32
-                            <= 2. * crate::arrow::MAX_DASH_SUBPATHS as f32
-                            && let Some(dash) = usvg::tiny_skia_path::StrokeDash::new(
-                                st.dash.clone(),
-                                st.dash_offset,
-                            )
-                            && let Some(border) = layer.path.dash(&dash, 2.)
-                        {
-                            ensure!(out.len() <= 16 * 1024 * 1024, "SVG path budget");
-                            if layer.fill.is_some() {
-                                out.push_str(r#"<path d=""#);
-                                write_svg_path_d(&layer.path, &mut out);
-                                write!(out, r#"" {attrs}/>"#)?;
-                            }
-                            out.push_str(r#"<path d=""#);
-                            write_svg_path_d(&border, &mut out);
-                            write!(
-                                out,
-                                r#"" fill="none" stroke="{h}" stroke-opacity="{a:.3}" stroke-width="{}"/>"#,
-                                st.width
-                            )?;
-                            continue;
-                        }
-                    }
-                    write!(
-                        attrs,
-                        r#" stroke="{h}" stroke-opacity="{a:.3}" stroke-width="{}""#,
-                        st.width
-                    )?;
-                }
-                if crate::shapes::key(&node.source_style) == "triangle"
-                    && crate::effects::sketch(&node.source_style) == 0.
-                {
-                    let points = layer
-                        .path
-                        .points()
-                        .iter()
-                        .map(|p| format!("{},{}", p.x, p.y))
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    write!(out, r#"<polygon points="{points}" {attrs}/>"#)?;
-                    continue;
-                }
-                out.push_str(r#"<path d=""#);
-                for segment in layer.path.segments() {
-                    match segment {
-                        MoveTo(p) => write!(out, "M{} {}", p.x, p.y)?,
-                        LineTo(p) => write!(out, "L{} {}", p.x, p.y)?,
-                        QuadTo(p, q) => write!(out, "Q{} {} {} {}", p.x, p.y, q.x, q.y)?,
-                        CubicTo(p, q, r) => {
-                            write!(out, "C{} {} {} {} {} {}", p.x, p.y, q.x, q.y, r.x, r.y)?
-                        }
-                        Close => out.push('Z'),
-                    }
-                }
-                write!(out, r#"" {attrs}/>"#)?;
-            }
-        }
-        {
-            if let Some(pic) = &node.picture {
-                use crate::embedded::Content;
-                let clip = pic
-                    .crop
-                    .filter(|_| pic.is_shown())
-                    .and_then(|crop| crop.outline(pic.rect(b)));
-                let mirror = pic.mirror(b);
-                if let Some(t) = mirror {
-                    out.push_str(&format!(
-                        r#"<g transform="translate({} {}) scale({} {})">"#,
-                        t.tx, t.ty, t.sx, t.sy
-                    ));
-                }
-                if let Some(path) = &clip {
-                    let id = node.id;
-                    out.push_str(&format!(r#"<defs><clipPath id="crop{id}"><path d=""#));
-                    write_svg_path_d(path, &mut out);
-                    out.push_str(&format!(
-                        r#""/></clipPath></defs><g clip-path="url(#crop{id})">"#
-                    ));
-                }
-                let r = pic.whole(b);
-                match &pic.content {
-                    Content::Svg(tree) => {
-                        out.push_str(&format!(
-                            r#"<g transform="translate({} {}) scale({} {})">"#,
-                            r.x,
-                            r.y,
-                            r.w / tree.size().width(),
-                            r.h / tree.size().height()
-                        ));
-                        svg_logo(
-                            &mut out,
-                            &mut logos,
-                            tree,
-                            crate::Box2::new(0., 0., tree.size().width(), tree.size().height()),
-                        )?;
-                        out.push_str("</g>");
-                    }
-                    Content::Raster {
-                        original: bytes,
-                        mime,
-                        ..
-                    } => {
-                        use base64::{Engine, engine::general_purpose::STANDARD};
-                        ensure!(
-                            out.len() + bytes.len().div_ceil(3) * 4 + 256
-                                <= crate::MAX_DOCUMENT_BYTES,
-                            "SVG image budget"
-                        );
-                        out.push_str(&format!(r#"<image x="{}" y="{}" width="{}" height="{}" preserveAspectRatio="none" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="data:{mime};base64,{}"/>"#,r.x,r.y,r.w,r.h,STANDARD.encode(bytes)));
-                    }
-                    Content::Link(url) | Content::Unavailable(url) => {
-                        out.push_str(&format!(r##"<rect x="{}" y="{}" width="{}" height="{}" fill="#f0f3f7" stroke="#64748b"/>"##,r.x,r.y,r.w,r.h));
-                        let (x, y) = pic.message_bounds(r).center();
-                        let caption: String = url.chars().take(96).collect();
-                        let count = caption.lines().count() as f32;
-                        let size = if r.w >= 260. { 13. } else { 11. };
-                        for (i, line) in caption.lines().enumerate() {
-                            let baseline =
-                                y + (i as f32 - (count - 1.) / 2.) * size * 1.3 + size * 0.35;
-                            out.push_str(&format!(r#"<text x="{x}" y="{baseline}" text-anchor="middle" font-size="{size}">"#));
-                            escape_xml_text(line, &mut out);
-                            out.push_str("</text>");
-                        }
-                    }
-                }
-                if clip.is_some() {
-                    out.push_str("</g>");
-                }
-                if mirror.is_some() {
-                    out.push_str("</g>");
-                }
-            }
-            if node.frame.is_some() && b.w >= 54. && b.h >= 36. {
-                let rtl = crate::edit::label_rtl(node.rtl, &node.label);
-                let x = if rtl { b.x + b.w - 31. } else { b.x + 11. };
-                svg_logo(
-                    &mut out,
-                    &mut logos,
-                    &crate::cloud::colored_symbol(node.frame_symbol(), options.frame_ink(page))?,
-                    crate::Box2::new(x, b.y + 9., 20., 20.),
-                )?;
-            }
-            if !node.label.is_empty() {
-                let (text, angle, subtitle) = node.caption_text(caption, &node.label);
-                match node.sections(&text) {
-                    Some(sections) => svg_sections(&mut out, &sections, angle, text.bounds)?,
-                    None => svg_label(&mut out, &text, angle)?,
-                }
-                if let Some(sub) = subtitle {
-                    svg_label(&mut out, &sub, 0.)?;
-                }
-            }
-        }
-        if let Some(service) = node.service_text() {
-            svg_label(&mut out, &service, 0.)?;
-        }
-        out.push_str("</g>\n");
-        for lines in table_lines.remove(&node.id).into_iter().flatten() {
-            svg_lines(&mut out, &lines)?;
-        }
-    }
-
     let descriptions: std::collections::HashMap<_, _> = page
         .edges
         .iter()
         .filter(|e| !e.description().is_empty())
         .map(|e| (e.id, e.description()))
         .collect();
-    // The standalone SVG reader accepts paths but rejects CSS dash arrays.
-    for conn in crate::edit::resolve_page_connectors(page) {
-        if conn.points.len() < 2 {
-            continue;
+    for (nodes, lines) in page.paint_layers() {
+        for node in nodes.filter(|n| !hidden.contains(&n.id)) {
+            let b = node.bounds;
+            let (cx, cy) = b.center();
+            let tf = if node.rotation_deg.abs() > 0.01 {
+                format!(" transform=\"rotate({} {} {})\"", node.rotation_deg, cx, cy)
+            } else {
+                String::new()
+            };
+            let family = if node.font_family == "Alexandria" {
+                r#" font-family="Alexandria""#
+            } else {
+                ""
+            };
+            out.push_str(&format!("<g{tf}{family}>"));
+            if !node.label.is_empty() {
+                out.push_str("<title>");
+                escape_xml_text(&node.label, &mut out);
+                out.push_str("</title>");
+            }
+            svg_description(&mut out, node.description());
+            let mut caption = node.caption_bounds();
+            if let Some(tree) = node.logo()? {
+                svg_logo(&mut out, &mut logos, &tree, b)?;
+            } else if node.picture.is_none()
+                && let Some(raw) = node.cloud_style.as_deref()
+            {
+                let sign = crate::cloud::colored_symbol(
+                    crate::cloud::category(raw),
+                    options.frame_ink(page),
+                )?;
+                svg_logo(&mut out, &mut logos, &sign, b)?;
+            } else if node.kind != NodeKind::TextBox
+                && node.picture.as_ref().is_none_or(|p| p.label)
+            {
+                use std::fmt::Write;
+                use usvg::tiny_skia_path::PathSegment::*;
+                let g = node.outline()?;
+                if node.frame.is_none() && node.picture.is_none() {
+                    caption = g.text_rect;
+                }
+                for layer in g.layers.into_iter().flat_map(|s| {
+                    crate::effects::shadow(&s, &node.source_style)
+                        .into_iter()
+                        .chain(std::iter::once(s))
+                }) {
+                    let mut attrs = String::new();
+                    let id = out.len();
+                    match &layer.fill {
+                        Some(crate::Fill::Solid(c)) => {
+                            let (h, a) = hex_rgba(*c);
+                            write!(attrs, r#"fill="{h}" fill-opacity="{a:.3}""#)?;
+                        }
+                        Some(crate::Fill::Linear { start, end, stops }) => {
+                            write!(
+                                out,
+                                r#"<defs><linearGradient id="paint{id}" gradientUnits="userSpaceOnUse" x1="{}" y1="{}" x2="{}" y2="{}">"#,
+                                start.0, start.1, end.0, end.1
+                            )?;
+                            for &(at, c) in stops {
+                                let (h, a) = hex_rgba(c);
+                                write!(
+                                    out,
+                                    r#"<stop offset="{at}" stop-color="{h}" stop-opacity="{a:.3}"/>"#
+                                )?;
+                            }
+                            write!(out, "</linearGradient></defs>")?;
+                            write!(attrs, r#"fill="url(#paint{id})""#)?;
+                        }
+                        Some(crate::Fill::Hatch {
+                            foreground, tile, ..
+                        }) => {
+                            let (h, a) = hex_rgba(*foreground);
+                            let step = if tile[0].count_ones() > 1 { 2 } else { 4 };
+                            let dy = if tile[0] & 1 == 1 { step } else { -step };
+                            write!(
+                                out,
+                                r#"<defs><linearGradient id="paint{id}" gradientUnits="userSpaceOnUse" spreadMethod="repeat" x1="0" y1="0" x2="{step}" y2="{dy}"><stop offset="0" stop-color="{h}" stop-opacity="{a}"/><stop offset="0.18" stop-color="{h}" stop-opacity="{a}"/><stop offset="0.19" stop-color="{h}" stop-opacity="0"/></linearGradient></defs>"#
+                            )?;
+                            write!(attrs, r#"fill="url(#paint{id})""#)?;
+                        }
+                        _ => attrs.push_str(r#"fill="none""#),
+                    }
+                    if layer.rule == crate::FillRule::EvenOdd {
+                        attrs.push_str(r#" fill-rule="evenodd""#);
+                    }
+                    if let Some(st) = layer.stroke {
+                        let (h, a) = hex_rgba(st.color);
+                        // Keep the closed fill intact. Only the border is split into
+                        // subpaths, so the gaps stay transparent on any background.
+                        if !st.dash.is_empty() {
+                            let bounds = layer.path.bounds();
+                            let cycle = st.dash.iter().sum::<f32>();
+                            let repeats = 2. * (bounds.width() + bounds.height()) / cycle;
+                            if repeats * st.dash.len() as f32
+                                <= 2. * crate::arrow::MAX_DASH_SUBPATHS as f32
+                                && let Some(dash) = usvg::tiny_skia_path::StrokeDash::new(
+                                    st.dash.clone(),
+                                    st.dash_offset,
+                                )
+                                && let Some(border) = layer.path.dash(&dash, 2.)
+                            {
+                                ensure!(out.len() <= 16 * 1024 * 1024, "SVG path budget");
+                                if layer.fill.is_some() {
+                                    out.push_str(r#"<path d=""#);
+                                    write_svg_path_d(&layer.path, &mut out);
+                                    write!(out, r#"" {attrs}/>"#)?;
+                                }
+                                out.push_str(r#"<path d=""#);
+                                write_svg_path_d(&border, &mut out);
+                                write!(
+                                    out,
+                                    r#"" fill="none" stroke="{h}" stroke-opacity="{a:.3}" stroke-width="{}"/>"#,
+                                    st.width
+                                )?;
+                                continue;
+                            }
+                        }
+                        write!(
+                            attrs,
+                            r#" stroke="{h}" stroke-opacity="{a:.3}" stroke-width="{}""#,
+                            st.width
+                        )?;
+                    }
+                    if crate::shapes::key(&node.source_style) == "triangle"
+                        && crate::effects::sketch(&node.source_style) == 0.
+                    {
+                        let points = layer
+                            .path
+                            .points()
+                            .iter()
+                            .map(|p| format!("{},{}", p.x, p.y))
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        write!(out, r#"<polygon points="{points}" {attrs}/>"#)?;
+                        continue;
+                    }
+                    out.push_str(r#"<path d=""#);
+                    for segment in layer.path.segments() {
+                        match segment {
+                            MoveTo(p) => write!(out, "M{} {}", p.x, p.y)?,
+                            LineTo(p) => write!(out, "L{} {}", p.x, p.y)?,
+                            QuadTo(p, q) => write!(out, "Q{} {} {} {}", p.x, p.y, q.x, q.y)?,
+                            CubicTo(p, q, r) => {
+                                write!(out, "C{} {} {} {} {} {}", p.x, p.y, q.x, q.y, r.x, r.y)?
+                            }
+                            Close => out.push('Z'),
+                        }
+                    }
+                    write!(out, r#"" {attrs}/>"#)?;
+                }
+            }
+            {
+                if let Some(pic) = &node.picture {
+                    use crate::embedded::Content;
+                    let clip = pic
+                        .crop
+                        .filter(|_| pic.is_shown())
+                        .and_then(|crop| crop.outline(pic.rect(b)));
+                    let mirror = pic.mirror(b);
+                    if let Some(t) = mirror {
+                        out.push_str(&format!(
+                            r#"<g transform="translate({} {}) scale({} {})">"#,
+                            t.tx, t.ty, t.sx, t.sy
+                        ));
+                    }
+                    if let Some(path) = &clip {
+                        let id = node.id;
+                        out.push_str(&format!(r#"<defs><clipPath id="crop{id}"><path d=""#));
+                        write_svg_path_d(path, &mut out);
+                        out.push_str(&format!(
+                            r#""/></clipPath></defs><g clip-path="url(#crop{id})">"#
+                        ));
+                    }
+                    let r = pic.whole(b);
+                    match &pic.content {
+                        Content::Svg(tree) => {
+                            out.push_str(&format!(
+                                r#"<g transform="translate({} {}) scale({} {})">"#,
+                                r.x,
+                                r.y,
+                                r.w / tree.size().width(),
+                                r.h / tree.size().height()
+                            ));
+                            svg_logo(
+                                &mut out,
+                                &mut logos,
+                                tree,
+                                crate::Box2::new(0., 0., tree.size().width(), tree.size().height()),
+                            )?;
+                            out.push_str("</g>");
+                        }
+                        Content::Raster {
+                            original: bytes,
+                            mime,
+                            ..
+                        } => {
+                            use base64::{Engine, engine::general_purpose::STANDARD};
+                            ensure!(
+                                out.len() + bytes.len().div_ceil(3) * 4 + 256
+                                    <= crate::MAX_DOCUMENT_BYTES,
+                                "SVG image budget"
+                            );
+                            out.push_str(&format!(r#"<image x="{}" y="{}" width="{}" height="{}" preserveAspectRatio="none" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="data:{mime};base64,{}"/>"#,r.x,r.y,r.w,r.h,STANDARD.encode(bytes)));
+                        }
+                        Content::Link(url) | Content::Unavailable(url) => {
+                            out.push_str(&format!(r##"<rect x="{}" y="{}" width="{}" height="{}" fill="#f0f3f7" stroke="#64748b"/>"##,r.x,r.y,r.w,r.h));
+                            let (x, y) = pic.message_bounds(r).center();
+                            let caption: String = url.chars().take(96).collect();
+                            let count = caption.lines().count() as f32;
+                            let size = if r.w >= 260. { 13. } else { 11. };
+                            for (i, line) in caption.lines().enumerate() {
+                                let baseline =
+                                    y + (i as f32 - (count - 1.) / 2.) * size * 1.3 + size * 0.35;
+                                out.push_str(&format!(r#"<text x="{x}" y="{baseline}" text-anchor="middle" font-size="{size}">"#));
+                                escape_xml_text(line, &mut out);
+                                out.push_str("</text>");
+                            }
+                        }
+                    }
+                    if clip.is_some() {
+                        out.push_str("</g>");
+                    }
+                    if mirror.is_some() {
+                        out.push_str("</g>");
+                    }
+                }
+                if node.frame.is_some() && b.w >= 54. && b.h >= 36. {
+                    let rtl = crate::edit::label_rtl(node.rtl, &node.label);
+                    let x = if rtl { b.x + b.w - 31. } else { b.x + 11. };
+                    svg_logo(
+                        &mut out,
+                        &mut logos,
+                        &crate::cloud::colored_symbol(
+                            node.frame_symbol(),
+                            options.frame_ink(page),
+                        )?,
+                        crate::Box2::new(x, b.y + 9., 20., 20.),
+                    )?;
+                }
+                if !node.label.is_empty() {
+                    let (text, angle, subtitle) = node.caption_text(caption, &node.label);
+                    match node.sections(&text) {
+                        Some(sections) => svg_sections(&mut out, &sections, angle, text.bounds)?,
+                        None => svg_label(&mut out, &text, angle)?,
+                    }
+                    if let Some(sub) = subtitle {
+                        svg_label(&mut out, &sub, 0.)?;
+                    }
+                }
+            }
+            if let Some(service) = node.service_text() {
+                svg_label(&mut out, &service, 0.)?;
+            }
+            out.push_str("</g>\n");
+            for lines in table_lines.remove(&node.id).into_iter().flatten() {
+                svg_lines(&mut out, &lines)?;
+            }
         }
-        let description = conn.edge.and_then(|id| descriptions.get(&id));
-        if let Some(text) = description {
-            out.push_str("<g>");
-            svg_description(&mut out, text);
-        }
-        let (sh, sa) = hex_rgba(conn.stroke.color);
-        if conn.stroke.width > 0. {
-            if conn.stroke.shadow {
-                out.push_str(r#"<g transform="translate(2 3)">"#);
-                svg_connector(&mut out, &conn.points, &conn.stroke, "#000000", sa * 0.2)?;
+
+        // The standalone SVG reader accepts paths but rejects CSS dash arrays.
+        for conn in lines {
+            if conn.points.len() < 2 {
+                continue;
+            }
+            let description = conn.edge.and_then(|id| descriptions.get(&id));
+            if let Some(text) = description {
+                out.push_str("<g>");
+                svg_description(&mut out, text);
+            }
+            let (sh, sa) = hex_rgba(conn.stroke.color);
+            if conn.stroke.width > 0. {
+                if conn.stroke.shadow {
+                    out.push_str(r#"<g transform="translate(2 3)">"#);
+                    svg_connector(&mut out, &conn.points, &conn.stroke, "#000000", sa * 0.2)?;
+                    out.push_str("</g>");
+                }
+                svg_connector(&mut out, &conn.points, &conn.stroke, &sh, sa)?;
+            }
+            for caption in conn.labels {
+                let lbl = caption.text;
+                out.push_str("<g><title>");
+                escape_xml_text(&lbl.text, &mut out);
+                out.push_str("</title>");
+                svg_label(&mut out, &lbl, caption.angle)?;
                 out.push_str("</g>");
             }
-            svg_connector(&mut out, &conn.points, &conn.stroke, &sh, sa)?;
-        }
-        for caption in conn.labels {
-            let lbl = caption.text;
-            out.push_str("<g><title>");
-            escape_xml_text(&lbl.text, &mut out);
-            out.push_str("</title>");
-            svg_label(&mut out, &lbl, caption.angle)?;
-            out.push_str("</g>");
-        }
-        if description.is_some() {
-            out.push_str("</g>");
+            if description.is_some() {
+                out.push_str("</g>");
+            }
         }
     }
-
     if scale < 1. {
         out.push_str("</g>");
     }

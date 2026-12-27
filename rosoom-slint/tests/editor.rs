@@ -2198,3 +2198,58 @@ fn mockup_search_announces_the_phone_and_enter_inserts_it() {
     ui.invoke_command(Command::Undo);
     assert_eq!(ui.get_nodes(), 0);
 }
+
+#[test]
+fn layer_actions_announce_in_both_languages_and_keep_output_separate() {
+    for rtl in [false, true] {
+        let ui = window();
+        ui.set_rtl(rtl);
+        ui.invoke_insert(1);
+        ui.invoke_command(Command::Lock);
+        assert_eq!(ui.get_selection().locked, 1);
+        ui.invoke_command(Command::Lock);
+        assert_eq!(ui.get_selection().locked, 0);
+        ui.invoke_layer_action(0, 5, Default::default());
+        assert_eq!(ui.get_nodes(), 2);
+        assert_eq!(
+            ui.get_route_status(),
+            if rtl {
+                "تم تكرار الطبقة"
+            } else {
+                "Layer duplicated"
+            }
+        );
+        ui.invoke_layer_action(1, 6, Default::default());
+        assert!(ui.get_selection().node);
+        ui.invoke_layer_action(0, 7, Default::default());
+        ui.invoke_layer_action(1, 1, Default::default());
+        ui.invoke_layer_action(1, 10, Default::default());
+        let row = ui.get_layers().row_data(1).unwrap();
+        assert!(row.hidden && row.included);
+        ui.invoke_command(Command::Undo);
+        assert!(!ui.get_layers().row_data(1).unwrap().hidden);
+        ui.invoke_layer_action(1, 8, Default::default());
+        assert_eq!(ui.get_nodes(), 2);
+        assert_eq!(ui.get_layers().row_count(), 1);
+    }
+}
+
+#[test]
+fn svg_output_uses_layer_choices_without_changing_visibility() {
+    let ui = window();
+    ui.invoke_insert(1);
+    ui.invoke_edit(Field::Title, "First".into());
+    ui.invoke_layer_action(1, 0, "Notes".into());
+    ui.invoke_insert(1);
+    ui.invoke_edit(Field::Title, "Second".into());
+    ui.invoke_layer_action(1, 1, Default::default());
+    for i in [0, 1] {
+        ui.invoke_layer_action(i, 10, Default::default());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("subset.svg");
+    ui.invoke_write_file(path.to_str().unwrap().into(), true);
+    let svg = fs::read_to_string(path).unwrap();
+    assert!(svg.contains("Second") && !svg.contains("First"));
+    assert!(ui.get_layers().row_data(1).unwrap().hidden);
+}

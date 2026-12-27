@@ -921,14 +921,20 @@ impl Editor {
         if ui.get_page() != self.page as i32 || ui.get_layer() as usize >= page.layers.len() {
             ui.set_layer(0);
         }
-        let layers = page.layers.iter().map(|l| LayerView {
-            name: l.name.as_str().into(),
-            hidden: l.hidden,
-            locked: l.locked,
-        });
-        // A new list would end the writing of a name in the old one.
-        if !ui.get_layers().iter().eq(layers.clone()) {
-            ui.set_layers(model(layers));
+        let rows = ui.get_layers();
+        // Output choices are local to this page and reset when its layer list changes.
+        if ui.get_page() != self.page as i32
+            || rows.row_count() != page.layers.len()
+            || !rows.iter().zip(&page.layers).all(|(row, l)| {
+                row.name.as_str() == l.name && row.hidden == l.hidden && row.locked == l.locked
+            })
+        {
+            ui.set_layers(model(page.layers.iter().map(|l| LayerView {
+                name: l.name.as_str().into(),
+                hidden: l.hidden,
+                locked: l.locked,
+                included: !l.hidden,
+            })));
         }
         // Signs follow paint order, so each shape is visited at most once.
         let mut sign_nodes = page.nodes.iter();
@@ -2113,6 +2119,110 @@ impl Editor {
             || self.cursor.crop.is_some()
     }
 
+    fn output_copy(&self, ui: &EditorWindow) -> Option<DiagramSession> {
+        let rows = ui.get_layers();
+        if rows.iter().all(|l| l.included != l.hidden) {
+            return None;
+        }
+        let included: Vec<_> = rows.iter().map(|l| l.included).collect();
+        Some(self.session.output_layers(self.page, &included))
+    }
+
+    fn layer_action(&mut self, w: &EditorWindow, i: usize, action: i32, name: &str) -> Result<()> {
+        let page = self.page;
+        let mut active = i;
+        let mut clear = true;
+        let status = match action {
+            3 | 4 => {
+                active = if action == 3 {
+                    i + 1
+                } else {
+                    i.checked_sub(1).context("first layer")?
+                };
+                self.session.reorder_layer(page, i, active)?;
+                ("Layer reordered", "تغير ترتيب الطبقات")
+            }
+            5 => {
+                active = self.session.duplicate_layer(page, i)?;
+                ("Layer duplicated", "تم تكرار الطبقة")
+            }
+            6 => {
+                let (nodes, lines) = self.active().layer_selection(i);
+                if nodes.is_empty() {
+                    self.choose(lines);
+                } else {
+                    self.cursor = Cursor {
+                        nodes,
+                        more: lines,
+                        ..Default::default()
+                    };
+                }
+                clear = false;
+                ("Layer contents selected", "تم تحديد عناصر الطبقة")
+            }
+            7 => {
+                let lines = self.chosen();
+                self.session
+                    .move_to_layer(page, i, &self.cursor.nodes, &lines)?;
+                clear = false;
+                ("Selection moved", "تم نقل التحديد")
+            }
+            8 => {
+                self.session.delete_layer(page, i, None)?;
+                active = i.min(self.active().layers.len() - 1);
+                ("Layer and contents deleted", "تم حذف الطبقة ومحتواها")
+            }
+            9 => {
+                let target = w.get_layer() as usize;
+                self.session.delete_layer(page, i, Some(target))?;
+                active = target - usize::from(target > i);
+                ("Layers merged", "تم دمج الطبقتين")
+            }
+            10 => {
+                let rows = w.get_layers();
+                let mut row = rows.row_data(i).context("layer")?;
+                row.included = !row.included;
+                let status = if row.included {
+                    ("Included in export and print", "ضمن التصدير والطباعة")
+                } else {
+                    (
+                        "Excluded from export and print",
+                        "مستبعدة من التصدير والطباعة",
+                    )
+                };
+                rows.set_row_data(i, row);
+                active = w.get_layer() as usize;
+                clear = false;
+                status
+            }
+            _ => {
+                let mut layer =
+                    self.active()
+                        .layers
+                        .get(i)
+                        .cloned()
+                        .unwrap_or(rosoom_core::edit::Layer {
+                            name: String::new(),
+                            locked: false,
+                            hidden: false,
+                        });
+                match action {
+                    1 => layer.hidden = !layer.hidden,
+                    2 => layer.locked = !layer.locked,
+                    _ => layer.name = name.to_owned(),
+                }
+                self.session.change_layer(page, i, layer)?;
+                ("Layer updated", "تم تحديث الطبقة")
+            }
+        };
+        if clear {
+            self.cursor = Cursor::default();
+        }
+        w.set_layer(active as i32);
+        w.set_route_status(if w.get_rtl() { status.1 } else { status.0 }.into());
+        Ok(())
+    }
+
     fn write(&mut self, ui: &EditorWindow, path: &Path, export: bool) -> Result<()> {
         // The session holds none of a viewed drawing, so no file may come from it.
         ensure!(self.view.is_none(), "view only");
@@ -2128,7 +2238,9 @@ impl Editor {
         let bytes = match extension.as_str() {
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
             "svg" | "png" if export => {
-                let shown = self.session.shown_page(self.page);
+                let copy = self.output_copy(ui);
+                let session = copy.as_ref().unwrap_or(&self.session);
+                let shown = session.shown_page(self.page);
                 let p = shown.lower()?;
                 let region = rosoom_render::ink_bounds(&p, &rosoom_render::LocalText)
                     .map(|r| {
@@ -2143,7 +2255,7 @@ impl Editor {
                         rosoom_core::Box2::new(0., 0., p.width.ceil(), p.height.ceil())
                     });
                 if extension == "svg" {
-                    write::write_svg_region_with_options(&self.session, self.page, region, options)?
+                    write::write_svg_region_with_options(session, self.page, region, options)?
                         .into_bytes()
                 } else {
                     let size = picture_size(ui.get_picture_size(), region);
@@ -2621,7 +2733,10 @@ fn wire_print(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &Arc<A
                     let paper = print::Paper::viewed(&pages, s.page, title);
                     paper.map(|paper| paper.leaving_out(unshown))
                 }
-                None => print::Paper::new(&s.session, s.page, title),
+                None => {
+                    let copy = s.output_copy(&w);
+                    print::Paper::new(copy.as_ref().unwrap_or(&s.session), s.page, title)
+                }
             };
             (paper, suggested)
         };
@@ -3473,30 +3588,12 @@ fn editor_internal(
         w.get_rtl(),
         w.get_layer() as usize
     ));
-    bind!(on_layer_action, |s, w, index, action, name| {
-        let i = index as usize;
-        let mut layer = s
-            .active()
-            .layers
-            .get(i)
-            .cloned()
-            .unwrap_or(rosoom_core::edit::Layer {
-                name: String::new(),
-                locked: false,
-                hidden: false,
-            });
-        match action {
-            1 => layer.hidden = !layer.hidden,
-            2 => layer.locked = !layer.locked,
-            _ => layer.name = name.to_string(),
-        }
-        let result = s.session.change_layer(s.page, i, layer);
-        if result.is_ok() {
-            s.cursor = Cursor::default();
-            w.set_layer(index);
-        }
-        result
-    });
+    bind!(on_layer_action, |s, w, index, action, name| s.layer_action(
+        &w,
+        index as usize,
+        action,
+        &name
+    ));
     bind!(on_edit, |s, w, field, value| s.edit(field, &value));
     bind!(on_paint, |s, w, field, c| s.paint(field, rgba(c)));
     {

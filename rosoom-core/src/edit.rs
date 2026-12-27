@@ -2686,16 +2686,19 @@ impl DiagramSession {
         let locked = page.nodes.iter().any(|n| n.locked && ids.contains(&n.id));
         ensure!(!locked, "locked node");
         ids.extend(page.below(containers));
-        let positions: HashMap<_, _> = self.pages[page_idx]
+        let present = page
             .nodes
             .iter()
-            .enumerate()
-            .filter(|(_, n)| ids.contains(&n.id) && self.pages[page_idx].layers[n.layer].editable())
-            .map(|(i, n)| (n.id, i))
-            .collect();
-        ensure!(positions.len() == ids.len(), "missing or locked node");
+            .filter(|n| ids.contains(&n.id) && page.layers[n.layer].editable())
+            .count();
+        ensure!(present == ids.len(), "missing or locked node");
         self.checkpoint();
         let page = &mut self.pages[page_idx];
+        Self::remove_page_nodes(page, &ids);
+        Ok(())
+    }
+
+    fn remove_page_nodes(page: &mut DiagramPage, ids: &HashSet<u64>) {
         // A line can be in a lane that none of its shapes is in anymore.
         let elsewhere: HashSet<_> = page
             .edges
@@ -2707,7 +2710,7 @@ impl DiagramSession {
         for edge in &mut page.edges {
             if ![edge.from_node, edge.to_node]
                 .iter()
-                .any(|t| t.is_some_and(|(id, _)| positions.contains_key(&id)))
+                .any(|t| t.is_some_and(|(id, _)| ids.contains(&id)))
             {
                 continue;
             }
@@ -2720,7 +2723,7 @@ impl DiagramSession {
                 ),
                 (&mut edge.to_node, &mut edge.to_point, &mut edge.to_fixing),
             ]) {
-                if let Some(end) = end.filter(|e| positions.contains_key(&e.id)) {
+                if let Some(end) = end.filter(|e| ids.contains(&e.id)) {
                     *point = Some(end.at);
                     *terminal = None;
                     *fixing = Fixing::default();
@@ -2761,7 +2764,6 @@ impl DiagramSession {
                 n.local_position = None;
             }
         }
-        Ok(())
     }
 
     /// Move `node_id` to the front (highest z-order) of `page_idx`.
@@ -3523,160 +3525,172 @@ impl DiagramPage {
         dp.paper.paint(&mut page.items);
         let hidden = dp.hidden();
         let mut table_lines = dp.table_lines(&hidden);
-        for node in dp.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
-            if let Some(owners) = &mut owners {
-                owners.push((page.items.len(), Lettering::Shape(node.id)));
-            }
-            let mut group_items = Vec::new();
-            let style = if node.source_style.is_empty() {
-                node.kind.drawio_style()
-            } else {
-                &node.source_style
-            };
-            let mut label_bounds = node.caption_bounds();
-            let icon = node
-                .cloud_style
-                .as_deref()
-                .and_then(crate::cloud::from_style);
-            if let Some(name) = node
-                .cloud_style
-                .as_deref()
-                .and_then(crate::cloud::style_sign)
-            {
-                group_items.push(crate::cloud::place(
-                    if ink.is_none() && node.stroke == crate::cloud::SIGN_INK && node.art.is_some()
-                    {
-                        crate::cloud::symbol(name, true)?
-                    } else {
-                        crate::cloud::colored_symbol(name, node.stroke)?
-                    },
-                    node.bounds,
-                ));
-            } else if let Some(tree) = node.art.clone() {
-                group_items.push(crate::cloud::place(tree, node.bounds));
-            } else if let Some(icon) = icon {
-                group_items.push(crate::cloud::place(icon.light.load()?, node.bounds));
-            } else if node.picture.is_none()
-                && let Some(raw) = node.cloud_style.as_deref()
-            {
-                group_items.push(crate::cloud::placeholder(
-                    raw,
-                    node.bounds,
-                    ink.unwrap_or_else(|| crate::picture::PictureOptions::default().frame_ink(dp)),
-                )?);
-            } else if node.kind != NodeKind::TextBox
-                && node.picture.as_ref().is_none_or(|p| p.label)
-            {
-                let g = node.outline()?;
-                if node.frame.is_none() && node.picture.is_none() && !node.group {
-                    label_bounds = g.text_rect;
+        for (nodes, lines) in dp.paint_layers() {
+            for node in nodes.filter(|n| !hidden.contains(&n.id)) {
+                if let Some(owners) = &mut owners {
+                    owners.push((page.items.len(), Lettering::Shape(node.id)));
                 }
-                if node.source_style.has_effects() {
-                    group_items.extend(
-                        g.layers
-                            .into_iter()
-                            .flat_map(|s| crate::effects::items(s, &node.source_style)),
-                    );
+                let mut group_items = Vec::new();
+                let style = if node.source_style.is_empty() {
+                    node.kind.drawio_style()
                 } else {
-                    group_items.extend(g.layers.into_iter().map(Item::Shape));
-                }
-            }
-            if let Some(pic) = &node.picture {
-                pic.place(&mut group_items, node.bounds);
-            }
-            let rtl = label_rtl(node.rtl, &node.label);
-            if node.frame.is_some() && node.bounds.w >= 54. && node.bounds.h >= 36. {
-                let b = node.bounds;
-                let key = node.frame_symbol();
-                let icon = match ink {
-                    Some(c) => crate::cloud::colored_symbol(key, c)?,
-                    None => crate::cloud::symbol(key, node.text_color[0] > 150)?,
+                    &node.source_style
                 };
-                group_items.push(crate::cloud::place(
-                    icon,
-                    Box2::new(
-                        if rtl { b.x + b.w - 31. } else { b.x + 11. },
-                        b.y + 9.,
-                        20.,
-                        20.,
-                    ),
-                ));
-            }
-            let label =
-                if node.label.is_empty() && node.cloud_style.is_none() && node.picture.is_none() {
+                let mut label_bounds = node.caption_bounds();
+                let icon = node
+                    .cloud_style
+                    .as_deref()
+                    .and_then(crate::cloud::from_style);
+                if let Some(name) = node
+                    .cloud_style
+                    .as_deref()
+                    .and_then(crate::cloud::style_sign)
+                {
+                    group_items.push(crate::cloud::place(
+                        if ink.is_none()
+                            && node.stroke == crate::cloud::SIGN_INK
+                            && node.art.is_some()
+                        {
+                            crate::cloud::symbol(name, true)?
+                        } else {
+                            crate::cloud::colored_symbol(name, node.stroke)?
+                        },
+                        node.bounds,
+                    ));
+                } else if let Some(tree) = node.art.clone() {
+                    group_items.push(crate::cloud::place(tree, node.bounds));
+                } else if let Some(icon) = icon {
+                    group_items.push(crate::cloud::place(icon.light.load()?, node.bounds));
+                } else if node.picture.is_none()
+                    && let Some(raw) = node.cloud_style.as_deref()
+                {
+                    group_items.push(crate::cloud::placeholder(
+                        raw,
+                        node.bounds,
+                        ink.unwrap_or_else(|| {
+                            crate::picture::PictureOptions::default().frame_ink(dp)
+                        }),
+                    )?);
+                } else if node.kind != NodeKind::TextBox
+                    && node.picture.as_ref().is_none_or(|p| p.label)
+                {
+                    let g = node.outline()?;
+                    if node.frame.is_none() && node.picture.is_none() && !node.group {
+                        label_bounds = g.text_rect;
+                    }
+                    if node.source_style.has_effects() {
+                        group_items.extend(
+                            g.layers
+                                .into_iter()
+                                .flat_map(|s| crate::effects::items(s, &node.source_style)),
+                        );
+                    } else {
+                        group_items.extend(g.layers.into_iter().map(Item::Shape));
+                    }
+                }
+                if let Some(pic) = &node.picture {
+                    pic.place(&mut group_items, node.bounds);
+                }
+                let rtl = label_rtl(node.rtl, &node.label);
+                if node.frame.is_some() && node.bounds.w >= 54. && node.bounds.h >= 36. {
+                    let b = node.bounds;
+                    let key = node.frame_symbol();
+                    let icon = match ink {
+                        Some(c) => crate::cloud::colored_symbol(key, c)?,
+                        None => crate::cloud::symbol(key, node.text_color[0] > 150)?,
+                    };
+                    group_items.push(crate::cloud::place(
+                        icon,
+                        Box2::new(
+                            if rtl { b.x + b.w - 31. } else { b.x + 11. },
+                            b.y + 9.,
+                            20.,
+                            20.,
+                        ),
+                    ));
+                }
+                let label = if node.label.is_empty()
+                    && node.cloud_style.is_none()
+                    && node.picture.is_none()
+                {
                     crate::shapes::unknown(style).unwrap_or("")
                 } else {
                     &node.label
                 };
-            if !label.trim().is_empty() {
-                let (text, angle, subtitle) = node.caption_text(label_bounds, label);
-                if let Some(sub) = subtitle {
-                    group_items.push(Item::Text(sub));
-                }
-                let (x, y) = text.bounds.center();
-                let items = match node.sections(&text) {
-                    Some(sections) => sections.into_items(),
-                    None => vec![Item::Text(text)],
-                };
-                if angle == 0. {
-                    group_items.extend(items);
-                } else {
-                    group_items.push(Item::Group {
-                        opacity: 1.,
-                        transform: Transform::from_rotate_at(angle, x, y),
-                        clip: None,
-                        items,
-                    });
-                }
-            }
-            if let Some(text) = node.service_text() {
-                group_items.push(Item::Text(text));
-            }
-            if !group_items.is_empty() {
-                if node.rotation_deg.abs() > 0.01 {
-                    let (cx, cy) = node.bounds.center();
-                    let tf = Transform::from_rotate_at(node.rotation_deg, cx, cy);
-                    page.items.push(Item::Group {
-                        opacity: 1.0,
-                        transform: tf,
-                        clip: None,
-                        items: group_items,
-                    });
-                } else {
-                    page.items.extend(group_items);
-                }
-            }
-            let lines = table_lines.remove(&node.id).into_iter().flatten();
-            page.items.extend(lines.map(Item::Shape));
-        }
-        // 2. Render connectors & edge labels using the shared high-craft connector resolver
-        //    (same geometry serves screen, PNG, SVG, and PDF).
-        for conn in resolve_page_connectors(dp) {
-            if conn.stroke.width > 0.0 && conn.points.len() >= 2 {
-                if conn.stroke.shadow {
-                    crate::effects::connector_shadow(&mut page.items, &conn.points, &conn.stroke);
-                }
-                page.items.push(Item::Connector {
-                    points: conn.points,
-                    stroke: conn.stroke,
-                });
-            }
-            for caption in conn.labels {
-                if let (Some(owners), Some(edge)) = (&mut owners, conn.edge) {
-                    owners.push((page.items.len(), Lettering::Line(edge, caption.label)));
-                }
-                let (x, y) = caption.text.bounds.center();
-                let item = Item::Text(caption.text);
-                page.items.push(if caption.angle == 0. {
-                    item
-                } else {
-                    Item::Group {
-                        opacity: 1.,
-                        transform: Transform::from_rotate_at(caption.angle, x, y),
-                        clip: None,
-                        items: vec![item],
+                if !label.trim().is_empty() {
+                    let (text, angle, subtitle) = node.caption_text(label_bounds, label);
+                    if let Some(sub) = subtitle {
+                        group_items.push(Item::Text(sub));
                     }
-                });
+                    let (x, y) = text.bounds.center();
+                    let items = match node.sections(&text) {
+                        Some(sections) => sections.into_items(),
+                        None => vec![Item::Text(text)],
+                    };
+                    if angle == 0. {
+                        group_items.extend(items);
+                    } else {
+                        group_items.push(Item::Group {
+                            opacity: 1.,
+                            transform: Transform::from_rotate_at(angle, x, y),
+                            clip: None,
+                            items,
+                        });
+                    }
+                }
+                if let Some(text) = node.service_text() {
+                    group_items.push(Item::Text(text));
+                }
+                if !group_items.is_empty() {
+                    if node.rotation_deg.abs() > 0.01 {
+                        let (cx, cy) = node.bounds.center();
+                        let tf = Transform::from_rotate_at(node.rotation_deg, cx, cy);
+                        page.items.push(Item::Group {
+                            opacity: 1.0,
+                            transform: tf,
+                            clip: None,
+                            items: group_items,
+                        });
+                    } else {
+                        page.items.extend(group_items);
+                    }
+                }
+                let lines = table_lines.remove(&node.id).into_iter().flatten();
+                page.items.extend(lines.map(Item::Shape));
+            }
+            // 2. Render connectors & edge labels using the shared high-craft connector resolver
+            //    (same geometry serves screen, PNG, SVG, and PDF).
+            for conn in lines {
+                if conn.stroke.width > 0.0 && conn.points.len() >= 2 {
+                    if conn.stroke.shadow {
+                        crate::effects::connector_shadow(
+                            &mut page.items,
+                            &conn.points,
+                            &conn.stroke,
+                        );
+                    }
+                    page.items.push(Item::Connector {
+                        points: conn.points,
+                        stroke: conn.stroke,
+                    });
+                }
+                for caption in conn.labels {
+                    if let (Some(owners), Some(edge)) = (&mut owners, conn.edge) {
+                        owners.push((page.items.len(), Lettering::Line(edge, caption.label)));
+                    }
+                    let (x, y) = caption.text.bounds.center();
+                    let item = Item::Text(caption.text);
+                    page.items.push(if caption.angle == 0. {
+                        item
+                    } else {
+                        Item::Group {
+                            opacity: 1.,
+                            transform: Transform::from_rotate_at(caption.angle, x, y),
+                            clip: None,
+                            items: vec![item],
+                        }
+                    });
+                }
             }
         }
         Ok(page)
@@ -3693,6 +3707,7 @@ pub(crate) struct Caption {
 /// Resolved connector geometry and its labels, shared by screen/PNG/PDF (`lower`),
 /// SVG export (`write_svg`), and transparent picture bounds (`picture_bounds`).
 pub(crate) struct ResolvedConnector {
+    pub layer: usize,
     /// None for the shared stem where several connectors meet a shape.
     pub edge: Option<u64>,
     pub points: Vec<(f32, f32)>,
@@ -3749,7 +3764,7 @@ fn resolve_as_seen(
     let nodes = |e: &DiagramEdge| [e.from_node, e.to_node].map(|t| t.map(|(id, _)| id));
     let hidden = dp.hidden();
     let folded = dp.folded_lines(&hidden, only);
-    let visible: Vec<(usize, &DiagramEdge)> = dp
+    let mut visible: Vec<(usize, &DiagramEdge)> = dp
         .edges
         .iter()
         .enumerate()
@@ -3757,6 +3772,9 @@ fn resolve_as_seen(
         .filter(|(_, e)| !e.hidden(&hidden) && !dp.layers[e.layer].hidden)
         .map(|(i, e)| (i, folded.get(&e.id).unwrap_or(e)))
         .collect();
+    if dp.layers.len() > 1 {
+        visible.sort_by_key(|(_, e)| e.layer);
+    }
     if visible.is_empty() {
         return Vec::new();
     }
@@ -3978,7 +3996,7 @@ fn resolve_as_seen(
         staged
             .iter()
             .map(|(_, pts, _)| pts.as_slice())
-            .chain(resolved.trunks.iter().map(|(pts, _)| pts.as_slice()))
+            .chain(resolved.trunks.iter().map(|(pts, ..)| pts.as_slice()))
             .collect()
     } else {
         Vec::new()
@@ -4086,14 +4104,16 @@ fn resolve_as_seen(
         stroke.label_gap = gap;
         stroke.gaps = gaps;
         out.push(ResolvedConnector {
+            layer: edge.layer,
             edge: Some(edge.id),
             points,
             stroke,
             labels,
         });
     }
-    for (points, stroke) in resolved.trunks {
+    for (points, stroke, source) in resolved.trunks {
         out.push(ResolvedConnector {
+            layer: visible[source].1.layer,
             edge: None,
             points,
             stroke,
@@ -4953,6 +4973,7 @@ mod orth;
 mod outline;
 mod paper;
 pub use paper::{Paper, Unit};
+mod layers;
 mod photo;
 mod route;
 mod selection;

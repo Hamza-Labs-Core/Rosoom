@@ -54,7 +54,7 @@ export struct LineView { commands: string, box: BoxView }
 // The sign of a folded container, in page units, and how far its container goes
 // beside and above it.
 export struct FoldView { left: float, top: float, size: float, beside: float, above: float, name: string, opens: bool }
-export struct LayerView { name:string, hidden:bool, locked:bool }
+export struct LayerView { name:string, hidden:bool, locked:bool, included:bool }
 export struct Selection {
     // Which label of which shape or connector it is, and on which page.
     subject:string,
@@ -3496,7 +3496,7 @@ export component EditorWindow inherits Window {
                             if !root.view-only && !root.page-tab && !root.cloud-open: Flickable {
                                 // The pointer drags the shapes. The wheel and a finger still scroll.
                                 mouse-drag-pan-enabled:false;
-                                y:44px; height:parent.height - 44px; content-width:self.width; content-height:max(self.height,370px + root.layers.length * 40px);
+                                y:44px; height:parent.height - 44px; content-width:self.width; content-height:max(self.height,568px + root.layers.length * 98px);
                                 for kind[i] in [1,3,2,0,4,5,6]: Preset {
                                     x:12px + (root.rtl ? 1 - mod(i,2) : mod(i,2)) * 85px; width:77px; y:floor(i/2) * 60px;
                                     index:kind; selected:root.selection.node && !root.selection.multiple && root.selection.kind == kind; enabled:!root.update-installing;
@@ -3519,7 +3519,7 @@ export component EditorWindow inherits Window {
                                     clicked => { root.insert-picture(); }
                                 }
                                 for l[i] in root.layers: Rectangle {
-                                    x:12px; y:352px + i * 40px; width:162px; height:32px;
+                                    x:12px; y:352px + i * 98px; width:162px; height:94px;
                                     background:i == root.layer ? Look.field : transparent;
                                     border-radius:5px;
                                     if root.renaming != i: Tool {
@@ -3552,6 +3552,35 @@ export component EditorWindow inherits Window {
                                         text:l.locked ? (root.rtl ? "فتح الطبقة" : "Unlock layer") : (root.rtl ? "قفل الطبقة" : "Lock layer");
                                         clicked => {root.layer-action(i,2,"");}
                                     }
+                                    Tool {
+                                        y:34px; width:162px; height:27px; quiet:true; active:l.included;
+                                        label:root.rtl ? (l.included ? "ضمن التصدير والطباعة" : "مستبعدة من الإخراج") : (l.included ? "Export and print: on" : "Export and print: off");
+                                        hint:self.label + " " + (l.name != "" ? l.name : "" + (i+1));
+                                        clicked => {root.layer-action(i,10,"");}
+                                    }
+                                    Tool {
+                                        y:64px; width:162px; height:27px; quiet:true; ghost:true;
+                                        enabled:i != root.layer && !l.locked && !root.layers[root.layer].locked;
+                                        label:root.rtl ? "دمج في الطبقة النشطة" : "Merge into active layer";
+                                        hint:self.label + " " + (l.name != "" ? l.name : "" + (i+1));
+                                        clicked => {root.layer-action(i,9,"");}
+                                    }
+                                }
+                                for operation[k] in [
+                                    root.rtl ? "تقديم الطبقة" : "Bring layer forward",
+                                    root.rtl ? "إرجاع الطبقة" : "Send layer backward",
+                                    root.rtl ? "تكرار الطبقة" : "Duplicate layer",
+                                    root.rtl ? "تحديد عناصر الطبقة" : "Select all on layer",
+                                    root.rtl ? "نقل التحديد إلى الطبقة" : "Move selection here",
+                                    root.rtl ? "حذف الطبقة ومحتواها" : "Delete layer and contents"
+                                ]: Tool {
+                                    x:12px; width:162px; y:352px + root.layers.length * 98px + k * 34px;
+                                    label:operation; quiet:true; ghost:true;
+                                    enabled:root.layers.length > 0 && (k != 0 || root.layer + 1 < root.layers.length)
+                                        && (k != 1 || root.layer > 0)
+                                        && (k != 5 || (root.layers.length > 1 && !root.layers[root.layer].locked))
+                                        && ((k != 3 && k != 4) || (!root.layers[root.layer].hidden && !root.layers[root.layer].locked));
+                                    clicked => {root.layer-action(root.layer,k+3,"");}
                                 }
                             }
                             if root.cloud-open: Rectangle {
@@ -3782,11 +3811,11 @@ export component EditorWindow inherits Window {
                             }
                             if root.page-tab || root.view-only: Flickable {
                                 y: 51px; height: parent.height - (root.view-only ? 51px : 101px); content-width: self.width; content-height: max(self.height,root.pages.length * 40px + 20px);
-                                for name[i] in root.pages: Rectangle {
+                                for page-caption[i] in root.pages: Rectangle {
                                     x: 10px; width: 166px; height: 36px; y: 10px + i * 40px; border-radius: 6px;
                                     background: i == root.page ? Tokens.control : area.has-hover ? Tokens.surface : transparent;
-                                    Text { x: 9px; width: parent.width - 18px; text: name != "" ? name : (root.rtl ? "صفحة " : "Page ") + (i + 1); overflow: elide; color: i == root.page ? Tokens.ink : Tokens.ink-body; font-size: 12px; font-weight: i == root.page ? 600 : 400; vertical-alignment: center; horizontal-alignment: root.rtl ? right : left; }
-                                    accessible-role: button; accessible-label: name != "" ? name : (root.rtl ? "صفحة " : "Page ") + (i + 1);
+                                    Text { x: 9px; width: parent.width - 18px; text: page-caption != "" ? page-caption : (root.rtl ? "صفحة " : "Page ") + (i + 1); overflow: elide; color: i == root.page ? Tokens.ink : Tokens.ink-body; font-size: 12px; font-weight: i == root.page ? 600 : 400; vertical-alignment: center; horizontal-alignment: root.rtl ? right : left; }
+                                    accessible-role: button; accessible-label: page-caption != "" ? page-caption : (root.rtl ? "صفحة " : "Page ") + (i + 1);
                                     accessible-action-default => { if !root.update-installing { root.switch-page(i); } }
                                     area := TouchArea { enabled: !root.update-installing; clicked => { root.switch-page(i); } }
                                 }
@@ -4424,9 +4453,9 @@ export component EditorWindow inherits Window {
                                 accessible-role: groupbox; accessible-label: root.offer-row < 0 ? (root.rtl ? "اختر شكلًا آخر" : "Choose another shape")
                                     : root.rtl ? "أضف شكلاً في نهاية الموصل" : "Add a shape at the end of the connector";
                                 TouchArea {}
-                                for name[i] in root.offer-names: IconButton {
+                                for offer-caption[i] in root.offer-names: IconButton {
                                     x: 5px + (root.rtl ? 5 - i : i) * 34px + 2px; y: 6px; size: 30px;
-                                    icon: root.offer-icons[i]; text: name; checked: i == root.offer-row;
+                                    icon: root.offer-icons[i]; text: offer-caption; checked: i == root.offer-row;
                                     clicked => { root.choose-offer(i); keys.focus(); }
                                 }
                             }
