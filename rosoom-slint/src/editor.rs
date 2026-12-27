@@ -45,6 +45,7 @@ mod lane;
 mod letters;
 mod live;
 mod look;
+mod org;
 mod picture;
 #[path = "print.rs"]
 pub mod print;
@@ -3331,6 +3332,7 @@ fn editor_internal(
         });
     }
     wire_open(&ui, &state, &installing, &catalog, &update_handle);
+    org::wire(&ui, &state, &installing);
     picture::wire(&ui, &state, &installing);
     unsaved::wire(&ui, &state);
     wire_links(&ui, &state);
