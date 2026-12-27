@@ -95,9 +95,33 @@ impl<'p> Package<'p> {
     }
 }
 
+pub(super) fn has_opc_macros(files: &Package) -> bool {
+    if files.names().any(|name| {
+        let lower = name.to_ascii_lowercase();
+        lower.ends_with("vbaproject.bin")
+            || lower.ends_with("vbadata.xml")
+            || lower.contains("/vba/")
+    }) {
+        return true;
+    }
+    files
+        .read("[Content_Types].xml", XML_LIMIT)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .is_some_and(|xml| {
+            xml.to_ascii_lowercase()
+                .contains("application/vnd.ms-office.vbaproject")
+        })
+}
+
 pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
     let files = Package::open(bytes)?;
-    let drawing = files.names().any(visio::is_page);
+    let has_masters = files.names().any(|n| n == "visio/masters/masters.xml");
+    let drawing = files.names().any(|n| {
+        visio::is_page(n)
+            || n == "visio/pages/pages.xml"
+            || (n == "visio/document.xml" && !has_masters)
+    });
     let mut names: Vec<_> = files
         .names()
         .filter(|name| *name == "content.xml" || name.ends_with(".rels"))

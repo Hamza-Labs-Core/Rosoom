@@ -6,10 +6,13 @@ use std::{
     collections::HashMap,
     io::{Cursor, Read},
 };
+pub(crate) mod cfb;
 pub(crate) mod drawio;
+pub(crate) mod odg;
 pub(crate) mod office;
 pub(crate) mod svg;
 pub(crate) mod visio;
+pub(crate) mod vsd;
 mod weight;
 const MAX: usize = 8 * 1024 * 1024;
 pub(crate) const XML_LIMIT: usize = 2 * 1024 * 1024;
@@ -300,6 +303,8 @@ pub(crate) fn parse_cached(
     let mut d = Document::default();
     if bytes.starts_with(b"PK") {
         office::package(&mut d, bytes)?
+    } else if bytes.starts_with(cfb::CFB_MAGIC) || bytes.starts_with(vsd::VSD_RAW_MAGIC) {
+        vsd::load(&mut d, bytes)?
     } else {
         let png;
         let s = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {

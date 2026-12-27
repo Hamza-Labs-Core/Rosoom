@@ -4970,7 +4970,7 @@ export component EditorWindow inherits Window {
                             IconButton { size:28px; icon:DiagramIcons.fit; checked:root.full-screen; shortcut:"F11";
                                 text:root.full-screen ? (root.rtl ? "الخروج من ملء الشاشة" : "Exit full screen") : (root.rtl ? "ملء الشاشة" : "Full screen");
                                 clicked => { root.full-screen = !root.full-screen; } }
-                            if root.unshown != "": Text { color:Tokens.ink-body; font-size:11.5px; overflow:elide; text:root.rtl ? root.unshown-ar : root.unshown; }
+                            if root.unshown != "": Text { accessible-role:text; accessible-label:self.text; color:Tokens.ink-body; font-size:11.5px; overflow:elide; text:root.rtl ? root.unshown-ar : root.unshown; }
                             Text { accessible-role:text; accessible-label:self.text; accessible-live-region:AccessibleLiveness.polite; color:Tokens.ink-body; font-size:11.5px; text:root.told != "" ? root.told : root.view-only ? (root.partial-preview ? (root.rtl ? "معاينة جزئية بسبب تعقيد الرسم" : "Partial preview: this drawing is very complex") : "") : root.dirty ? (root.rtl ? "تغييرات غير محفوظة" : "Unsaved changes") : (root.rtl ? "محفوظ على جهازك" : "Saved locally"); }
                         }
                     }

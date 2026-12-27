@@ -139,7 +139,7 @@ impl Editor {
         let missing = self.missing();
         let formatting = missing.contains(&Loss::Formatting);
         ui.set_label_formatting_lost(formatting || self.session.lost_label_formatting());
-        ui.set_parts_lost(missing.contains(&Loss::Unshown));
+        ui.set_parts_lost(missing.contains(&Loss::Unshown) || self.has_import_unshown());
         ui.set_shapes_lost(missing.contains(&Loss::Shapes));
     }
 

@@ -32,7 +32,10 @@ pub mod write;
 use anyhow::{Result, bail, ensure};
 use betteroffice_drawingml::{self as dml, GeometryPathCommand as C};
 pub use dml::PresetPathFill;
-pub use formats::visio::{VisioLayer, VisioPage, VisioShape};
+pub use formats::visio::{
+    VisioLayer, VisioMaster, VisioPage, VisioShape, VisioStencil, read_visio_stencil,
+    visio_has_macros,
+};
 pub use formats::{office::parse_drawingml, parse, parse_as, svg::max_scale};
 pub use placeholders::{Now, Shown};
 pub use usvg::tiny_skia_path::{LineCap, LineJoin};
@@ -537,6 +540,22 @@ pub enum Part {
     Rest,
     /// The other shadows of a page, or of a file, that has too many.
     Shadows,
+    /// Embedded macros that were deliberately left unexecuted.
+    Macros,
+    /// 3D scenes or extruded objects.
+    ThreeD,
+    /// Animations, transitions or media elements.
+    Animation,
+    /// Interactive form controls.
+    FormControl,
+    /// External image links that are not fetched offline.
+    ExternalPicture,
+    /// Custom geometry equations that cannot be evaluated losslessly.
+    CustomGeometry,
+    /// Skew/shear transforms that editable boxes do not carry.
+    SkewTransform,
+    /// Unreadable or unsupported legacy binary records.
+    BinaryRecord(String),
 }
 
 /// Resolve a DrawingML prstGeom into paintable layers. Adjustments use raw
