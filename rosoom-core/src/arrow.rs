@@ -805,12 +805,15 @@ pub struct MultiEdgeInput {
     pub sleek: bool,
 }
 
+/// Shared geometry, stroke and index of the representative edge.
+pub type SharedTrunk = (Vec<(f32, f32)>, Stroke, usize);
+
 /// Output of [`resolve_shared_endpoints`]: per-edge endpoint overrides `(point, inset, suppress_arrow)`
 /// plus any merged solid diamond-tip trunks.
 pub struct MultiEdgeResolution {
     pub start_overrides: HashMap<usize, ((f32, f32), f32, bool)>,
     pub end_overrides: HashMap<usize, ((f32, f32), f32, bool)>,
-    pub trunks: Vec<(Vec<(f32, f32)>, Stroke)>,
+    pub trunks: Vec<SharedTrunk>,
 }
 
 fn port_basis(port: crate::edit::Port, rot_deg: f32) -> ((f32, f32), (f32, f32)) {
@@ -923,14 +926,14 @@ pub fn resolve_shared_endpoints(edges: &[MultiEdgeInput]) -> MultiEdgeResolution
                 if is_start {
                     trunk_stroke.start_arrow = has_arrow;
                     trunk_stroke.end_arrow = false;
-                    trunks.push((vec![tip, junction], trunk_stroke));
+                    trunks.push((vec![tip, junction], trunk_stroke, edge_indices[0]));
                     for &ei in edge_indices {
                         start_overrides.insert(ei, (junction, 0.0, true));
                     }
                 } else {
                     trunk_stroke.start_arrow = false;
                     trunk_stroke.end_arrow = has_arrow;
-                    trunks.push((vec![junction, tip], trunk_stroke));
+                    trunks.push((vec![junction, tip], trunk_stroke, edge_indices[0]));
                     for &ei in edge_indices {
                         end_overrides.insert(ei, (junction, 0.0, true));
                     }

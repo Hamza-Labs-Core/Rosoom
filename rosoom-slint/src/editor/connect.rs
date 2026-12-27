@@ -535,19 +535,27 @@ impl Editor {
             .map(|r| (r.id, r.distance(p)))
             .filter(|(_, gap)| *gap <= reach)
             .collect();
+        let floor = page.line_floor(p.0, p.1);
         page.edges
             .iter()
             .rev()
-            .filter(|e| e.locked == locked && page.layers[e.layer].editable())
-            .filter_map(|e| Some((e.id, *near.get(&e.id)?)))
-            // The nearest wins. Of two that cross, the one on top.
-            .min_by(|a, b| {
-                if (a.1 - b.1).abs() > 1. {
-                    a.1.total_cmp(&b.1)
-                } else {
-                    std::cmp::Ordering::Equal
-                }
+            .filter(|e| {
+                e.layer >= floor
+                    && page.layers[e.layer].editable()
+                    && (page.layers.len() > 1 || e.locked == locked)
             })
+            .filter_map(|e| Some((e, *near.get(&e.id)?)))
+            .min_by(|a, b| {
+                b.0.layer.cmp(&a.0.layer).then_with(|| {
+                    if (a.1 - b.1).abs() > 1. {
+                        a.1.total_cmp(&b.1)
+                    } else {
+                        std::cmp::Ordering::Equal
+                    }
+                })
+            })
+            .filter(|(e, _)| e.locked == locked)
+            .map(|(e, gap)| (e.id, gap))
     }
 
     fn draft(&self, ui: &EditorWindow, link: &Link, to: Terminal) -> Option<DiagramEdge> {

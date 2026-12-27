@@ -296,12 +296,26 @@ impl DiagramPage {
         counts: impl Fn(&DiagramNode) -> bool,
     ) -> Option<&DiagramNode> {
         let hidden = self.hidden();
-        self.nodes.iter().rev().find(|n| {
+        let mut hits = self.nodes.iter().rev().filter(|n| {
             if hidden.contains(&n.id) || !self.layers[n.layer].editable() || !counts(n) {
                 return false;
             }
             n.contains_point(x, y)
-        })
+        });
+        if self.layers.len() == 1 {
+            hits.next()
+        } else {
+            hits.min_by_key(|n| std::cmp::Reverse(n.layer))
+        }
+    }
+
+    /// Connectors below this layer are covered by a shape at the pointer.
+    pub fn line_floor(&self, x: f32, y: f32) -> usize {
+        if self.layers.len() == 1 {
+            0
+        } else {
+            self.seen_at(x, y).map_or(0, |n| n.layer)
+        }
     }
 
     /// The locked shape at this place, if it is the topmost there.

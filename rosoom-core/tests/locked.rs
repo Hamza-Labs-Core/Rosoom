@@ -1577,3 +1577,65 @@ fn structural_cells_still_count_towards_the_page_bound() {
     assert!(DiagramSession::from_drawio(xml.as_bytes()).is_err());
     assert!(rosoom_core::parse(xml.as_bytes()).is_err());
 }
+
+#[test]
+fn layers_stack_copy_move_and_delete_atomically() {
+    let mut s = open(&file(&[
+        r#"<mxCell id="top" value="Front" parent="0"/>"#.into(),
+        shape("front", "top", "", "", [10, 10, 80, 60]),
+        shape("back", "1", "", "", [10, 10, 80, 60]),
+        shape("other", "1", "", "", [210, 10, 80, 60]),
+        line("wire", "1", "back", "other"),
+    ]));
+    let front = id(&s, "front");
+    let back = id(&s, "back");
+    assert_eq!(s.hit_test_node(0, 30., 30.), Some(front));
+    s.reorder_layer(0, 0, 1).unwrap();
+    assert_eq!(s.hit_test_node(0, 30., 30.), Some(back));
+    let xml = write_drawio(&s).unwrap();
+    let reopened = open(&xml);
+    assert_eq!(reopened.pages()[0].layers[0].name, "Front");
+    assert_eq!(node(&reopened, "back").layer, 1);
+    let svg = rosoom_core::write::write_svg(&s, 0).unwrap();
+    assert!(svg.find(">front<").unwrap() < svg.find(">back<").unwrap());
+    let before = s.pages()[0].clone();
+    s.duplicate_layer(0, 1).unwrap();
+    let p = &s.pages()[0];
+    let (nodes, lines) = p.layer_selection(2);
+    assert_eq!((nodes.len(), lines.len()), (2, 1));
+    let e = &p.edges[1];
+    assert!(nodes.contains(&e.from_node.unwrap().0) && nodes.contains(&e.to_node.unwrap().0));
+    assert!(!nodes.contains(&back));
+    assert!(s.undo());
+    assert_eq!(s.pages()[0], before);
+    assert!(s.redo());
+    s.delete_layer(0, 2, None).unwrap();
+    assert_eq!(s.pages()[0], before);
+    assert!(s.undo() && s.redo());
+    s.move_to_layer(0, 1, &[front], &[]).unwrap();
+    assert_eq!(node(&s, "front").layer, 1);
+    assert!(s.undo());
+    s.delete_layer(0, 1, Some(0)).unwrap();
+    assert_eq!(s.pages()[0].layer_selection(0).0.len(), 3);
+    assert_eq!(s.pages()[0].edges[0].layer, 0);
+    assert!(s.delete_layer(0, 0, None).is_err());
+    assert!(s.undo());
+    assert_eq!(s.pages()[0], before);
+}
+
+#[test]
+fn output_can_swap_hidden_and_visible_layers_without_editing() {
+    let s = open(&file(&[
+        r#"<mxCell id="two" parent="0" visible="0" style="locked=1;"/>"#.into(),
+        shape("public", "1", "", "", [10, 10, 80, 60]),
+        shape("private", "two", "", "locked=1;", [10, 10, 80, 60]),
+    ]));
+    let xml = write_drawio(&s).unwrap();
+    let output = s.output_layers(0, &[false, true]);
+    assert_eq!(seen(&output), ["private"]);
+    assert_eq!(seen(&s), ["public"]);
+    assert_eq!(write_drawio(&s).unwrap(), xml);
+    let saved = open(&xml);
+    assert!(saved.pages()[0].layers[1].locked && saved.pages()[0].layers[1].hidden);
+    assert!(node(&saved, "private").locked);
+}

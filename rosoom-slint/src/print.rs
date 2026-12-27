@@ -985,6 +985,35 @@ fn told(outcome: &Outcome, arabic: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn print_and_pdf_use_only_the_requested_layers() {
+        use rosoom_core::edit::{Layer, NodeKind};
+        let mut s = DiagramSession::new_blank(800., 600.).unwrap();
+        s.change_layer(
+            0,
+            1,
+            Layer {
+                name: "Notes".into(),
+                hidden: false,
+                locked: false,
+            },
+        )
+        .unwrap();
+        for (layer, x) in [(0, 20.), (1, 510.)] {
+            s.insert_node(
+                0,
+                layer,
+                NodeKind::Rectangle,
+                Box2::new(x, 50., 90., 50.),
+                "",
+            )
+            .unwrap();
+        }
+        let paper = Paper::new(&s.output_layers(0, &[false, true]), 0, "Notes").unwrap();
+        assert!(paper.drawings[0].as_ref().unwrap().area.x > 400.);
+        assert!(s.pages()[0].picture_bounds().x < 100.);
+    }
     use maktab_kit::print::setup::Margins;
 
     fn setup(sheets: usize) -> Setup {
