@@ -77,11 +77,19 @@ pub(super) fn load_cached(
         .children()
         .filter(|n| crate::preserve::is_page(*n))
         .count();
+    let mut diagrams = root.children().filter(|n| crate::preserve::is_page(*n));
     let mut number = 0;
     visit_models(root, &USUAL, |m, name| {
         number += 1;
         let page = crate::placeholders::Page::new(name, number, count.max(1), &vars, outside);
-        model(d, m, &page, &mut images, cache)
+        model(d, m, &page, &mut images, cache)?;
+        if let Some(last) = d.pages.last_mut() {
+            last.diagram_id = diagrams
+                .next()
+                .and_then(|n| n.attribute("id"))
+                .map(str::to_owned);
+        }
+        Ok(())
     })
 }
 
@@ -1244,6 +1252,22 @@ fn artwork(raw: &str, key: &str) -> (Option<&'static crate::cloud::Icon>, Option
         crate::cloud::style_sign(raw).or_else(|| crate::cloud::sign_key(key)),
     )
 }
+fn cell_target(cell: Node, bounds: Box2, line: &[(f32, f32)]) -> crate::CellTarget {
+    let value = |key: &str| {
+        field(cell, key)
+            .or_else(|| field(wrapper(cell), key))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    crate::CellTarget {
+        id: value("id"),
+        bounds,
+        line: line.to_vec(),
+        link: value("link"),
+        hint: value("tooltip"),
+    }
+}
+
 fn model(
     d: &mut Document,
     m: Node,
@@ -1252,6 +1276,10 @@ fn model(
     cache: &HashMap<&str, &str>,
 ) -> Result<()> {
     ensure!(tag(m) == "mxGraphModel", "expected graph");
+    // A fragment can name an otherwise plain shape. Keep those IDs on
+    // interactive pages, but allocate no hit targets for ordinary drawings.
+    let xml = &m.document().input_text()[m.range()];
+    let interactive = xml.contains("link") || xml.contains("tooltip");
     let fields = crate::placeholders::Fields::capture(m);
     let shown = |cell: Node| -> Option<String> {
         fields
@@ -1536,6 +1564,9 @@ fn model(
             {
                 borders.insert(id, (image.border, None));
             }
+        }
+        if interactive {
+            p.targets.push(cell_target(c, b, &[]));
         }
         if let Some(url) = field(c, "link").or_else(|| field(wrapper, "link")) {
             reference(d, &mut p, b, url, true)?
@@ -2153,6 +2184,13 @@ fn model(
         Vec::with_capacity(staged.len());
     for (idx, e) in staged.iter().enumerate() {
         let id = field(e.cell, "id").unwrap_or("");
+        if interactive && let Some(&(x, y)) = e.points.first() {
+            let mut target = cell_target(e.cell, Box2::new(x - 4., y - 4., 8., 8.), &[]);
+            if !target.link.is_empty() || !target.hint.is_empty() {
+                target.line.clone_from(&e.points);
+                p.targets.push(target);
+            }
+        }
         let mut captions = Page::new("", 1., 1.);
         let mut st_tmp = e.stroke.clone();
         let _ = edge_label(
