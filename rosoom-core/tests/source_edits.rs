@@ -130,6 +130,24 @@ fn align_ignores_hidden_children() {
     );
 }
 #[test]
+fn inline_graph_keeps_its_surrounding_whitespace_after_edit() {
+    let before = "\r\n  <!-- before -->\r\n\t    ";
+    let after = "\n\t<!-- after -->\n  ";
+    let xml = format!(
+        r#"<mxfile><diagram id="p" name="Page">{before}<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="v" parent="1" vertex="1" value="Box"><mxGeometry x="30" y="40" width="50" height="60" as="geometry"/></mxCell></root></mxGraphModel>{after}</diagram></mxfile>"#
+    );
+    let mut session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let id = session.pages()[0].nodes[0].id;
+    session.move_node(0, id, 5., 0.).unwrap();
+    let saved = write_drawio(&session).unwrap();
+    assert!(saved.contains(&format!(">{before}<mxGraphModel")));
+    assert!(saved.contains(&format!("</mxGraphModel>{after}</diagram>")));
+    let reopened = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+    assert_eq!(reopened.pages()[0].nodes[0].bounds.x, 35.);
+    assert_eq!(write_drawio(&reopened).unwrap(), saved);
+}
+
+#[test]
 fn nested_frame_resize_preserves_fractional_offsets_exactly() {
     // Reduced from seed 7. Scaling the world x first used to give 231.24242
     // in the editor and 231.24243 after reading the parent-relative geometry.
