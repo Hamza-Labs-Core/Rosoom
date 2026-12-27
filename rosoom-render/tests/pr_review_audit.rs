@@ -158,8 +158,25 @@ fn comparison_files_survive_editing() -> anyhow::Result<()> {
         let bytes = std::fs::read(&path)?;
         let mut doc = DiagramSession::from_drawio(&bytes)?;
         let original = write_drawio(&doc)?;
-        let id = doc.add_node(0, NodeKind::Rectangle, Box2::new(10., 10., 60., 30.), "New")?;
+        // Inserting inside a swimlane can intentionally raise its connectors.
+        // Exercise a plain append outside all existing containers instead.
+        let right = doc.pages()[0]
+            .nodes
+            .iter()
+            .map(|node| node.bounds.x + node.bounds.w)
+            .fold(0.0, f32::max);
+        let id = doc.add_node(
+            0,
+            NodeKind::Rectangle,
+            Box2::new(right + 10., 10., 60., 30.),
+            "New",
+        )?;
         let saved = write_drawio(&doc)?;
+        if let Some(output) = std::env::var_os("ROSOOM_COMPARE_SAVED") {
+            let output = std::path::PathBuf::from(output);
+            std::fs::create_dir_all(&output)?;
+            std::fs::write(output.join(path.file_name().unwrap()), &saved)?;
+        }
         for cell in roxmltree::Document::parse(&original)?
             .descendants()
             .filter(|n| n.has_tag_name("mxCell"))
