@@ -497,8 +497,9 @@ fn any_cancel_keeps_every_window_and_its_changes() {
 
     // In the window that is asked.
     app.update_from("a");
-    app.until("b", &["asked=true"]);
-    app.until("clean", &["frozen=true"]);
+    // A peer that has yet to agree is still editing its diagram.
+    app.until("b", &["Idle []", "asked=true", "frozen=false"]);
+    app.until("clean", &["Closing", "frozen=true"]);
     app.tell("b", "keep");
     app.until(
         "a",
@@ -508,6 +509,7 @@ fn any_cancel_keeps_every_window_and_its_changes() {
         ],
     );
     app.until("clean", &["Idle", "frozen=false"]);
+    app.until("b", &["Idle []", "asked=false", "frozen=false"]);
     assert_eq!(app.state("b"), drawn);
     app.all_open();
 
@@ -516,8 +518,8 @@ fn any_cancel_keeps_every_window_and_its_changes() {
     app.until("b", &["asked=true"]);
     app.tell("a", "cancel");
     app.until("a", &["The update was canceled.", "frozen=false"]);
-    app.until("b", &["asked=false"]);
     app.until("clean", &["Idle", "frozen=false"]);
+    app.until("b", &["Idle []", "asked=false", "frozen=false"]);
     assert_eq!(app.state("b"), drawn);
     app.all_open();
 

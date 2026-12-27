@@ -321,6 +321,7 @@ struct Session {
     config: UpdateConfig,
     installing_flag: Arc<AtomicBool>,
     initiating: Cell<bool>,
+    pending_close: RefCell<Option<UpdateView>>,
     asked: RefCell<Option<Asked>>,
     asked_timer: slint::Timer,
 }
@@ -334,38 +335,16 @@ impl UpdateHost for Host {
     fn render(&self, view: UpdateView) {
         let s = &self.0;
         let Some(ui) = s.window.upgrade() else { return };
-        let stopped = !view.installing && s.initiating.replace(false);
-        // Save and IME commits must remain possible during preparation. Freeze only
-        // when this diagram is ready, even though Kit already reports installing.
-        let mut phase = slint_phase(view.phase);
-        let mut message = view.message;
-        if view.phase == Phase::RelaunchFailed {
-            message = relaunch_failed_after_replacement_message(self.language());
-        } else if view.phase == Phase::Failed
-            && !view.version.is_empty()
-            && message == UpdateError::LaunchFailed(String::new()).message(self.language())
+        // Kit sends Closing before asking a peer to save. Keep its current
+        // banner until it agrees, since it can still refuse or keep editing.
+        if view.phase == Phase::Closing
+            && !s.initiating.get()
+            && !s.installing_flag.load(Ordering::SeqCst)
         {
-            // Windows setup could not launch and the original process can retry.
-            phase = UpdatePhase::RelaunchFailed;
-            message = s.config.format_status(
-                &maktab_kit::update::StatusState::RelaunchFailed,
-                self.language(),
-            );
+            s.pending_close.replace(Some(view));
+            return;
         }
-        ui.set_update_phase(phase);
-        ui.set_update_message(message.into());
-        ui.set_update_version(if phase == UpdatePhase::Available {
-            view.version.into()
-        } else {
-            Default::default()
-        });
-        ui.set_update_busy(view.busy && !matches!(view.phase, Phase::Idle | Phase::RelaunchFailed));
-        if stopped {
-            s.log("WARN", "handoff_stopped");
-            if !ui.has_open_dialog() {
-                ui.restore_focus();
-            }
-        }
+        s.show_banner(&ui, view);
     }
 
     fn prepare(&self, answer: Answer) {
@@ -404,6 +383,39 @@ impl UpdateHost for Host {
 }
 
 impl Session {
+    fn show_banner(&self, ui: &EditorWindow, view: UpdateView) {
+        let lang = Lang::from_rtl(ui.get_rtl());
+        let stopped = !view.installing && self.initiating.replace(false);
+        let mut phase = slint_phase(view.phase);
+        let mut message = view.message;
+        if view.phase == Phase::RelaunchFailed {
+            message = relaunch_failed_after_replacement_message(lang);
+        } else if view.phase == Phase::Failed
+            && !view.version.is_empty()
+            && message == UpdateError::LaunchFailed(String::new()).message(lang)
+        {
+            // Windows setup could not launch and the original process can retry.
+            phase = UpdatePhase::RelaunchFailed;
+            message = self
+                .config
+                .format_status(&maktab_kit::update::StatusState::RelaunchFailed, lang);
+        }
+        ui.set_update_phase(phase);
+        ui.set_update_message(message.into());
+        ui.set_update_version(if phase == UpdatePhase::Available {
+            view.version.into()
+        } else {
+            Default::default()
+        });
+        ui.set_update_busy(view.busy && !matches!(view.phase, Phase::Idle | Phase::RelaunchFailed));
+        if stopped {
+            self.log("WARN", "handoff_stopped");
+            if !ui.has_open_dialog() {
+                ui.restore_focus();
+            }
+        }
+    }
+
     fn log(&self, level: &str, event: &str) {
         log_update_event(self.config.log_file.as_deref(), level, event);
     }
@@ -453,6 +465,9 @@ impl Session {
             ui.hide_save_question();
             ui.let_work_go();
             self.freeze(true);
+            if let Some(view) = self.pending_close.take() {
+                self.show_banner(&ui, view);
+            }
             let document = (self.guards.current_file)().map(|file| (file, ui.view()));
             asked.answer.ready(document);
         }
@@ -460,6 +475,7 @@ impl Session {
 
     /// The user cancelled, or the update ended while the question was open.
     fn refuse_update(&self) {
+        self.pending_close.take();
         self.asked_timer.stop();
         if let Some(asked) = self.asked.take() {
             asked.answer.refuse();
@@ -587,6 +603,7 @@ pub(crate) fn attach_editor(
         guards,
         installing_flag,
         initiating: Cell::new(false),
+        pending_close: RefCell::new(None),
         asked: RefCell::new(None),
         asked_timer: slint::Timer::default(),
     });
