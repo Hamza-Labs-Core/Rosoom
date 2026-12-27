@@ -1436,10 +1436,41 @@ fn arrange_and_theme_commands_preview_cancel_and_undo() {
         ui.invoke_command(Command::Undo);
         assert_eq!(initial, save(&format!("undo-{theme}.drawio")));
     }
+    ui.invoke_open_design(false);
+    for index in 5..=10 {
+        ui.invoke_preview_design(index, false);
+        assert_eq!(ui.get_design_index(), index);
+    }
+    ui.invoke_preview_design(8, false);
+    keys(&ui, "b");
+    assert!(!ui.get_layout_balanced());
+    keys(&ui, "s");
+    assert_eq!(ui.get_layout_spacing(), 64);
+    keys(&ui, "d");
+    assert_eq!(ui.get_layout_direction(), 1);
+    keys(&ui, "c");
+    assert!(ui.get_layout_contents());
+    ui.invoke_preview_design(5, false);
+    key(Key::Return);
+    assert!(!ui.get_design_open());
+    let circle = save("circle.drawio");
+    assert_ne!(circle, initial);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(save("undo-circle.drawio"), initial);
+    ui.invoke_open_design(false);
+    keys(&ui, "s");
+    key(Key::Escape);
+    run_command(&ui, "repeat last layout", true);
+    assert_eq!(save("repeat.drawio"), circle);
+    ui.invoke_command(Command::Undo);
     speak(true);
     run_command(&ui, "ترتيب الأشكال", true);
     assert!(ui.get_design_open());
     assert_eq!(ui.get_design_index(), 1);
+    ui.invoke_preview_design(8, false);
+    assert_eq!(ui.get_layout_direction(), 1);
+    keys(&ui, "س");
+    assert_eq!(ui.get_layout_spacing(), 64);
     key(Key::Escape);
     run_command(&ui, "ألوان المخطط", true);
     assert!(ui.get_design_theme() && ui.get_design_open());
