@@ -307,7 +307,10 @@ pub(crate) fn parse_cached(
         vsd::load(&mut d, bytes)?
     } else {
         let png;
-        let s = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let web = drawio::web_xml(bytes)?;
+        let s = if let Some(xml) = web.as_deref() {
+            xml
+        } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             png = drawio::png(bytes)?;
             &png
         } else {

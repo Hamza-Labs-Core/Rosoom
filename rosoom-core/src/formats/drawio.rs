@@ -1547,6 +1547,10 @@ fn model(
                 borders.insert(id, (border, drawn));
             }
             for (i, mut s) in shapes.into_iter().enumerate() {
+                if crate::figures::cube_overlay(form, raw, &s) {
+                    p.items.push(Item::Shape(s));
+                    continue;
+                }
                 if st.get("fillColor") == Some(&"none") {
                     s.fill = None
                 } else {
@@ -1566,7 +1570,7 @@ fn model(
                         });
                     }
                 }
-                crate::figures::dot(form, raw, &mut s);
+                crate::figures::dot(form, raw, i, &mut s);
                 if form.starts_with("mxgraph.bpmn.") {
                     crate::shapes::bpmn::ink(raw, i, &mut s);
                 }
@@ -2002,7 +2006,12 @@ fn model(
                         Some(site) => end.2.then(|| fixed(site, i).0),
                         None => Some(end.0),
                     },
-                    barred: site.map_or(0, |s| s.pose.barred),
+                    barred: site.map_or(0, |s| {
+                        s.barred(
+                            st.get(["sourcePortConstraint", "targetPortConstraint"][i])
+                                .copied(),
+                        )
+                    }),
                     jetty: jetty[i],
                 }
             });
@@ -2056,7 +2065,7 @@ fn model(
                 [0, 1].map(|i| (met[i].0, free(i), sites[i].is_some())),
             )),
             Some("elbowEdgeStyle") => Some(crate::edit::elbow_line(
-                [(met[0].0, free(0)), (met[1].0, free(1))],
+                [0, 1].map(|i| (met[i].0, sites[i].as_ref(), free(i).is_some())),
                 st.get("elbow") == Some(&"vertical"),
                 &waypoints,
             )),
@@ -2558,11 +2567,35 @@ fn direction(st: &Style) -> Option<bool> {
     }
 }
 
+/// Only read the inert wrapper emitted by the offline viewer. Never parse HTML as XML.
+pub(super) fn web_xml(bytes: &[u8]) -> Result<Option<String>> {
+    if !bytes.starts_with(b"<!doctype html>") {
+        return Ok(None);
+    }
+    let html = std::str::from_utf8(bytes)?;
+    let (_, rest) = html
+        .split_once(r#"<div class="mxgraph" data-mxgraph=""#)
+        .context("missing diagram")?;
+    let (attr, _) = rest.split_once('"').context("missing diagram")?;
+    ensure!(!attr.contains('<'), "invalid wrapper");
+    let fragment = format!(r#"<d a="{attr}"/>"#);
+    let doc = parse_xml(&fragment, 8)?;
+    let raw = doc.root_element().attribute("a").context("diagram")?;
+    let mut object: serde_json::Value = serde_json::from_str(raw)?;
+    match object.get_mut("xml").map(serde_json::Value::take) {
+        Some(serde_json::Value::String(xml)) => Ok(Some(xml)),
+        _ => bail!("missing XML"),
+    }
+}
+
 /// Unwrap only once, before importing both the pages and the original XML overlay.
 pub(crate) fn embedded(bytes: &[u8]) -> Result<Option<String>> {
     ensure!(bytes.len() <= USUAL.file, crate::FILE_TOO_LARGE);
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return png(bytes).map(Some);
+    }
+    if let Some(xml) = web_xml(bytes)? {
+        return Ok(Some(xml));
     }
     let prefix = &bytes[..bytes.len().min(4096)];
     if memchr::memmem::find(prefix, b"<mxfile").is_none()
@@ -2614,6 +2647,7 @@ fn editable_groups(
         let mut keys: HashMap<usize, String> = HashMap::new();
         let key_offset = |cell: Node| cell.range().start - m.range().start;
         let mut page = DiagramPage {
+            hidden_tags: Default::default(),
             origin: Default::default(),
             background: field(m, "background").map(str::to_owned),
             paper: crate::edit::Paper::read(m, &mut images),

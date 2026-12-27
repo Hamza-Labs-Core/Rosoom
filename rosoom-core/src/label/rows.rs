@@ -278,11 +278,49 @@ fn one(raw: &str, old: &str, gone: &Range<usize>, added: &str) -> Option<Changed
         return Some(now);
     }
     // The end of one row, the mark of the next, and the start of its words.
-    if added.contains('\n') || away.matches('\n').count() != 1 {
+    if added.contains('\n') {
         return None;
     }
     let next = gone.start + away.find('\n')? + 1;
-    let (own, _) = here.marks.iter().find(|(m, _)| m.start == next)?;
+    let index = here.marks.iter().position(|(m, _)| m.start == next)?;
+    let (own, li) = &here.marks[index];
+    // Remove complete intervening siblings in one pass, then join the
+    // surviving endpoints. Re-read offsets because reversed lists renumber.
+    let breaks = away.matches('\n').count();
+    if breaks > 1 {
+        let list = here.list(*li)?;
+        let last = index + breaks - 1;
+        let (end, last_li) = here.marks.get(last)?;
+        if gone.end < end.end
+            || end.start != gone.start + away.rfind('\n')? + 1
+            || here.marks[index..=last]
+                .iter()
+                .any(|(_, id)| here.list(*id) != Some(list))
+        {
+            return None;
+        }
+        let mut html = raw.to_owned();
+        let mut limit = here.tags[*last_li].open.start;
+        for (_, id) in here.marks[index..last].iter().rev() {
+            let row = &here.tags[*id];
+            let close = row.close.as_ref()?;
+            if !is_white(raw.get(close.end..limit)?) {
+                return None;
+            }
+            limit = row.open.start;
+        }
+        html.replace_range(limit..here.tags[*last_li].open.start, "");
+        let reduced = read(html)?;
+        let marks = scan(&reduced.html).marks;
+        let target = &marks.get(index)?.0;
+        let from = target.start.checked_sub(next - gone.start)?;
+        let to = target.end + (gone.end - end.end);
+        let part = reduced.text.get(from..to)?;
+        if part.matches('\n').count() != 1 {
+            return None;
+        }
+        return one(&reduced.html, &reduced.text, &(from..to), added);
+    }
     if gone.end < own.end {
         return None;
     }
@@ -343,6 +381,30 @@ fn single(raw: &str, old: &str, new: &str) -> Option<Changed> {
         .sum();
     let mut gone = start..old.len() - tail;
     let mut added = new[start..new.len() - tail].to_owned();
+    // A selection of entire rows can include their marks. No endpoint
+    // text needs joining in this case.
+    if added.is_empty() && old[gone.clone()].matches('\n').count() >= 2 {
+        let here = scan(raw);
+        let mut html = raw.to_owned();
+        let mut limit = raw.len();
+        for (mark, li) in here.marks.iter().rev() {
+            let row = &here.tags[*li];
+            if gone.start <= mark.start
+                && mark.end <= gone.end
+                && let Some(close) = &row.close
+                && close.end <= limit
+                && old[mark.end..].split('\n').next()?.len() <= gone.end - mark.end
+            {
+                html.replace_range(row.open.start..close.end, "");
+                limit = row.open.start;
+            }
+        }
+        if limit < raw.len()
+            && let Some(done) = fits(html, new)
+        {
+            return Some(done);
+        }
+    }
     // The same change can be seen a few letters earlier: all marks are alike.
     for _ in 0..8 {
         if let Some(done) = one(raw, old, &gone, &added)

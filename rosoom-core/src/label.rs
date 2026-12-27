@@ -24,14 +24,26 @@ pub struct Run {
     pub link: Option<String>,
 }
 fn attr<'a>(mut s: &'a str, key: &str) -> Option<&'a str> {
-    while let Some((name, tail)) = s.split_once('=') {
+    while !s.trim_start().is_empty() {
+        s = s.trim_start();
+        let end = s
+            .find(|c: char| c.is_whitespace() || c == '=')
+            .unwrap_or(s.len());
+        let name = &s[..end];
+        s = s[end..].trim_start();
+        let Some(tail) = s.strip_prefix('=') else {
+            if key == "reversed" && name.eq_ignore_ascii_case(key) {
+                return Some("");
+            }
+            continue;
+        };
         let tail = tail.trim_start();
         let (value, rest) = if let Some(c @ ('\'' | '"')) = tail.chars().next() {
             tail[1..].split_once(c)?
         } else {
             tail.split_once(char::is_whitespace).unwrap_or((tail, ""))
         };
-        if name.trim().eq_ignore_ascii_case(key) {
+        if name.eq_ignore_ascii_case(key) {
             return Some(value);
         }
         s = rest;
@@ -298,10 +310,75 @@ fn all_typed(html: &str) -> String {
     out + rest
 }
 
-/// A number that a list or a row of it counts from.
-fn number(attrs: &str, key: &str) -> Option<usize> {
-    let n = attr(attrs, key)?.trim().parse().ok()?;
-    (n < 10_000).then_some(n)
+/// Count direct items for reversed lists without a start, in opening order.
+fn list_counts(mut input: &str) -> Vec<i64> {
+    let mut counts = Vec::new();
+    let mut stack = Vec::new();
+    while let Some((_, tail)) = input.split_once('<') {
+        if let Some(comment) = tail.strip_prefix("!--") {
+            input = comment.split_once("-->").map_or("", |(_, rest)| rest);
+            continue;
+        }
+        let Some(end) = end_of_tag(tail) else { break };
+        input = &tail[end + 1..];
+        let (name, _) = tag_parts(tail[..end].trim_end());
+        match name.to_ascii_lowercase().as_str() {
+            "ol" | "ul" => {
+                stack.push(counts.len());
+                counts.push(0);
+            }
+            "/ol" | "/ul" => {
+                stack.pop();
+            }
+            "li" => {
+                if let Some(&i) = stack.last() {
+                    counts[i] += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    counts
+}
+
+fn ordinal(mut n: i64, kind: &str) -> String {
+    let mut out = String::new();
+    match kind {
+        "a" | "A" if n > 0 => {
+            while n > 0 {
+                n -= 1;
+                out.insert(0, (b'A' + (n % 26) as u8) as char);
+                n /= 26;
+            }
+        }
+        "i" | "I" if (1..4000).contains(&n) => {
+            for (value, digits) in [
+                (1000, "M"),
+                (900, "CM"),
+                (500, "D"),
+                (400, "CD"),
+                (100, "C"),
+                (90, "XC"),
+                (50, "L"),
+                (40, "XL"),
+                (10, "X"),
+                (9, "IX"),
+                (5, "V"),
+                (4, "IV"),
+                (1, "I"),
+            ] {
+                while n >= value {
+                    out.push_str(digits);
+                    n -= value;
+                }
+            }
+        }
+        _ => return n.to_string(),
+    }
+    if matches!(kind, "a" | "i") {
+        out.make_ascii_lowercase();
+    }
+    out
 }
 
 /// `read` with the line breaks at the end. False when some text is left out.
@@ -312,7 +389,14 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
     let mut stack = Vec::new();
     let mut input = &raw[..raw.floor_char_boundary(16384)];
     let mut whole = input.len() == raw.len();
-    let mut lists: Vec<Option<usize>> = Vec::new();
+    let mut lists = Vec::new();
+    let mut counts = if input.to_ascii_lowercase().contains("reversed") {
+        list_counts(input)
+    } else {
+        Vec::new()
+    }
+    .into_iter();
+    let number = |attrs: &str, key: &str| attr(attrs, key)?.trim().parse::<i64>().ok();
     // The lists and tables that are open, with their rows and cells.
     let mut nest: Vec<String> = Vec::new();
     // Where the last mark ends.
@@ -397,17 +481,20 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
             whole &= push(t, &run, " ");
         }
         if matches!(name.as_str(), "ol" | "ul") {
-            let first = number(attrs, "start").unwrap_or(1);
-            lists.push((name == "ol").then_some(first));
+            let count = counts.next().unwrap_or(1);
+            let reversed = attr(attrs, "reversed").is_some();
+            let first = number(attrs, "start").unwrap_or(if reversed { count } else { 1 });
+            let kind = attr(attrs, "type").unwrap_or("1");
+            lists.push((name == "ol").then_some((first, if reversed { -1 } else { 1 }, kind)));
         } else if matches!(name.as_str(), "/ol" | "/ul") {
             lists.pop();
         }
         if name == "li" {
             let start = t.text.len();
-            if let Some(Some(n)) = lists.last_mut() {
+            if let Some(Some((n, step, kind))) = lists.last_mut() {
                 *n = number(attrs, "value").unwrap_or(*n);
-                whole &= push(t, &run, &format!("{n}. "));
-                *n += 1;
+                whole &= push(t, &run, &format!("{}. ", ordinal(*n, kind)));
+                *n = n.saturating_add(*step);
             } else {
                 whole &= push(t, &run, "• ");
             }
@@ -1151,7 +1238,9 @@ fn fits(html: String, text: &str) -> Option<Changed> {
     if !whole {
         return None;
     }
-    numbers.retain(|at| parsed.text[at.clone()].starts_with(|c: char| c.is_ascii_digit()));
+    // Only decimal placeholders may differ from the regenerated number.
+    // A changed lettered prefix may be ordinary text typed over the mark.
+    numbers.retain(|at| list::decimal_mark(&parsed.text[at.clone()]).is_some());
     let end = reads_as(&parsed.text, &numbers, cells, text)?;
     cut(&mut parsed, end);
     Some(Changed {
@@ -1183,7 +1272,7 @@ fn reads_as(text: &str, numbers: &[Range<usize>], cells: bool, wanted: &str) -> 
         let number = numbers.iter().find(|n| n.start == start);
         row == want
             || number.is_some_and(|n| {
-                let mark = list::mark(want).filter(|_| !want.starts_with('•'));
+                let mark = list::decimal_mark(want);
                 mark.is_some_and(|m| row[n.len()..] == want[m..])
             })
             || (cells && row.trim_end_matches(' ') == want.trim_end_matches(' '))
