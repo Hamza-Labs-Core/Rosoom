@@ -933,3 +933,38 @@ fn any_change_of_a_list_keeps_its_words() {
     let first = &wrong[..wrong.len().min(20)];
     assert!(first.is_empty(), "{}: {first:#?}", wrong.len());
 }
+
+#[test]
+fn ordered_markers_follow_html_counters() {
+    for (attrs, expected) in [
+        ("start='-2'", "-2. X\n-1. Y\n0. Z"),
+        ("reversed start='0'", "0. X\n-1. Y\n-2. Z"),
+        ("reversed", "3. X\n2. Y\n1. Z"),
+        ("type='a' start='26'", "z. X\naa. Y\nab. Z"),
+        ("type='A'", "A. X\nB. Y\nC. Z"),
+        ("type='i' start='4'", "iv. X\nv. Y\nvi. Z"),
+        ("type='I' reversed start='10'", "X. X\nIX. Y\nVIII. Z"),
+    ] {
+        let s = open(&format!("<ol {attrs}><li>X</li><li>Y</li><li>Z</li></ol>"));
+        assert_eq!(s.pages()[0].nodes[0].label, expected);
+    }
+}
+
+#[test]
+fn deleting_across_list_rows_keeps_rich_siblings() {
+    for rest in [
+        "<hr>",
+        r#"<img src="x"><br>"#,
+        "<table><tr><td>T</td></tr></table>",
+    ] {
+        let mut s = open(&format!(
+            "{rest}<ul><li>One</li><li>Two</li><li>Three</li><li>Four</li></ul>"
+        ));
+        let n = &s.pages()[0].nodes[0];
+        let mut new = n.label.clone();
+        new.replace_range(new.find("ne").unwrap()..new.find("ur").unwrap(), "");
+        s.set_node_label(0, n.id, new, None).unwrap();
+        assert_eq!(markup(&s), format!("{rest}<ul><li>Our</li></ul>"));
+        assert!(!s.lost_label_formatting());
+    }
+}

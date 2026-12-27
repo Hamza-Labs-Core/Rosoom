@@ -13,8 +13,10 @@ pub fn mark(row: &str) -> Option<usize> {
     if row.starts_with(bullet) {
         return Some(bullet.len());
     }
-    let digits = row.bytes().take_while(u8::is_ascii_digit).count();
-    ((1..=4).contains(&digits) && row[digits..].starts_with(". ")).then_some(digits + 2)
+    let (prefix, _) = row.split_once(". ")?;
+    let letters =
+        (1..=15).contains(&prefix.len()) && prefix.bytes().all(|b| b.is_ascii_alphabetic());
+    (letters || prefix.parse::<i64>().is_ok()).then_some(prefix.len() + 2)
 }
 
 pub(super) fn has_list(raw: &str) -> bool {
@@ -80,8 +82,8 @@ pub fn list_key(text: &str, selected: Range<usize>, key: ListKey) -> Option<(Str
                 return Some((out, start));
             }
             let number = row[..own].strip_suffix(". ");
-            let next = match number.and_then(|n| n.parse::<usize>().ok()) {
-                Some(n) => format!("\n{}. ", n + 1),
+            let next = match number.and_then(|n| n.parse::<i64>().ok()) {
+                Some(n) => format!("\n{}. ", n.saturating_add(1)),
                 None => format!("\n{}", &row[..own]),
             };
             out.replace_range(selected.clone(), &next);
@@ -183,7 +185,7 @@ pub(crate) fn toggle_list(
         lines.push(Line {
             body: mark.map_or(text.start, |m| m.end.min(text.end)),
             touched: text.start <= picked.end && text.end >= picked.start,
-            done: mark.is_some() && row.starts_with(|c: char| c.is_ascii_digit()) == ordered,
+            done: mark.is_some() && row.starts_with('•') != ordered,
             text,
         });
     }

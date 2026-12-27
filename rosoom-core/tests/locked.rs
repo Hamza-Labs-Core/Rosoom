@@ -1639,3 +1639,65 @@ fn output_can_swap_hidden_and_visible_layers_without_editing() {
     assert!(saved.pages()[0].layers[1].locked && saved.pages()[0].layers[1].hidden);
     assert!(node(&saved, "private").locked);
 }
+
+#[test]
+fn stack_reflow_skips_fixed_cells_and_hidden_strips() {
+    for fixed in ["movable=0;", "locked=1;"] {
+        let mut s = open(&file(&[
+            shape("pool", "1", "", STACK, [40, 40, 300, 340]),
+            shape("first", "pool", "", LANE, [0, 20, 300, 100]),
+            shape("strip", "pool", r#"visible="0""#, "", [0, 120, 300, 20]),
+            shape("second", "pool", "", LANE, [0, 140, 300, 100]),
+            shape(
+                "fixed",
+                "pool",
+                "",
+                &format!("{LANE}{fixed}"),
+                [0, 240, 300, 100],
+            ),
+            shape("note", "pool", "", fixed, [60, 160, 40, 20]),
+        ]));
+        let before = places(&s);
+        s.resize_node(0, id(&s, "first"), Box2::new(40., 60., 300., 150.))
+            .unwrap();
+        assert_eq!(node(&s, "second").bounds.y, 210.);
+        for name in ["fixed", "note", "strip"] {
+            assert_eq!(node(&s, name).bounds, before_of(&before, name));
+        }
+    }
+}
+
+#[test]
+fn folding_keeps_the_turned_corner() {
+    let mut s = open(&file(&[shape(
+        "box",
+        "1",
+        "",
+        "swimlane;rotation=90;startSize=30;",
+        [300, 300, 300, 150],
+    )]));
+    let id = id(&s, "box");
+    for fold in [true, false] {
+        s.fold(0, id, fold).unwrap();
+        let b = node(&s, "box").bounds;
+        assert!((b.x + (b.w + b.h) / 2. - 525.).abs() < 0.001);
+        assert!((b.y + (b.h - b.w) / 2. - 225.).abs() < 0.001);
+    }
+}
+
+#[test]
+fn opening_a_drawio_branch_follows_sibling_edges() {
+    let mut s = open(&file(&[
+        shape("root", "1", r#"collapsed="1""#, "", [30, 40, 80, 30]),
+        shape("child", "1", r#"visible="0""#, "", [180, 40, 80, 30]),
+        shape("leaf", "1", r#"visible="0""#, "", [320, 40, 80, 30]),
+        shape("other", "1", r#"visible="0""#, "", [320, 140, 80, 30]),
+        line("a", "1", "root", "child"),
+        line("b", "1", "child", "leaf").replace("edge=", r#"visible="0" edge="#),
+    ]));
+    let before = places(&s);
+    s.fold(0, id(&s, "root"), false).unwrap();
+    assert_eq!(seen(&s), ["child", "leaf", "root"]);
+    assert_eq!(places(&s), before);
+    assert!(s.pages()[0].edges.iter().all(|e| !e.state.hidden));
+}
