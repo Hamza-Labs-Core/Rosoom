@@ -1084,6 +1084,15 @@ impl Editor {
             })
             .unwrap_or_default();
         ui.set_adjustments(adjustments);
+        ui.set_design_container(
+            !selection.multiple && self.node().is_some_and(DiagramNode::layout_container),
+        );
+        ui.set_diagram_rtl(
+            page.nodes
+                .iter()
+                .find(|n| n.rtl.is_some() || !n.label.trim().is_empty())
+                .is_some_and(|n| rosoom_core::edit::label_rtl(n.rtl, &n.label)),
+        );
         ui.set_selection(selection);
         ui.set_boxes(model(
             members
@@ -1338,7 +1347,7 @@ impl Editor {
         dark: bool,
         apply: bool,
     ) -> Result<bool> {
-        use rosoom_core::layout::{Layout, Theme};
+        use rosoom_core::layout::{Direction, Layout, LayoutOptions, Theme};
         ensure!(!self.has_active_edit(), "unfinished edit");
         let mut candidate = self.session.clone();
         if theme {
@@ -1354,13 +1363,33 @@ impl Editor {
                 Layout::TopDown,
                 Layout::Tree,
                 Layout::Organization,
+                Layout::Circle,
+                Layout::Rings,
+                Layout::Organic,
+                Layout::MindMap,
+                Layout::Compact,
+                Layout::Connectors,
             ]
             .get(index as usize)
             .copied()
             .context("invalid layout")?;
-            if self.cursor.edge.is_some()
-                || !candidate.arrange_nodes(self.page, layout, &self.cursor.nodes)?
-            {
+            let options = LayoutOptions {
+                direction: match ui.get_layout_direction() {
+                    0 => Direction::LeftToRight,
+                    1 => Direction::RightToLeft,
+                    _ => Direction::Down,
+                },
+                spacing: ui.get_layout_spacing() as f32,
+                balanced: ui.get_layout_balanced(),
+                arrange_contents: ui.get_layout_contents(),
+            };
+            if !candidate.layout_with_options(
+                self.page,
+                layout,
+                &self.cursor.nodes,
+                self.cursor.edge,
+                options,
+            )? {
                 return Ok(false);
             }
         }
@@ -1384,21 +1413,55 @@ impl Editor {
                         .any(|n| !n.label.is_empty() && n.font_size * fit < 10.),
             );
             let look = dark_look(ui).filter(|_| page.background_color().is_none());
-            let pix = match look {
-                Some(look) => dark::picture(page, look, 1536, 840)?,
-                None => rosoom_render::picture(
-                    page,
-                    rosoom_core::picture::PictureOptions {
-                        target: rosoom_core::picture::Background::White,
-                    },
-                    1536,
-                    840,
-                    &rosoom_render::LocalText,
-                )?,
+            let picture = move |page: &DiagramPage, w, h| -> Result<Image> {
+                let pix = match look {
+                    Some(look) => dark::picture(page, look, w, h)?,
+                    None => rosoom_render::picture(
+                        page,
+                        rosoom_core::picture::PictureOptions {
+                            target: rosoom_core::picture::Background::White,
+                        },
+                        w,
+                        h,
+                        &rosoom_render::LocalText,
+                    )?,
+                };
+                Ok(Image::from_rgba8_premultiplied(
+                    SharedPixelBuffer::clone_from_slice(pix.data(), pix.width(), pix.height()),
+                ))
             };
-            ui.set_design_preview(Image::from_rgba8_premultiplied(
-                SharedPixelBuffer::clone_from_slice(pix.data(), pix.width(), pix.height()),
-            ));
+            let final_image = picture(page, 1536, 840)?;
+            ui.set_design_preview(final_image.clone());
+            // Animate a detached copy only. Keep expensive pages responsive and
+            // never put a transient position in the document or its history.
+            let animate = !theme && index != 10 && page.nodes.len() + page.edges.len() <= 80;
+            ui.set_layout_motion(animate);
+            if animate {
+                let initial: std::collections::HashMap<_, _> = self
+                    .active()
+                    .nodes
+                    .iter()
+                    .map(|n| (n.id, n.bounds))
+                    .collect();
+                let target = page.clone();
+                ui.on_layout_frame(move |step| {
+                    let mut frame = target.clone();
+                    let t = step as f32 / 10.;
+                    let ease = t * t * (3. - 2. * t);
+                    for n in &mut frame.nodes {
+                        if let Some(from) = initial.get(&n.id) {
+                            let b = &mut n.bounds;
+                            b.x = from.x + (b.x - from.x) * ease;
+                            b.y = from.y + (b.y - from.y) * ease;
+                            b.w = from.w + (b.w - from.w) * ease;
+                            b.h = from.h + (b.h - from.h) * ease;
+                        }
+                    }
+                    picture(&frame, 768, 420).unwrap_or_else(|_| final_image.clone())
+                });
+            } else {
+                ui.on_layout_frame(|_| Image::default());
+            }
         }
         Ok(true)
     }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Stable layered placement. The input order breaks ties and cycles.
+//! Deterministic layered, radial, force-directed and grid placement. The input order breaks ties and cycles.
 use crate::{
     Box2, Color,
     edit::{DiagramPage, Port},
@@ -13,6 +13,40 @@ pub enum Layout {
     RightToLeft,
     Tree,
     Organization,
+    Circle,
+    Rings,
+    Organic,
+    MindMap,
+    Compact,
+    Connectors,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Direction {
+    #[default]
+    Down,
+    LeftToRight,
+    RightToLeft,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LayoutOptions {
+    pub direction: Direction,
+    /// Minimum separation in diagram units.
+    pub spacing: f32,
+    pub balanced: bool,
+    /// Arrange children independently before moving their parent.
+    pub arrange_contents: bool,
+}
+impl Default for LayoutOptions {
+    fn default() -> Self {
+        Self {
+            direction: Direction::Down,
+            spacing: 32.,
+            balanced: true,
+            arrange_contents: false,
+        }
+    }
 }
 impl Layout {
     pub fn for_language(language: &str) -> Self {
@@ -81,9 +115,19 @@ pub(crate) fn arrange(
     page: &DiagramPage,
     layout: Layout,
     selection: &[u64],
+    options: LayoutOptions,
     flow: &mut HashMap<u64, (usize, usize)>,
 ) -> Vec<Box2> {
-    let horizontal = matches!(layout, Layout::LeftToRight | Layout::RightToLeft);
+    let direction = match layout {
+        Layout::LeftToRight => Direction::LeftToRight,
+        Layout::RightToLeft => Direction::RightToLeft,
+        Layout::TopDown => Direction::Down,
+        _ => options.direction,
+    };
+    let horizontal = direction != Direction::Down;
+    let rtl = direction == Direction::RightToLeft;
+    let spacing = options.spacing;
+    let selected: std::collections::HashSet<_> = selection.iter().copied().collect();
     let n = page.nodes.len();
     let ids: HashMap<_, _> = page
         .nodes
@@ -93,21 +137,24 @@ pub(crate) fn arrange(
         .collect();
     // Only top-level vertices occupy layout slots. Route through the owning
     // table even when a connector is attached directly to a field.
-    let roots: Vec<_> = (0..n)
-        .map(|mut i| {
-            while let Some(parent) = page.nodes[i].group_id.and_then(|id| ids.get(&id)) {
-                i = *parent;
-            }
-            i
-        })
-        .collect();
-    // A locked child pins the whole container.
-    let selected: std::collections::HashSet<_> = selection.iter().copied().collect();
+    let hidden = page.hidden();
     let mut pinned = vec![false; n];
+    let mut roots = Vec::with_capacity(n);
     for (i, node) in page.nodes.iter().enumerate() {
-        pinned[roots[i]] |= node.locked
-            || !page.layers[node.layer].editable()
-            || (!selected.is_empty() && !selected.contains(&page.nodes[roots[i]].id));
+        let mut root = i;
+        let mut current = Some(i);
+        let mut blocked = hidden.contains(&node.id);
+        while let Some(j) = current {
+            let ancestor = &page.nodes[j];
+            blocked |= ancestor.locked || !page.layers[ancestor.layer].editable();
+            if selected.is_empty() || selected.contains(&ancestor.id) {
+                root = j;
+            }
+            current = ancestor.group_id.and_then(|id| ids.get(&id).copied());
+        }
+        pinned[root] |=
+            blocked || (!selected.is_empty() && !selected.contains(&page.nodes[root].id));
+        roots.push(root);
     }
     let movable = (0..n).filter(|&i| roots[i] == i && !pinned[i]);
     if movable.clone().count() < 2 {
@@ -147,9 +194,9 @@ pub(crate) fn arrange(
     };
     // Allow enough shaft on labelled vertical links for an inline caption.
     let rank_gap = if !horizontal && page.edges.iter().any(|e| !e.label.trim().is_empty()) {
-        112.
+        spacing + 80.
     } else {
-        72.
+        spacing + 40.
     };
     let mut next = vec![vec![]; n];
     let mut degree = vec![0usize; n];
@@ -200,9 +247,9 @@ pub(crate) fn arrange(
     let cross = |b: Box2| if horizontal { b.h } else { b.w };
     let along = |b: Box2| if horizontal { b.w } else { b.h };
     let gap = match layout {
-        Layout::Organization => 48.,
-        Layout::Tree => 24.,
-        _ => 32.,
+        Layout::Organization => spacing * 1.5,
+        Layout::Tree => spacing * 0.75,
+        _ => spacing,
     };
     // Very wide ranks and deep chains need more than one strip. Keep
     // breadth-first order and wrap on whole cells so siblings never overlap.
@@ -221,7 +268,7 @@ pub(crate) fn arrange(
                 .max(count.div_ceil((((limit - 40. + gap) / (h + gap)) as usize).max(1)))
                 .min((((limit - 40. + gap) / (w + gap)) as usize).max(1));
             for (idx, i) in order.by_ref().enumerate() {
-                let col = if layout == Layout::RightToLeft {
+                let col = if rtl {
                     cols - 1 - idx % cols
                 } else {
                     idx % cols
@@ -232,6 +279,13 @@ pub(crate) fn arrange(
         }
         restore_children(positions)
     };
+    if matches!(
+        layout,
+        Layout::Circle | Layout::Rings | Layout::Organic | Layout::Compact | Layout::MindMap
+    ) {
+        place_graph(&mut boxes, &rows, &next, layout, options);
+        return finish(boxes);
+    }
     // Keep parallel branches in one rank. Alternate the direction of each
     // band so a turn never has to cross the width of the page.
     let rank_count = rows.len();
@@ -240,15 +294,19 @@ pub(crate) fn arrange(
         .flatten()
         .map(|&i| boxes[i].w)
         .fold(0., f32::max)
-        + 72.;
+        + rank_gap;
     let cell_h = rows
         .iter()
         .flatten()
         .map(|&i| boxes[i].h)
         .fold(0., f32::max)
-        + 88.;
+        + spacing
+        + 56.;
     let aspect = (page.width / page.height).clamp(0.8, 2.);
-    let cols = if horizontal && rank_count >= 5 {
+    let cols = if horizontal
+        && rank_count >= 5
+        && !matches!(layout, Layout::Tree | Layout::Organization)
+    {
         ((rank_count as f32 * aspect * cell_h / cell_w)
             .sqrt()
             .round() as usize)
@@ -264,7 +322,7 @@ pub(crate) fn arrange(
     if cols < rank_count {
         let mut y = 48.;
         for (band, chunk) in rows.chunks(cols).enumerate() {
-            let reverse = (layout == Layout::RightToLeft) != (band % 2 == 1);
+            let reverse = rtl != (band % 2 == 1);
             let heights: Vec<f32> = chunk
                 .iter()
                 .map(|r| r.iter().map(|&i| boxes[i].h + gap).sum::<f32>() - gap)
@@ -275,12 +333,12 @@ pub(crate) fn arrange(
                 let mut top = y + (height - h) / 2.;
                 for &i in rank {
                     let b = &mut boxes[i];
-                    b.x = 48. + cell_w * col as f32 + (cell_w - 72. - b.w) / 2.;
+                    b.x = 48. + cell_w * col as f32 + (cell_w - rank_gap - b.w) / 2.;
                     b.y = top;
                     top += b.h + gap;
                 }
             }
-            y += height + 88.;
+            y += height + spacing + 56.;
         }
         return finish(boxes);
     }
@@ -291,7 +349,7 @@ pub(crate) fn arrange(
         for &i in rows.iter().flatten() {
             next[i].retain(|&j| depth[j] > depth[i] && !std::mem::replace(&mut attached[j], true));
         }
-        let mut spans: Vec<_> = boxes.iter().map(|b| b.w).collect();
+        let mut spans: Vec<_> = boxes.iter().map(|&b| cross(b)).collect();
         let mut children = vec![0.; n];
         for &i in rows.iter().rev().flatten() {
             children[i] = next[i].iter().map(|&j| spans[j] + gap).sum::<f32>() - gap;
@@ -308,9 +366,9 @@ pub(crate) fn arrange(
                     cursor += spans[i] + gap;
                 }
                 let center = left[i] + spans[i] / 2.;
-                boxes[i].x = center - boxes[i].w / 2.;
-                boxes[i].y = y;
-                height = height.max(boxes[i].h);
+                let side = center - cross(boxes[i]) / 2.;
+                (boxes[i].x, boxes[i].y) = if horizontal { (y, side) } else { (side, y) };
+                height = height.max(along(boxes[i]));
                 let mut x = center - children[i] / 2.;
                 for &j in &next[i] {
                     left[j] = x;
@@ -318,6 +376,11 @@ pub(crate) fn arrange(
                 }
             }
             y += height + rank_gap;
+        }
+        if rtl {
+            for &i in rows.iter().flatten() {
+                boxes[i].x = y - rank_gap + 40. - boxes[i].x - boxes[i].w;
+            }
         }
         return finish(boxes);
     }
@@ -342,17 +405,238 @@ pub(crate) fn arrange(
         }
         distance += size + rank_gap;
     }
-    if layout == Layout::RightToLeft {
+    if rtl {
         for b in &mut boxes {
-            b.x = distance - 32. - b.x - b.w;
+            b.x = distance - rank_gap + 40. - b.x - b.w;
         }
     }
     finish(boxes)
+}
+
+// Work in center coordinates. Only the vertices in rows participate, even
+// when a much larger page surrounds the selection.
+fn place_graph(
+    boxes: &mut [Box2],
+    rows: &[Vec<usize>],
+    next: &[Vec<usize>],
+    layout: Layout,
+    options: LayoutOptions,
+) {
+    let order: Vec<_> = rows.iter().flatten().copied().collect();
+    let count = order.len();
+    let gap = options.spacing;
+    let w = order.iter().map(|&i| boxes[i].w).fold(0., f32::max) + gap;
+    let h = order.iter().map(|&i| boxes[i].h).fold(0., f32::max) + gap;
+    let step = order
+        .iter()
+        .map(|&i| boxes[i].w.hypot(boxes[i].h))
+        .fold(0., f32::max)
+        + gap;
+    let mut centers = vec![(0f32, 0f32); boxes.len()];
+    let down = options.direction == Direction::Down;
+    match layout {
+        Layout::Compact => {
+            let cols = (count as f32 * h / w).sqrt().ceil().clamp(1., count as f32) as usize;
+            let lines = count.div_ceil(cols);
+            for (k, &i) in order.iter().enumerate() {
+                let (x, y) = if down {
+                    (k / lines, k % lines)
+                } else {
+                    (k % cols, k / cols)
+                };
+                centers[i] = (x as f32 * w, y as f32 * h);
+            }
+        }
+        Layout::MindMap => {
+            // Each first-level branch keeps its side for all descendants.
+            let mut sides = vec![0i8; boxes.len()];
+            let mut branch = 0usize;
+            for (level, row) in rows.iter().enumerate() {
+                for &i in row {
+                    if level > 0 && sides[i] == 0 {
+                        sides[i] = if options.balanced && !branch.is_multiple_of(2) {
+                            -1
+                        } else {
+                            1
+                        };
+                        branch += 1;
+                    }
+                    for &j in &next[i] {
+                        if sides[j] == 0 {
+                            sides[j] = sides[i];
+                        }
+                    }
+                }
+                for side in [-1, 0, 1] {
+                    let nodes = row.iter().filter(|&&i| sides[i] == side);
+                    let mid = (nodes.clone().count() as f32 - 1.) / 2.;
+                    for (k, &i) in nodes.enumerate() {
+                        let depth = level as f32 * side as f32;
+                        let offset = k as f32 - mid;
+                        centers[i] = if down {
+                            (offset * w, depth * h)
+                        } else {
+                            (depth * w, offset * h)
+                        };
+                    }
+                }
+            }
+        }
+        _ => {
+            let ring = |nodes: &[usize], min_radius: f32, centers: &mut [(f32, f32)]| {
+                let angle = std::f32::consts::TAU / nodes.len() as f32;
+                let radius = if nodes.len() == 1 {
+                    min_radius
+                } else {
+                    min_radius.max(step / (2. * (angle / 2.).sin()))
+                };
+                for (k, &i) in nodes.iter().enumerate() {
+                    let (sin, cos) = (angle * k as f32).sin_cos();
+                    centers[i] = if down {
+                        (radius * sin, -radius * cos)
+                    } else {
+                        (-radius * cos, radius * sin)
+                    };
+                }
+                radius
+            };
+            if layout == Layout::Rings {
+                let mut radius = 0.;
+                if rows.len() == 1 {
+                    // Without links there are no ranks. Use the first
+                    // vertex as the hub and fill successively larger rings.
+                    let mut rest = order.as_slice();
+                    let mut capacity = 1;
+                    while !rest.is_empty() {
+                        let (row, tail) = rest.split_at(rest.len().min(capacity));
+                        radius = ring(row, radius, &mut centers) + step;
+                        capacity =
+                            ((std::f32::consts::TAU * radius / step).floor() as usize).max(1);
+                        rest = tail;
+                    }
+                } else {
+                    for row in rows.iter().filter(|r| !r.is_empty()) {
+                        radius = ring(row, radius, &mut centers) + step;
+                    }
+                }
+            } else {
+                ring(&order, 0., &mut centers);
+                if layout == Layout::Organic {
+                    relax(&order, next, &mut centers, step);
+                }
+            }
+        }
+    }
+    let mut left = f32::INFINITY;
+    let mut top = f32::INFINITY;
+    for &i in &order {
+        let (x, y) = centers[i];
+        let b = &mut boxes[i];
+        b.x = if options.direction == Direction::RightToLeft {
+            -x
+        } else {
+            x
+        };
+        b.x -= b.w / 2.;
+        b.y = y - b.h / 2.;
+        left = left.min(b.x);
+        top = top.min(b.y);
+    }
+    for i in order {
+        boxes[i].x += 40. - left;
+        boxes[i].y += 40. - top;
+    }
+}
+
+// Deterministic spring forces with bounded repulsion work per vertex.
+// Cooling by iteration keeps preview, apply and WebAssembly identical.
+fn relax(order: &[usize], next: &[Vec<usize>], points: &mut [(f32, f32)], step: f32) {
+    let mut forces = vec![(0f32, 0f32); points.len()];
+    for pass in 0..48 {
+        forces.fill((0., 0.));
+        for (k, &i) in order.iter().enumerate() {
+            let mut pair = |j: usize, spring: bool| {
+                let dx = points[j].0 - points[i].0;
+                let dy = points[j].1 - points[i].1;
+                let d = dx.hypot(dy).max(0.01);
+                let scale = if spring {
+                    (d - step) * 0.25 / d
+                } else {
+                    -step * step / (d * d)
+                };
+                forces[i].0 += dx * scale;
+                forces[i].1 += dy * scale;
+                forces[j].0 -= dx * scale;
+                forces[j].1 -= dy * scale;
+            };
+            for &j in order.iter().skip(k + 1).take(128) {
+                pair(j, false);
+            }
+            for &j in &next[i] {
+                pair(j, true);
+            }
+        }
+        let limit = step * (48 - pass) as f32 / 96.;
+        for &i in order {
+            let (x, y) = forces[i];
+            let scale = limit / x.hypot(y).max(limit);
+            points[i].0 += x * scale;
+            points[i].1 += y * scale;
+        }
+    }
+    // Separate crowded vertices after cooling, with a spatial index.
+    let mut occupied = HashMap::<(i32, i32), Vec<(f32, f32)>>::new();
+    for &i in order {
+        let (x, mut y) = points[i];
+        loop {
+            let col = (x / step).floor() as i32;
+            let row = (y / step).floor() as i32;
+            let mut bottom = y;
+            for c in col - 1..=col + 1 {
+                for r in row - 1..=row + 1 {
+                    if let Some(neighbors) = occupied.get(&(c, r)) {
+                        for &(a, b) in neighbors {
+                            if (x - a).abs() < step && (y - b).abs() < step {
+                                bottom = bottom.max(b + step);
+                            }
+                        }
+                    }
+                }
+            }
+            if bottom <= y {
+                occupied.entry((col, row)).or_default().push((x, y));
+                points[i] = (x, y);
+                break;
+            }
+            y = bottom;
+        }
+    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::edit::{DiagramSession, NodeKind};
+    #[test]
+    fn disconnected_rings_have_a_center_and_equal_radii() {
+        let mut boxes = vec![Box2::new(0., 0., 80., 40.); 7];
+        place_graph(
+            &mut boxes,
+            &[(0..7).collect()],
+            &[],
+            Layout::Rings,
+            LayoutOptions::default(),
+        );
+        let (x, y) = boxes[0].center();
+        let radius = |b: Box2| {
+            let (a, b) = b.center();
+            (a - x).hypot(b - y)
+        };
+        assert!(radius(boxes[1]) > 80.);
+        for b in &boxes[2..] {
+            assert!((radius(*b) - radius(boxes[1])).abs() < 0.01);
+        }
+    }
+
     #[test]
     fn tree_centers_parent_over_children() {
         let mut s = DiagramSession::new_blank(800., 600.).unwrap();

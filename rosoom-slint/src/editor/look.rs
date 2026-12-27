@@ -4,7 +4,7 @@
 use super::*;
 use rosoom_core::INK;
 use rosoom_core::edit::{DiagramEdge, Restyle, RouteKind, Terminal};
-use rosoom_core::{Jump, JumpKind, Stroke};
+use rosoom_core::{Jump, JumpKind, LineShape, Stroke};
 
 /// An arrowhead and whether it is filled.
 type Head = Option<(Arrow, bool)>;
@@ -297,6 +297,37 @@ impl Editor {
                 let width = edges.first().context("select a connector")?.stroke.width;
                 Restyle::Dash(dash(value.parse()?, width)?)
             }
+            Field::LineShape => Restyle::LineShape(match value {
+                "0" => LineShape::Connector,
+                "1" => LineShape::Link,
+                "2" => LineShape::FlexArrow,
+                _ => bail!("invalid line shape"),
+            }),
+            Field::LineWidth => Restyle::LineWidth(number()?),
+            Field::JumpKind => Restyle::JumpKind(match value {
+                "0" => None,
+                "1" => Some(JumpKind::Arc),
+                "2" => Some(JumpKind::Gap),
+                "3" => Some(JumpKind::Sharp),
+                "4" => Some(JumpKind::Line),
+                _ => bail!("invalid jump style"),
+            }),
+            Field::JumpSize => Restyle::JumpSize(number()?),
+            Field::StartSpace | Field::EndSpace => Restyle::Spacing {
+                start: field == Field::StartSpace,
+                distance: number()?,
+            },
+            Field::StartFill | Field::EndFill => Restyle::HeadFill {
+                start: field == Field::StartFill,
+                filled: value == "1",
+            },
+            Field::FixedDash => Restyle::FixedDash(value == "1"),
+            Field::Pattern => Restyle::Pattern(
+                value
+                    .split_whitespace()
+                    .map(str::parse)
+                    .collect::<Result<Vec<f32>, _>>()?,
+            ),
             Field::Weight => Restyle::Width(number()?),
             Field::Opacity => {
                 let part = number()?;
@@ -360,7 +391,7 @@ impl Editor {
         for (i, (_, en, ar)) in HEADS.iter().enumerate() {
             tiles.push(HeadTile {
                 name: (if rtl { *ar } else { *en }).into(),
-                art: head_art(i, start, dark)?,
+                art: head_art(i, start != rtl, dark)?,
             });
         }
         ui.set_heads(model(tiles.into_iter()));
@@ -386,6 +417,57 @@ impl Editor {
         let (rtl, dark) = (ui.get_rtl(), ui.get_dark());
         let stroke = &first.stroke;
         s.lines = edges.len() as i32;
+        s.line_shape = if all(&|e| e.stroke.line_shape == stroke.line_shape) {
+            match stroke.line_shape {
+                LineShape::Connector => 0,
+                LineShape::Link => 1,
+                LineShape::FlexArrow => 2,
+            }
+        } else {
+            -1
+        };
+        let width = |s: &Stroke| s.line_width.unwrap_or_else(|| s.line_shape.default_width());
+        if all(&|e| width(&e.stroke) == width(stroke)) {
+            s.line_width = width(stroke).to_string().into();
+        }
+        let jump = stroke.jump.map(|j| j.kind);
+        s.jump_kind = if all(&|e| e.stroke.jump.map(|j| j.kind) == jump) {
+            match jump {
+                None => 0,
+                Some(JumpKind::Arc) => 1,
+                Some(JumpKind::Gap) => 2,
+                Some(JumpKind::Sharp) => 3,
+                Some(JumpKind::Line) => 4,
+            }
+        } else {
+            -1
+        };
+        if let Some(j) = stroke.jump
+            && all(&|e| e.stroke.jump.is_some_and(|other| other.size == j.size))
+        {
+            s.jump_size = j.size.to_string().into();
+        }
+        if all(&|e| e.stroke.start_space == stroke.start_space) {
+            s.start_space = stroke.start_space.to_string().into();
+        }
+        if all(&|e| e.stroke.end_space == stroke.end_space) {
+            s.end_space = stroke.end_space.to_string().into();
+        }
+        s.start_fill = all(&|e| e.stroke.start_fill);
+        s.end_fill = all(&|e| e.stroke.end_fill);
+        s.fixed_dash = all(&|e| e.stroke.fixed_dash);
+        let pattern = |s: &Stroke| {
+            let scale = if s.fixed_dash { 1. } else { s.width.max(1.) };
+            s.dash
+                .iter()
+                .map(|v| (v / scale).to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let current = pattern(stroke);
+        if all(&|e| pattern(&e.stroke) == current) {
+            s.pattern = current.into();
+        }
         if !all(&|e| e.route_kind() == first.route_kind()) {
             s.route = -1;
         }
@@ -414,7 +496,7 @@ impl Editor {
             let index = head_index(stroke, start);
             let same = all(&|e| head_index(&e.stroke, start) == index);
             let art = if same {
-                head_art(index, start, dark).unwrap_or_default()
+                head_art(index, start != rtl, dark).unwrap_or_default()
             } else {
                 Image::default()
             };

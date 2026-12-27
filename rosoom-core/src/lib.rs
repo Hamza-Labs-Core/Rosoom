@@ -184,8 +184,26 @@ pub enum Fill {
         tile: hatch::Tile,
     },
 }
+/// The profile of a draw.io edge, independent of its route.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineShape {
+    #[default]
+    Connector,
+    Link,
+    FlexArrow,
+}
+impl LineShape {
+    pub fn default_width(self) -> f32 {
+        if self == Self::Link { 4. } else { 10. }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stroke {
+    pub line_shape: LineShape,
+    pub line_width: Option<f32>,
+    /// Dash lengths are stored in pixels. Relative patterns scale with edits to width.
+    pub fixed_dash: bool,
     pub cap: LineCap,
     pub join: LineJoin,
     pub miter: f32,
@@ -232,9 +250,24 @@ pub struct Stroke {
     /// white, and dark on a dark page.
     pub paper: [[u8; 3]; 2],
 }
+impl Stroke {
+    /// Distance between the rails of a link or across the body of a flex arrow.
+    pub fn body_width(&self) -> f32 {
+        if self.line_shape == LineShape::Connector {
+            return 0.;
+        }
+        self.line_width
+            .unwrap_or_else(|| self.line_shape.default_width())
+            + (self.width - 1.).max(0.)
+    }
+}
+
 impl Default for Stroke {
     fn default() -> Self {
         Self {
+            line_shape: LineShape::Connector,
+            line_width: None,
+            fixed_dash: true,
             color: INK,
             width: 1.5,
             cap: LineCap::Butt,

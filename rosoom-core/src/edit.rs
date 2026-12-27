@@ -779,6 +779,15 @@ impl std::ops::Deref for CloudStyle {
     }
 }
 
+impl DiagramNode {
+    pub fn layout_container(&self) -> bool {
+        self.group
+            || self.takes_shapes()
+            || self.source_style.lanes() != lane::Lanes::None
+            || style_value(&self.source_style, "container") == Some("1")
+    }
+}
+
 /// Editable connector edge between two ports or explicit terminal coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramEdge {
@@ -1637,12 +1646,153 @@ impl DiagramSession {
         layout: crate::layout::Layout,
         selection: &[u64],
     ) -> Result<bool> {
-        let p = self
-            .pages
-            .get(page)
-            .ok_or_else(|| anyhow::anyhow!("missing page"))?;
+        if layout == crate::layout::Layout::Connectors {
+            return self.layout_with_options(page, layout, selection, None, Default::default());
+        }
+        self.commit_layout(page, layout, selection, Default::default(), None)
+    }
+
+    /// Resolve scope anew on every application, including Repeat.
+    pub fn layout_with_options(
+        &mut self,
+        page: usize,
+        layout: crate::layout::Layout,
+        selection: &[u64],
+        edge: Option<u64>,
+        options: crate::layout::LayoutOptions,
+    ) -> Result<bool> {
+        let p = self.pages.get(page).context("missing page")?;
+        let inside = if let [id] = selection {
+            p.nodes
+                .iter()
+                .find(|n| n.id == *id && n.layout_container())
+                .map(|n| n.id)
+        } else {
+            None
+        };
+        let selection = if selection.len() == 1 && inside.is_none() {
+            &[][..]
+        } else {
+            selection
+        };
+        if layout == crate::layout::Layout::Connectors {
+            let mut scope = p.below(selection.to_vec());
+            scope.extend(selection.iter().copied());
+            let still = HashMap::new();
+            let scene = Scene::new(p, &still);
+            let hidden = p.hidden();
+            let mut edges = p.edges.clone();
+            for e in &mut edges {
+                if e.hidden(&hidden) || e.locked || !p.layers[e.layer].editable() {
+                    continue;
+                }
+                if let Some(id) = edge {
+                    if e.id != id {
+                        continue;
+                    }
+                } else if !selection.is_empty()
+                    && !e.group_id.is_some_and(|id| scope.contains(&id))
+                    && ![e.from_node, e.to_node]
+                        .iter()
+                        .all(|end| end.is_some_and(|(id, _)| scope.contains(&id)))
+                {
+                    continue;
+                }
+                e.find_own_way();
+                scene.route(e);
+            }
+            if edges == p.edges {
+                return Ok(false);
+            }
+            ensure!(
+                approx_pages_bytes(&self.pages) <= MAX_HISTORY_BYTES,
+                "layout exceeds undo budget"
+            );
+            self.checkpoint();
+            self.pages[page].edges = edges;
+            return Ok(true);
+        }
+        if edge.is_some() {
+            return Ok(false);
+        }
+        self.commit_layout(page, layout, selection, options, inside)
+    }
+
+    fn commit_layout(
+        &mut self,
+        page: usize,
+        layout: crate::layout::Layout,
+        selection: &[u64],
+        options: crate::layout::LayoutOptions,
+        inside: Option<u64>,
+    ) -> Result<bool> {
+        use crate::layout::{Direction, Layout};
+        ensure!(
+            options.spacing.is_finite() && options.spacing >= 0.,
+            "invalid layout spacing"
+        );
+        let p = self.pages.get(page).context("missing page")?;
+        let mut updated = p.clone();
         let mut flow = HashMap::new();
-        let boxes = crate::layout::arrange(p, layout, selection, &mut flow);
+        if inside.is_some() || options.arrange_contents {
+            let mut scope = p.below(selection.to_vec());
+            scope.extend(selection.iter().copied());
+            let mut children = HashMap::<u64, Vec<u64>>::new();
+            for node in &p.nodes {
+                if let Some(id) = node.group_id {
+                    children.entry(id).or_default().push(node.id);
+                }
+            }
+            let indices: HashMap<_, _> =
+                p.nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+            // A pool's lane stack is structural. Arrange each lane's
+            // contents independently instead of scattering the lanes.
+            let pool = inside.filter(|id| {
+                matches!(
+                    p.nodes[indices[id]].source_style.lanes(),
+                    lane::Lanes::Stack { .. }
+                )
+            });
+            for parent in p.parent_first()?.into_iter().rev() {
+                let requested = options.arrange_contents
+                    || Some(parent.id) == inside
+                    || pool.is_some_and(|id| parent.group_id == Some(id));
+                if !requested
+                    || !parent.layout_container()
+                    || matches!(parent.source_style.lanes(), lane::Lanes::Stack { .. })
+                    || (!selection.is_empty() && !scope.contains(&parent.id))
+                {
+                    continue;
+                }
+                let Some(ids) = children.get(&parent.id) else {
+                    continue;
+                };
+                if ids.len() < 2 {
+                    continue;
+                }
+                let positions = crate::layout::arrange(&updated, layout, ids, options, &mut flow);
+                flow.clear();
+                for (node, b) in updated.nodes.iter_mut().zip(positions) {
+                    node.bounds = b;
+                }
+                // Grow to contain the new rows without moving the frame origin.
+                let index = indices[&parent.id];
+                let mut bounds = updated.nodes[index].bounds;
+                if !parent.locked && p.layers[parent.layer].editable() {
+                    for id in ids {
+                        let b = updated.nodes[indices[id]].bounds;
+                        bounds.w = bounds.w.max(b.x + b.w - bounds.x);
+                        bounds.h = bounds.h.max(b.y + b.h - bounds.y);
+                    }
+                    updated.nodes[index].bounds = bounds;
+                }
+            }
+        }
+        let boxes = if inside.is_some() {
+            updated.nodes.iter().map(|n| n.bounds).collect()
+        } else {
+            crate::layout::arrange(&updated, layout, selection, options, &mut flow)
+        };
         let (mut width, mut height) = (p.width, p.height);
         for (&b, node) in boxes.iter().zip(&p.nodes) {
             if b == node.bounds || node.locked || !p.layers[node.layer].editable() {
@@ -1653,19 +1803,36 @@ impl DiagramSession {
             height = height.max(b.y + b.h + 40.);
         }
         validate_size(width, height)?;
-        let proposed: Vec<_> = boxes
-            .into_iter()
-            .enumerate()
-            .filter(|(i, b)| p.nodes[*i].bounds != *b)
-            .collect();
-        if proposed.is_empty() {
+        let positions: HashMap<_, _> = p.nodes.iter().map(|n| (n.id, n.bounds)).collect();
+        let mut moves = HashMap::new();
+        for ((node, old), b) in updated.nodes.iter_mut().zip(&p.nodes).zip(boxes) {
+            node.bounds = b;
+            if b != old.bounds {
+                moves.insert(node.id, (b.x - old.bounds.x, b.y - old.bounds.y));
+            }
+        }
+        if moves.is_empty() {
             return Ok(false);
         }
         ensure!(
             approx_pages_bytes(&self.pages) <= MAX_HISTORY_BYTES,
             "layout exceeds undo budget"
         );
-        let mut updated = p.translated(&proposed)?;
+        // Unlike dragging, automatic placement must never adopt a new parent.
+        for (node, old) in updated.nodes.iter_mut().zip(&p.nodes) {
+            if let Some(id) = node.group_id {
+                let delta = |id| moves.get(&id).copied().unwrap_or_default();
+                if delta(id) != delta(node.id) {
+                    node.local_position = None;
+                } else if moves.contains_key(&id) {
+                    node.local_position = Some(old.relative_to(positions[&id]));
+                }
+            }
+        }
+        for edge in &mut updated.edges {
+            DiagramPage::translate_edge(edge, &moves, &positions)?;
+        }
+        updated.settle(&moves.into_keys().collect::<Vec<_>>());
         // Point automatic curves along the new flow. Leave imported anchors,
         // manual bends and connectors to shapes outside the move untouched.
         let bounds: HashMap<_, _> = updated
@@ -1709,7 +1876,15 @@ impl DiagramSession {
             }
             let start = bounds[a].center();
             let end = bounds[b].center();
-            let ports = layout.ports();
+            let ports = match (layout, options.direction) {
+                (Layout::Tree | Layout::Organization, Direction::LeftToRight) => {
+                    Layout::LeftToRight.ports()
+                }
+                (Layout::Tree | Layout::Organization, Direction::RightToLeft) => {
+                    Layout::RightToLeft.ports()
+                }
+                _ => layout.ports(),
+            };
             (*from, *to) = if s <= r {
                 // A return leaves through a free gutter, outside the ranks.
                 if ports.0 == Port::South {
@@ -2823,7 +2998,7 @@ impl DiagramSession {
             edge.label_color = Some(color);
         }
         edge.stroke.color = color;
-        edge.stroke.width = width;
+        edge.restyle(&Restyle::Width(width))?;
         (edge.stroke.start_arrow, edge.stroke.end_arrow) = arrows;
         Ok(())
     }

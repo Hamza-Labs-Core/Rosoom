@@ -506,9 +506,9 @@ fn svg_view(
             }) {
                 let mut attrs = String::new();
                 let id = out.len();
-                match layer.fill {
+                match &layer.fill {
                     Some(crate::Fill::Solid(c)) => {
-                        let (h, a) = hex_rgba(c);
+                        let (h, a) = hex_rgba(*c);
                         write!(attrs, r#"fill="{h}" fill-opacity="{a:.3}""#)?;
                     }
                     Some(crate::Fill::Linear { start, end, stops }) => {
@@ -517,7 +517,7 @@ fn svg_view(
                             r#"<defs><linearGradient id="paint{id}" gradientUnits="userSpaceOnUse" x1="{}" y1="{}" x2="{}" y2="{}">"#,
                             start.0, start.1, end.0, end.1
                         )?;
-                        for (at, c) in stops {
+                        for &(at, c) in stops {
                             let (h, a) = hex_rgba(c);
                             write!(
                                 out,
@@ -530,7 +530,7 @@ fn svg_view(
                     Some(crate::Fill::Hatch {
                         foreground, tile, ..
                     }) => {
-                        let (h, a) = hex_rgba(foreground);
+                        let (h, a) = hex_rgba(*foreground);
                         let step = if tile[0].count_ones() > 1 { 2 } else { 4 };
                         let dy = if tile[0] & 1 == 1 { step } else { -step };
                         write!(
@@ -545,23 +545,37 @@ fn svg_view(
                     attrs.push_str(r#" fill-rule="evenodd""#);
                 }
                 if let Some(st) = layer.stroke {
-                    if !st.dash.is_empty()
-                        && let Some(dash) = tiny_skia::StrokeDash::new(st.dash.clone(), 0.)
-                        && let Some(path) = layer.path.dash(&dash, 1.)
-                    {
-                        let (h, a) = hex_rgba(st.color);
-                        out.push_str(r#"<path d=""#);
-                        write_svg_path_d(&layer.path, &mut out);
-                        write!(out, r#"" {attrs}/><path d=""#)?;
-                        write_svg_path_d(&path, &mut out);
-                        write!(
-                            out,
-                            r#"" fill="none" stroke="{h}" stroke-opacity="{a:.3}" stroke-width="{}"/>"#,
-                            st.width
-                        )?;
-                        continue;
-                    }
                     let (h, a) = hex_rgba(st.color);
+                    // Keep the closed fill intact. Only the border is split into
+                    // subpaths, so the gaps stay transparent on any background.
+                    if !st.dash.is_empty() {
+                        let bounds = layer.path.bounds();
+                        let cycle = st.dash.iter().sum::<f32>();
+                        let repeats = 2. * (bounds.width() + bounds.height()) / cycle;
+                        if repeats * st.dash.len() as f32
+                            <= 2. * crate::arrow::MAX_DASH_SUBPATHS as f32
+                            && let Some(dash) = usvg::tiny_skia_path::StrokeDash::new(
+                                st.dash.clone(),
+                                st.dash_offset,
+                            )
+                            && let Some(border) = layer.path.dash(&dash, 2.)
+                        {
+                            ensure!(out.len() <= 16 * 1024 * 1024, "SVG path budget");
+                            if layer.fill.is_some() {
+                                out.push_str(r#"<path d=""#);
+                                write_svg_path_d(&layer.path, &mut out);
+                                write!(out, r#"" {attrs}/>"#)?;
+                            }
+                            out.push_str(r#"<path d=""#);
+                            write_svg_path_d(&border, &mut out);
+                            write!(
+                                out,
+                                r#"" fill="none" stroke="{h}" stroke-opacity="{a:.3}" stroke-width="{}"/>"#,
+                                st.width
+                            )?;
+                            continue;
+                        }
+                    }
                     write!(
                         attrs,
                         r#" stroke="{h}" stroke-opacity="{a:.3}" stroke-width="{}""#,
@@ -707,6 +721,7 @@ fn svg_view(
         .filter(|e| !e.description().is_empty())
         .map(|e| (e.id, e.description()))
         .collect();
+    // The standalone SVG reader accepts paths but rejects CSS dash arrays.
     for conn in crate::edit::resolve_page_connectors(page) {
         if conn.points.len() < 2 {
             continue;
@@ -1330,6 +1345,35 @@ fn page_xml(
             let mark = crate::edit::route_mark(&edge.waypoints);
             edge_style.push_str(&format!("rosoomRoute={mark};"));
         }
+        match edge.stroke.line_shape {
+            crate::LineShape::Connector => {}
+            crate::LineShape::Link => edge_style.push_str("shape=link;"),
+            crate::LineShape::FlexArrow => edge_style.push_str("shape=flexArrow;"),
+        }
+        if let Some(width) = edge.stroke.line_width {
+            edge_style.push_str(&format!("width={width};"));
+        }
+        for (key, alias, distance) in [
+            (
+                "sourcePerimeterSpacing",
+                "startSpacing",
+                edge.stroke.start_space,
+            ),
+            (
+                "targetPerimeterSpacing",
+                "endSpacing",
+                edge.stroke.end_space,
+            ),
+        ] {
+            if distance != 0. {
+                edge_style.push_str(&format!("{key}={distance};{alias}={distance};"));
+            }
+        }
+        if edge.stroke.line_shape == crate::LineShape::FlexArrow
+            && !edge_style.contains("fillColor=")
+        {
+            edge_style.push_str(&format!("fillColor={stroke_color};"));
+        }
         if let Some(jump) = edge.stroke.jump {
             let kind = match jump.kind {
                 crate::JumpKind::Arc => "arc",
@@ -1415,24 +1459,39 @@ fn page_xml(
         }
         if let Some(sz) = edge.stroke.start_size {
             edge_style.push_str(&format!("startSize={sz};"));
-        } else if edge.sleek && edge.stroke.start_arrow {
+        } else if edge.sleek
+            && edge.stroke.line_shape == crate::LineShape::Connector
+            && edge.stroke.start_arrow
+        {
             let sz = crate::arrow::sleek_drawio_marker_size(&edge.stroke, edge.stroke.start_kind);
             edge_style.push_str(&format!("startSize={sz};"));
         }
         if let Some(sz) = edge.stroke.end_size {
             edge_style.push_str(&format!("endSize={sz};"));
-        } else if edge.sleek && edge.stroke.end_arrow {
+        } else if edge.sleek
+            && edge.stroke.line_shape == crate::LineShape::Connector
+            && edge.stroke.end_arrow
+        {
             let sz = crate::arrow::sleek_drawio_marker_size(&edge.stroke, edge.stroke.end_kind);
             edge_style.push_str(&format!("endSize={sz};"));
         }
+        if edge.stroke.dash.is_empty() && !edge.stroke.fixed_dash {
+            edge_style.push_str("fixDash=0;");
+        }
         if !edge.stroke.dash.is_empty() {
-            edge_style.push_str("dashed=1;fixDash=1;dashPattern=");
+            let fixed = edge.stroke.fixed_dash;
+            let scale = if fixed { 1. } else { edge.stroke.width.max(1.) };
+            edge_style.push_str(if fixed {
+                "dashed=1;fixDash=1;dashPattern="
+            } else {
+                "dashed=1;fixDash=0;dashPattern="
+            });
             edge_style.push_str(
                 &edge
                     .stroke
                     .dash
                     .iter()
-                    .map(f32::to_string)
+                    .map(|v| (v / scale).to_string())
                     .collect::<Vec<_>>()
                     .join(" "),
             );

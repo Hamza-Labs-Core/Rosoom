@@ -397,6 +397,15 @@ impl Editor {
                 let cell = self.style_source().context("nothing with a style")?;
                 let text = self.active().style_text(cell).context("no text")?;
                 ui.set_diagram_mode(false);
+                let choices = rosoom_core::shapes::bpmn::choices(
+                    &text,
+                    matches!(cell, Cell::Line(_)),
+                    ui.get_rtl(),
+                );
+                ui.set_bpmn_labels(model(
+                    choices.iter().map(|(label, _)| label.as_str().into()),
+                ));
+                ui.set_bpmn_styles(model(choices.into_iter().map(|(_, style)| style.into())));
                 ui.set_style_text(text.into());
                 ui.set_style_problem(Default::default());
                 ui.set_style_open(true);

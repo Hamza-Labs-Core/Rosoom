@@ -1428,7 +1428,8 @@ impl Painter<'_> {
                 // A head can be larger than the line suggests.
                 let size = |s: Option<f32>| s.unwrap_or(0.).clamp(0., 64.);
                 let size = size(stroke.start_size).max(size(stroke.end_size));
-                let head_pad = (stroke.width * 8.0 + 32.0).max(48.0) + size;
+                let head_pad =
+                    (stroke.width * 8.0 + 32.0).max(48.0) + size + 2. * stroke.body_width();
                 let vis = Box2::new(
                     vx0 - head_pad,
                     vy0 - head_pad,
@@ -1841,6 +1842,12 @@ fn jump_bits(s: &Stroke) -> impl Iterator<Item = u32> + '_ {
         .map(|j| [j.kind as u32, j.size.to_bits()]);
     look.into_iter()
         .flatten()
+        .chain(
+            (s.line_shape != rosoom_core::LineShape::Connector)
+                .then(|| [u32::MAX - 1, s.line_shape as u32, s.body_width().to_bits()])
+                .into_iter()
+                .flatten(),
+        )
         .chain(
             s.crossings
                 .iter()
