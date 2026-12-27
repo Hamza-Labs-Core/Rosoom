@@ -33,6 +33,7 @@ fn normalize(s: &str) -> String {
 }
 fn aliases(key: &str) -> &'static str {
     match key {
+        k if crate::shapes::mockups::lines(k).is_some() => "wireframe mock-up ui واجهة نموذج",
         "c4Person" | "c4System" | "c4Container" | "c4Component" | "c4Boundary" | "c4Relation" => {
             "software architecture معمارية البرمجيات"
         }
@@ -134,6 +135,7 @@ pub fn group_name(group: &str, rtl: bool) -> &str {
         return group;
     }
     match group {
+        "Mockups" => "نماذج الواجهات",
         "Data flow" => "تدفق البيانات",
         "Threat model" => "نمذجة التهديدات",
         "Integration patterns" => "أنماط التكامل",
@@ -367,6 +369,9 @@ pub(crate) fn architecture(key: &str) -> Option<Architecture> {
 }
 
 fn style(key: &str) -> String {
+    if let Some(s) = crate::shapes::mockups::style(key) {
+        return s;
+    }
     if let Some(spec) = architecture(key) {
         return spec.style(key);
     }
@@ -495,6 +500,16 @@ pub fn size(key: &str) -> Option<(f32, f32)> {
         });
     }
     Some(match key {
+        "mxgraph.mockup.buttons.button" => (112., 40.),
+        "mxgraph.mockup.text.textBox" => (176., 40.),
+        "mxgraph.mockup.forms.comboBox" => (180., 40.),
+        "mxgraph.mockup.text.bulletedList" => (180., 108.),
+        "mockupTabs" => (252., 48.),
+        "mockupTable" => (240., 132.),
+        "mockupMenu" => (240., 44.),
+        "mxgraph.mockup.containers.window" => (320., 216.),
+        "mxgraph.mockup.containers.browserWindow" => (360., 240.),
+        "mockupPhone" => (156., 312.),
         "mxgraph.signs.safety.high_voltage_1" => (40., 80.),
         "mxgraph.signs.safety.fragile" | "mxgraph.signs.safety.store_right_up_1" => (60., 80.),
         "mxgraph.signs.safety.no_entry" => (80., 80.),
@@ -615,6 +630,9 @@ pub fn size(key: &str) -> Option<(f32, f32)> {
 }
 impl Row<'_> {
     pub fn preview(&self, dark: bool) -> Result<Option<Page>> {
+        self.preview_for_locale(dark, false)
+    }
+    pub fn preview_for_locale(&self, dark: bool, rtl: bool) -> Result<Option<Page>> {
         let e = match self {
             Self::Cloud(icon) => {
                 let tree = icon.preview(dark)?;
@@ -664,7 +682,11 @@ impl Row<'_> {
         };
         // The thumbnail is only 50 px wide. Preserve the default 30 px fold
         // on full-size notes and the saved size on imported drawings.
-        let mut preview = style(e.key);
+        let mut preview = if e.group == "Mockups" {
+            format!("shape={};flipH={};", e.key, u8::from(rtl))
+        } else {
+            style(e.key)
+        };
         // The same holds for other sizes that do not grow with the shape.
         preview.push_str(match e.key {
             "umlActorLife" | "umlControlLife" | "umlBoundaryLife" | "umlEntityLife"

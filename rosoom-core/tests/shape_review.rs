@@ -137,3 +137,45 @@ fn mirrored_head_and_fixed_signs() {
             .any(|e| e.group == "Signs" && e.key == "mxgraph.signs.safety.no_entry")
     );
 }
+
+#[test]
+fn mockups_keep_editable_labels_and_mirrored_paths() {
+    use rosoom_core::{
+        Box2,
+        edit::DiagramSession,
+        panel::{Row, search, size},
+        shapes::{entry, geometry},
+        write::{write_drawio, write_svg},
+    };
+    for (rtl, query) in [(false, "Mockups"), (true, "نماذج الواجهات")] {
+        let rows = search(query, Some("Mockups"), &[], &[]);
+        assert_eq!(rows.len(), 10);
+        for row in rows {
+            let Row::Shape(e) = row else { panic!() };
+            let (w, h) = size(e.key).unwrap();
+            let b = Box2::new(30., 40., w, h);
+            let mut doc = DiagramSession::new_blank(800., 800.).unwrap();
+            let id = doc.insert_mockup(0, 0, e.key, b, rtl).unwrap();
+            let label = if rtl { "حفظ" } else { "Save" };
+            doc.set_node_label(0, id, label, Some(rtl)).unwrap();
+            let xml = write_drawio(&doc).unwrap();
+            assert!(xml.contains("shape=stencil("));
+            let opened = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+            let n = &opened.pages()[0].nodes[0];
+            assert_eq!(n.label, label);
+            assert_eq!(entry(&n.source_style).unwrap().key, e.key);
+            assert_eq!(n.source_style.contains("flipH=1"), rtl);
+            let geo = geometry(&n.source_style, b).unwrap();
+            assert_eq!(geo.layers.len(), 2);
+            assert_eq!(
+                geo,
+                geometry(&doc.pages()[0].nodes[0].source_style, b).unwrap()
+            );
+            if rtl {
+                assert_ne!(geo.layers, geometry(e.key, b).unwrap().layers);
+            }
+            let svg = write_svg(&opened, 0).unwrap();
+            assert!(svg.matches("<path ").count() >= 2);
+        }
+    }
+}
