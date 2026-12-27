@@ -125,6 +125,30 @@ fn text_source(input: &str) -> Result<DiagramSession> {
 }
 
 impl Editor {
+    pub(super) fn paste_document(&mut self, ui: &EditorWindow, doc: &DiagramSession) -> Result<()> {
+        let source = &doc.pages()[0];
+        if self.paste_in_part(source)? || self.paste_in_pool(source)? {
+            return Ok(());
+        }
+        let (x, y) = source
+            .selection_bounds(&source.nodes.iter().map(|n| n.id).collect::<Vec<_>>())
+            .map(|b| (b.x, b.y))
+            .or_else(|| source.edges.first()?.from_point)
+            .unwrap_or_default();
+        let nodes = self.session.paste_page(
+            self.page,
+            ui.get_layer() as usize,
+            source,
+            ui.get_paste_x() - x,
+            ui.get_paste_y() - y,
+        )?;
+        self.cursor = Cursor {
+            nodes,
+            ..Default::default()
+        };
+        Ok(())
+    }
+
     pub(super) fn transfer(&mut self, ui: &EditorWindow, cmd: Command) -> Result<()> {
         ensure!(self.view.is_none(), "view only");
         let page = self.page;
@@ -151,22 +175,7 @@ impl Editor {
             }
             Command::Paste => {
                 let doc = copied_drawing(read_clipboard()?)?;
-                let source = &doc.pages()[0];
-                if self.paste_in_part(source)? || self.paste_in_pool(source)? {
-                    return Ok(());
-                }
-                let (x, y) = source
-                    .selection_bounds(&source.nodes.iter().map(|n| n.id).collect::<Vec<_>>())
-                    .map(|b| (b.x, b.y))
-                    .or_else(|| source.edges.first()?.from_point)
-                    .unwrap_or_default();
-                self.session.paste_page(
-                    page,
-                    layer,
-                    source,
-                    ui.get_paste_x() - x,
-                    ui.get_paste_y() - y,
-                )?
+                return self.paste_document(ui, &doc);
             }
             Command::Duplicate => {
                 let part = match self.duplicate_row()? {
