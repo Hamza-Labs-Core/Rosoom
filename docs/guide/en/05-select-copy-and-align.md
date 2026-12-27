@@ -26,6 +26,12 @@ Press <kbd>Ctrl+F</kbd> again to go on with the same words, or <kbd>Esc</kbd> to
 
 In a [view-only drawing](11-fix-problems.md#a-file-opens-view-only), such as a Visio drawing, <kbd>Ctrl+F</kbd> or **Find** on the toolbar searches the text on the pages, not the data. A box marks the result until you press <kbd>Esc</kbd>.
 
+## Find and replace
+
+Press <kbd>Ctrl+H</kbd> or choose **Find and replace** in Find. Rosoom searches literal text in shape and connector labels, pool and lane headings and table cells across all pages. Choose **Current page only** to narrow the search. Use **Whole word**, **Match case** or **Match Arabic marks** to refine it. Arabic vowel marks are ignored by default.
+
+Use <kbd>F3</kbd> and <kbd>Shift+F3</kbd> to visit matches. Enter the new text and choose **Replace** for the selected occurrence or **Replace all**. Leave the replacement empty to delete the text. Rosoom reports skipped matches in locked or unsafe labels and counts labels whose formatting was simplified. Press <kbd>Esc</kbd> then <kbd>Ctrl+Z</kbd> to undo the entire operation.
+
 ## Move a selection
 
 Drag one of the selected shapes. All of them move together. Hold <kbd>Alt</kbd> while you drag to make a copy.
@@ -86,7 +92,7 @@ While you resize, a side also stops at the width or height of another shape. Tur
 
 The buttons are under **Geometry** in the inspector:
 
-- **Flip horizontally** (<kbd>Ctrl+H</kbd>) and **Flip vertically** (<kbd>Ctrl+J</kbd>).
+- **Flip horizontally** (<kbd>Ctrl+Shift+H</kbd>) and **Flip vertically** (<kbd>Ctrl+J</kbd>).
 - **Turn left** (<kbd>Ctrl+L</kbd>) and **Turn right** (<kbd>Ctrl+R</kbd>), by 90° each time.
 
 A group flips and turns with everything in it. Labels stay readable. A text box and an official logo cannot be flipped, and an official logo cannot be turned.

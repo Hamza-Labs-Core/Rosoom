@@ -83,6 +83,7 @@ pub(super) fn preview(text: &str, file: Option<&Path>) -> Option<String> {
         || mail(text)
         || text
             .strip_prefix(PAGE)
+            .or_else(|| text.strip_prefix("page://"))
             .or_else(|| text.strip_prefix('#'))
             .is_some_and(|id| !id.is_empty())
     {
@@ -151,7 +152,10 @@ impl Editor {
 
     fn visit(&mut self, ui: &EditorWindow, url: &str) -> Result<()> {
         let url = preview(url, self.current_file.as_deref()).context("unsafe link")?;
-        if let Some(id) = url.strip_prefix(PAGE) {
+        if let Some(id) = url
+            .strip_prefix(PAGE)
+            .or_else(|| url.strip_prefix("page://"))
+        {
             let page = if let Some(pages) = &self.view {
                 pages
                     .iter()
@@ -316,6 +320,7 @@ mod tests {
             "mailto:team@example.org",
             "#shape-2",
             "data:page/id,p1",
+            "page://p1",
         ] {
             assert_eq!(preview(url, None).as_deref(), Some(url));
         }

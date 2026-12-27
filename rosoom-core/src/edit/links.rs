@@ -64,7 +64,7 @@ impl DiagramPage {
 }
 
 impl DiagramSession {
-    fn page_address(&mut self, index: usize) -> String {
+    pub(super) fn page_address(&mut self, index: usize) -> String {
         if let Some(id) = self.pages[index].diagram_id() {
             return format!("data:page/id,{id}");
         }
