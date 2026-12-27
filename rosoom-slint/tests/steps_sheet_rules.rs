@@ -84,7 +84,7 @@ impl Hand {
         let btn = ElementHandle::find_by_accessible_label(&self.0, label)
             .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
             .filter(|e| e.size().width > 0.0)
-            .next_back()
+            .last()
             .unwrap_or_else(|| panic!("missing accessible button {label:?}"));
         btn.invoke_accessible_default_action();
         wait(5);
