@@ -894,3 +894,164 @@ fn paint_edits_preserve_implicit_and_explicit_spacing() {
         );
     }
 }
+
+#[test]
+fn change_shape_keeps_identity_formatting_and_both_ends_in_one_step() {
+    let xml = FILE
+        .replace("shadow=1;", "shadow=1;gradientColor=#ffffff;sketch=1;")
+        .replace(
+            "sourceMark=keep;",
+            "sourceMark=keep;exitX=1;exitY=0.25;exitPerimeter=1;",
+        )
+        .replace(
+            "targetMark=stay;",
+            "targetMark=stay;entryX=0;entryY=0.75;entryPerimeter=0;",
+        )
+        .replace(
+            r#"id="plain" value="شكل""#,
+            r#"id="plain" value="شكل" tooltip="tip" project="keep" link="https://example.org""#,
+        );
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let ids = ["Red", "شكل", "Round", "Fixed"].map(|label| shape(&s, label).id);
+    let before = s.pages()[0].clone();
+    let routes = |s: &DiagramSession| {
+        before
+            .edges
+            .iter()
+            .map(|e| s.resolve_edge_points(0, e.id).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let original = routes(&s);
+    assert_eq!(s.change_shape(0, &ids, "rhombus").unwrap(), 3);
+    let after = s.pages()[0].clone();
+    let rerouted = routes(&s);
+    assert_ne!(original[0][0], rerouted[0][0]);
+    assert_eq!(original[1].last(), rerouted[1].last());
+    for (old, new) in before.nodes.iter().zip(&after.nodes) {
+        assert_eq!(
+            (old.id, old.bounds, old.layer, old.group_id),
+            (new.id, new.bounds, new.layer, new.group_id)
+        );
+        assert_eq!(
+            (&old.label, old.fill, old.stroke, old.font_size),
+            (&new.label, new.fill, new.stroke, new.font_size)
+        );
+        if old.locked {
+            assert_eq!(old, new);
+        } else {
+            assert_eq!(new.kind, NodeKind::Diamond);
+        }
+    }
+    for (old, new) in before.edges.iter().zip(&after.edges) {
+        assert_eq!(
+            (old.id, old.from_node, old.to_node),
+            (new.id, new.from_node, new.to_node)
+        );
+    }
+    let saved = write_drawio(&s).unwrap();
+    for part in [
+        r#"id="plain""#,
+        r#"project="keep""#,
+        r#"tooltip="tip""#,
+        r#"link="https://example.org""#,
+        r#"source="plain""#,
+        r#"target="plain""#,
+        "shape=rhombus",
+        "gradientColor=",
+        "sketch=1",
+        "shadow=1",
+        "exitY=0.25",
+        "entryY=0.75",
+    ] {
+        assert!(saved.contains(part), "{part}: {saved}");
+    }
+    let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+    assert_eq!(shape(&again, "شكل").kind, NodeKind::Diamond);
+    assert_eq!(
+        line(&again, "Thin").from_node.unwrap().0,
+        shape(&again, "شكل").id
+    );
+    assert_eq!(s.change_shape(0, &ids, "rhombus").unwrap(), 0);
+    assert!(s.undo());
+    assert_eq!(s.pages()[0].nodes, before.nodes);
+    assert_eq!(routes(&s), original);
+    assert_eq!(s.pages()[0].edges, before.edges);
+    assert!(s.redo());
+    assert_eq!(s.pages()[0].nodes, after.nodes);
+    assert_eq!(routes(&s), rerouted);
+    assert_eq!(s.pages()[0].edges, after.edges);
+}
+
+#[test]
+fn change_shape_replaces_specialized_geometry_without_replacing_rich_text() {
+    let xml = FILE.replace(
+        "Red\" style=\"rounded=1;arcSize=20;html=0;",
+        " &lt;b&gt;Rich&lt;/b&gt;\" style=\"html=1;",
+    );
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let first = &s.pages()[0].nodes[0];
+    let id = first.id;
+    let rich = first.html_label.clone().unwrap();
+    assert!(s.change_shape(0, &[id], "table").is_err());
+    for (key, marker) in [
+        ("bpmnTimer", "rosoomBpmn=bpmnTimer"),
+        ("umlUseCase", "rosoomUml=umlUseCase"),
+        ("rectangle", "shape=rectangle"),
+    ] {
+        assert_eq!(s.change_shape(0, &[id, id], key).unwrap(), 1);
+        let again = DiagramSession::from_drawio(write_drawio(&s).unwrap().as_bytes()).unwrap();
+        let n = &again.pages()[0].nodes[0];
+        assert_eq!(n.html_label.as_ref(), Some(&rich));
+        assert!(n.source_style.contains(marker));
+        if key != "bpmnTimer" {
+            assert!(!n.source_style.contains("rosoomBpmn"));
+        }
+    }
+}
+
+#[test]
+fn change_shape_skips_the_group_but_keeps_its_child_inside() {
+    let mut s = DiagramSession::new_blank(800., 600.).unwrap();
+    let b = Box2::new(30., 40., 100., 60.);
+    let a = s.insert_node(0, 0, NodeKind::Rectangle, b, "A").unwrap();
+    let other = s
+        .insert_node(
+            0,
+            0,
+            NodeKind::Ellipse,
+            Box2::new(230., 40., 100., 60.),
+            "B",
+        )
+        .unwrap();
+    let group = s.group_selection(0, &[a, other]).unwrap();
+    assert_eq!(s.change_shape(0, &[group, a], "process").unwrap(), 1);
+    let again = DiagramSession::from_drawio(write_drawio(&s).unwrap().as_bytes()).unwrap();
+    let child = shape(&again, "A");
+    assert_eq!(child.bounds, b);
+    assert!(child.source_style.contains("shape=process"));
+    let parent = child.group_id.unwrap();
+    assert_eq!(shape(&again, "B").group_id, Some(parent));
+    assert!(
+        again.pages()[0]
+            .nodes
+            .iter()
+            .any(|n| n.id == parent && n.group)
+    );
+}
+
+#[test]
+fn replacement_search_matches_both_languages_and_excludes_compound_templates() {
+    use rosoom_core::panel::{Row, replacement, search};
+    for query in ["decision", "قرار", "Diamond", "معين"] {
+        assert!(
+            search(query, None, &[], &[])
+                .into_iter()
+                .any(|row| matches!(row,Row::Shape(e) if replacement(e) && e.key=="rhombus"))
+        );
+    }
+    for entry in rosoom_core::shapes::LIBRARY {
+        if matches!(entry.key, "pool" | "table" | "umlClass" | "umlSequence") {
+            assert!(!replacement(entry));
+        }
+    }
+}

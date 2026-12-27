@@ -373,6 +373,33 @@ pub(crate) fn architecture(key: &str) -> Option<Architecture> {
     Some(Architecture { native, en, ar })
 }
 
+/// Library shapes that describe a single editable outline, without template children.
+pub fn replacement(entry: &crate::shapes::Entry) -> bool {
+    matches!(
+        entry.group,
+        "General" | "Basic" | "Flowchart" | "BPMN" | "UML" | "Chen" | "Arrows"
+    ) && !matches!(
+        entry.key,
+        "table"
+            | "tableRow"
+            | "flexArrow"
+            | "pool"
+            | "poolVertical"
+            | "swimlane"
+            | "line"
+            | "umlClass"
+            | "umlInterface"
+            | "umlEnumeration"
+            | "umlSequence"
+            | "umlPartition"
+            | "umlLifeline"
+            | "umlActorLife"
+            | "umlControlLife"
+            | "umlBoundaryLife"
+            | "umlEntityLife"
+    )
+}
+
 fn style(key: &str) -> String {
     if let Some(s) = crate::shapes::bpmn::style(key) {
         return s;
