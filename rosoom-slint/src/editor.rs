@@ -3304,6 +3304,36 @@ fn editor_internal(
         let weak = ui.as_weak();
         let state = state.clone();
         let installing = installing.clone();
+        ui.on_visual_style(move |patch, name| {
+            let Some(w) = weak.upgrade() else { return };
+            if is_frozen(&installing, &w) || !w.get_selection().can_edit_style {
+                return;
+            }
+            let mut editor = state.borrow_mut();
+            let Some(cell) = editor.style_source() else {
+                return;
+            };
+            let Some(raw) = editor.active().style_text(cell) else {
+                return;
+            };
+            let next = format!("{raw};{patch}");
+            match editor.apply_style(&w, &next) {
+                Ok(()) => w.set_visual_notice(
+                    if w.get_rtl() {
+                        format!("طُبّق النمط {name}")
+                    } else {
+                        format!("Applied {name}")
+                    }
+                    .into(),
+                ),
+                Err(problem) => w.set_error(problem.into()),
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let installing = installing.clone();
         ui.on_apply_style(move |text| {
             let Some(w) = weak.upgrade() else {
                 return false;

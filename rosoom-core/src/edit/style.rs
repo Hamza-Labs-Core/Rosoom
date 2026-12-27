@@ -42,8 +42,9 @@ const SIDES: [&str; 7] = [
     "spacingRight",
 ];
 
-/// The same for connectors, of what Rosoom only keeps for draw.io.
-const LINE_PAINT: [&str; 13] = [
+/// Connector paint keys stored alongside the structured stroke.
+const LINE_PAINT: [&str; 14] = [
+    "arcSize",
     "shadow",
     "labelBackgroundColor",
     "labelBorderColor",
@@ -644,6 +645,21 @@ impl DiagramEdge {
 }
 
 impl DiagramPage {
+    /// Inspect a paint key without serializing the page on every pointer move.
+    pub fn effect(&self, cell: Cell, key: &str) -> Option<&str> {
+        let raw: &str = match cell {
+            Cell::Shape(id) => {
+                let n = self.nodes.iter().find(|n| n.id == id)?;
+                if key == "rounded" && n.kind == NodeKind::RoundedRect {
+                    return Some("1");
+                }
+                &n.source_style
+            }
+            Cell::Line(id) => self.edges.iter().find(|e| e.id == id)?.extra.as_deref()?,
+        };
+        drawio::said(raw, key)
+    }
+
     /// Can its look be copied? A group has none.
     pub fn has_style(&self, cell: Cell) -> bool {
         match cell {
@@ -908,6 +924,8 @@ fn check(text: &str, before: &str) -> Result<()> {
             "startSize" | "endSize" | "jumpSize" => number().is_some_and(|v| v >= 0.),
             "exitX" | "exitY" | "entryX" | "entryY" | "exitDx" | "exitDy" | "entryDx"
             | "entryDy" => number().is_some_and(|v| v.abs() <= 1000.),
+            "points" => super::connect::custom_ports(value).is_some(),
+            "exitPerimeter" | "entryPerimeter" => matches!(value, "0" | "1"),
             "fontStyle" => value.parse::<u8>().is_ok(),
             "edgeStyle" => matches!(
                 value,
@@ -994,9 +1012,16 @@ impl DiagramNode {
             }
             self.rotation_deg = new.rotation_deg.rem_euclid(360.);
         }
+        // Canonical style text supplies a spacing default for the writer. A
+        // paint-only edit must not turn it into explicit padding on the label.
+        let implicit_spacing = !self.source_style.has_spacing()
+            && style_value(before, "spacing") == style_value(text, "spacing");
         take!(self, old, new: kind, source_style, fill, stroke, stroke_width, font_size,
             font_family, text_color, plain_ink, radius, headline, rtl);
         let mut style = self.own_style().to_owned();
+        if implicit_spacing {
+            set_style(&mut style, "spacing", None);
+        }
         for key in INKS {
             // The writer says it for as long as the color is still that one.
             let asked = style_value(text, key).filter(|v| *v == "inherit");

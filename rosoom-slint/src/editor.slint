@@ -30,7 +30,7 @@ export struct ShapeTile { key:string, label:string, art:image, top:int, col:int 
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, select-kind, select-connected, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, row-sort, column-add, column-remove, column-left, column-right, cell-merge, cell-split, row-header, row-fill, column-fill, uml-association, uml-directed, uml-aggregation, uml-composition, uml-generalization, uml-realization, uml-dependency, uml-call, uml-async, uml-reply, uml-transition, uml-flow, uml-link, uml-containment, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, paint-style, keep-painting, give-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find, comments, create-subpage }
+export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, select-kind, select-connected, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, reroute, next-start, next-end, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, row-sort, column-add, column-remove, column-left, column-right, cell-merge, cell-split, row-header, row-fill, column-fill, uml-association, uml-directed, uml-aggregation, uml-composition, uml-generalization, uml-realization, uml-dependency, uml-call, uml-async, uml-reply, uml-transition, uml-flow, uml-link, uml-containment, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, paint-style, keep-painting, give-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find, comments, create-subpage }
 /// Where a shape is dragged from, and which one it is there.
 export enum DragFrom { preset, shape, cloud }
 export struct DragItem { from:DragFrom, key:string, index:int }
@@ -64,7 +64,7 @@ export struct Selection {
     // line and 4 for a picture.
     label-holds:int, first-line:string, subtitle:string, kind:int, outline:string, radius:float,
     // 0 straight, 1 right-angled, 2 curved.
-    route:int, rounded:bool, jumps:bool, bent:bool,
+    route:int, shaded:bool, glossy:bool, drawn:bool, hatched:bool, gradient:bool, rounded:bool, jumps:bool, bent:bool,
     // The number of selected connectors. What differs between them is blank or -1.
     start-space:string, end-space:string, line-width:string, jump-size:string, pattern:string, start-fill:bool, end-fill:bool, fixed-dash:bool, line-shape:int, jump-kind:int,
     lines:int, mixed-weight:bool, opacity:string, start-size:string, end-size:string, start-art:image, end-art:image,
@@ -150,8 +150,14 @@ component ShapeSlider inherits VerticalLayout {
 }
 
 component Inspector inherits Rectangle {
+    callback visual-style(string,string);
+    in property <string> visual-notice;
     in property <[ShapeAdjustment]> adjustments;
     callback adjust-shape(string,float);
+    public function focus-styles() {
+        scroller.content-y = min(0px, scroller.height - sections.preferred-height);
+        ocean.take-focus();
+    }
     public function focus-adjustment() {
         scroller.content-y = 0px;
         first-adjustment.focus();
@@ -422,6 +428,8 @@ component Inspector inherits Rectangle {
                 }
                 if root.item.edge: Rectangle {
                     height: 28px;
+                    accessible-role: groupbox;
+                    accessible-label: Tokens.rtl ? "نمط الخط" : "Line pattern";
                     for name[i] in (Tokens.rtl ? ["خط متصل","متقطع","منقّط","شرطات طويلة","شرطة ونقطة"] : ["Solid","Dashed","Dotted","Long dashes","Dash and dot"]): IconButton {
                         x: (Tokens.rtl ? 5 - i : i) * 32px; size: 28px; checked: root.item.dash == i; enabled: !root.frozen;
                         icon: [DiagramIcons.line-solid,DiagramIcons.line-dashed,DiagramIcons.line-dotted,DiagramIcons.line-long,DiagramIcons.line-dash-dot][i];
@@ -681,6 +689,136 @@ component Inspector inherits Rectangle {
                             : ["Copy style","Paste style","Clear formatting","Set as default style","Clear default style","Edit style"][i];
                         clicked => { root.command(kind); }
                     }
+                }
+                VerticalLayout {
+                    visible: root.item.can-edit-style && !root.item.text-box;
+                    accessible-role: groupbox;
+                    accessible-label: Tokens.rtl ? "أنماط سريعة" : "Quick styles";
+                    height: self.visible ? self.preferred-height : 0px;
+                    spacing: 6px;
+                    Caption { text: Tokens.rtl ? "أنماط سريعة" : "Quick styles"; }
+                    Rectangle { height: 30px;
+                        ocean := Tool { width: (parent.width - 8px) / 3; x: (Tokens.rtl ? 2 : 0) * (self.width + 4px);
+                            label: Tokens.rtl ? "بحر" : "Ocean"; ghost: true; quiet: true; enabled: !root.frozen;
+                            clicked => { root.visual-style(root.item.edge ? "strokeColor=#2563EB;shadow=1;sketch=0;rounded=1;dashed=0;" : "fillColor=#DBEAFE;strokeColor=#2563EB;gradientColor=#93C5FD;gradientDirection=south;shadow=1;glass=1;rounded=1;sketch=0;dashed=0;", self.label); }
+                            Rectangle { y: parent.height - 4px; x: 6px; width: parent.width - 12px; height: 3px; background: #2563eb; }
+                        }
+                        Tool { width: (parent.width - 8px) / 3; x: self.width + 4px;
+                            label: Tokens.rtl ? "ورق" : "Leaf"; ghost: true; quiet: true; enabled: !root.frozen;
+                            clicked => { root.visual-style(root.item.edge ? "strokeColor=#15803D;shadow=0;sketch=0;rounded=0;dashed=0;" : "fillColor=#DCFCE7;strokeColor=#15803D;gradientColor=none;glass=0;shadow=0;rounded=0;sketch=0;dashed=0;", self.label); }
+                            Rectangle { y: parent.height - 4px; x: 6px; width: parent.width - 12px; height: 3px; background: #15803d; }
+                        }
+                        Tool { width: (parent.width - 8px) / 3; x: (Tokens.rtl ? 0 : 2) * (self.width + 4px);
+                            label: Tokens.rtl ? "قلم" : "Pencil"; ghost: true; quiet: true; enabled: !root.frozen;
+                            clicked => { root.visual-style(root.item.edge ? "strokeColor=#92400E;shadow=0;sketch=1;jiggle=2;rounded=1;dashed=0;" : "fillColor=#FEF3C7;strokeColor=#92400E;gradientColor=none;glass=0;shadow=0;sketch=1;jiggle=2;fillStyle=hachure;rounded=1;dashed=0;", self.label); }
+                            Rectangle { y: parent.height - 4px; x: 6px; width: parent.width - 12px; height: 3px; background: #92400e; }
+                        }
+                    }
+                    Rectangle { height: 30px;
+                        Tool { width: (parent.width - 4px) / 2; x: (Tokens.rtl ? 1 : 0) * (self.width + 4px);
+                            label: Tokens.rtl ? "ظل" : "Shadow"; ghost: true; quiet: true; enabled: !root.frozen; active: root.item.shaded;
+                            clicked => { root.visual-style(root.item.shaded ? "shadow=0;" : "shadow=1;", self.label + (self.active ? (Tokens.rtl ? " معطّل" : " off") : (Tokens.rtl ? " مفعّل" : " on"))); }
+                        }
+                        Tool { width: (parent.width - 4px) / 2; x: (Tokens.rtl ? 0 : 1) * (self.width + 4px);
+                            label: Tokens.rtl ? "استدارة" : "Rounded"; ghost: true; quiet: true; enabled: !root.frozen; active: root.item.rounded;
+                            clicked => { root.visual-style(root.item.rounded ? "rounded=0;" : "rounded=1;", self.label + (self.active ? (Tokens.rtl ? " معطّل" : " off") : (Tokens.rtl ? " مفعّل" : " on"))); }
+                        }
+                    }
+                    Rectangle { height: 30px;
+                        Tool { width: (parent.width - 4px) / 2; x: (Tokens.rtl ? 1 : 0) * (self.width + 4px);
+                            label: Tokens.rtl ? "قوس صغير" : "Small arc"; ghost: true; quiet: true; enabled: !root.frozen;
+                            clicked => { root.visual-style("rounded=1;arcSize=6;", self.label); }
+                        }
+                        Tool { width: (parent.width - 4px) / 2; x: (Tokens.rtl ? 0 : 1) * (self.width + 4px);
+                            label: Tokens.rtl ? "قوس كبير" : "Large arc"; ghost: true; quiet: true; enabled: !root.frozen;
+                            clicked => { root.visual-style("rounded=1;arcSize=24;", self.label); }
+                        }
+                    }
+                    Rectangle { height: 30px;
+                        Tool { width: (parent.width - 4px) / 2; x: (Tokens.rtl ? 1 : 0) * (self.width + 4px);
+                            label: Tokens.rtl ? "رسم يدوي" : "Sketch"; ghost: true; quiet: true; enabled: !root.frozen; active: root.item.drawn;
+                            clicked => { root.visual-style(root.item.drawn ? "sketch=0;" : "sketch=1;", self.label + (self.active ? (Tokens.rtl ? " معطّل" : " off") : (Tokens.rtl ? " مفعّل" : " on"))); }
+                        }
+                        Tool { width: (parent.width - 4px) / 2; x: (Tokens.rtl ? 0 : 1) * (self.width + 4px);
+                            visible: root.item.node;
+                            label: Tokens.rtl ? "تهشير" : "Hachure"; ghost: true; quiet: true; enabled: !root.frozen; active: root.item.hatched && root.item.drawn;
+                            clicked => { root.visual-style(root.item.hatched && root.item.drawn ? "fillStyle=solid;" : "sketch=1;fillStyle=hachure;hachureGap=4;hachureAngle=-41;", self.label + (self.active ? (Tokens.rtl ? " معطّل" : " off") : (Tokens.rtl ? " مفعّل" : " on"))); }
+                        }
+                    }
+                    Rectangle { height: 30px;
+                        Tool { width: (parent.width - 4px) / 2; x: (Tokens.rtl ? 1 : 0) * (self.width + 4px);
+                            label: Tokens.rtl ? "ناعم" : "Fine"; ghost: true; quiet: true; enabled: !root.frozen;
+                            clicked => { root.visual-style("sketch=1;jiggle=1;curveFitting=0.95;", self.label); }
+                        }
+                        Tool { width: (parent.width - 4px) / 2; x: (Tokens.rtl ? 0 : 1) * (self.width + 4px);
+                            label: Tokens.rtl ? "خشن" : "Rough"; ghost: true; quiet: true; enabled: !root.frozen;
+                            clicked => { root.visual-style("sketch=1;jiggle=3;curveFitting=0.5;", self.label); }
+                        }
+                    }
+                    if root.item.node: VerticalLayout { spacing: 6px;
+                        Rectangle { height: 30px;
+                            Tool { width: (parent.width - 4px) / 2; x: (Tokens.rtl ? 1 : 0) * (self.width + 4px);
+                                label: Tokens.rtl ? "تدرّج" : "Gradient"; ghost: true; quiet: true; enabled: !root.frozen; active: root.item.gradient;
+                                clicked => { root.visual-style(root.item.gradient ? "gradientColor=none;" : "gradientColor=#93C5FD;", self.label + (self.active ? (Tokens.rtl ? " معطّل" : " off") : (Tokens.rtl ? " مفعّل" : " on"))); }
+                            }
+                            Tool { width: (parent.width - 4px) / 2; x: (Tokens.rtl ? 0 : 1) * (self.width + 4px);
+                                label: Tokens.rtl ? "زجاج" : "Glass"; ghost: true; quiet: true; enabled: !root.frozen; active: root.item.glossy;
+                                clicked => { root.visual-style(root.item.glossy ? "glass=0;" : "glass=1;", self.label + (self.active ? (Tokens.rtl ? " معطّل" : " off") : (Tokens.rtl ? " مفعّل" : " on"))); }
+                            }
+                        }
+                        Rectangle { height: 30px;
+                            Tool { width: (parent.width - 8px) / 3; x: (Tokens.rtl ? 2 : 0) * (self.width + 4px);
+                                label: Tokens.rtl ? "أزرق" : "Blue"; ghost: true; quiet: true; enabled: !root.frozen;
+                                clicked => { root.visual-style("gradientColor=#93C5FD;", self.label); }
+                                Rectangle { y: parent.height - 4px; x: 6px; width: parent.width - 12px; height: 3px; background: #93C5FD; }
+                            }
+                            Tool { width: (parent.width - 8px) / 3; x: self.width + 4px;
+                                label: Tokens.rtl ? "أخضر" : "Green"; ghost: true; quiet: true; enabled: !root.frozen;
+                                clicked => { root.visual-style("gradientColor=#86EFAC;", self.label); }
+                                Rectangle { y: parent.height - 4px; x: 6px; width: parent.width - 12px; height: 3px; background: #86EFAC; }
+                            }
+                            Tool { width: (parent.width - 8px) / 3; x: (Tokens.rtl ? 0 : 2) * (self.width + 4px);
+                                label: Tokens.rtl ? "ذهبي" : "Gold"; ghost: true; quiet: true; enabled: !root.frozen;
+                                clicked => { root.visual-style("gradientColor=#FCD34D;", self.label); }
+                                Rectangle { y: parent.height - 4px; x: 6px; width: parent.width - 12px; height: 3px; background: #FCD34D; }
+                            }
+                        }
+                        Rectangle { height: 30px;
+                            Tool { width: (parent.width - 4px) / 2; x: (Tokens.rtl ? 1 : 0) * (self.width + 4px);
+                                label: Tokens.rtl ? "جنوب" : "South"; ghost: true; quiet: true; enabled: !root.frozen;
+                                clicked => { root.visual-style("gradientDirection=south;", self.label); }
+                            }
+                            Tool { width: (parent.width - 4px) / 2; x: (Tokens.rtl ? 0 : 1) * (self.width + 4px);
+                                label: Tokens.rtl ? "شمال" : "North"; ghost: true; quiet: true; enabled: !root.frozen;
+                                clicked => { root.visual-style("gradientDirection=north;", self.label); }
+                            }
+                        }
+                        Rectangle { height: 30px;
+                            Tool { width: (parent.width - 4px) / 2; x: (Tokens.rtl ? 1 : 0) * (self.width + 4px);
+                                label: Tokens.rtl ? "شرق" : "East"; ghost: true; quiet: true; enabled: !root.frozen;
+                                clicked => { root.visual-style("gradientDirection=east;", self.label); }
+                            }
+                            Tool { width: (parent.width - 4px) / 2; x: (Tokens.rtl ? 0 : 1) * (self.width + 4px);
+                                label: Tokens.rtl ? "غرب" : "West"; ghost: true; quiet: true; enabled: !root.frozen;
+                                clicked => { root.visual-style("gradientDirection=west;", self.label); }
+                            }
+                        }
+                        Rectangle { height: 30px;
+                            Tool { width: (parent.width - 8px) / 3; x: (Tokens.rtl ? 2 : 0) * (self.width + 4px);
+                                label: Tokens.rtl ? "متصل" : "Solid"; ghost: true; quiet: true; enabled: !root.frozen;
+                                clicked => { root.visual-style("dashed=0;", self.label); }
+                            }
+                            Tool { width: (parent.width - 8px) / 3; x: self.width + 4px;
+                                label: Tokens.rtl ? "متقطع" : "Dashed"; ghost: true; quiet: true; enabled: !root.frozen;
+                                clicked => { root.visual-style("dashed=1;dashPattern=6 3;", self.label); }
+                            }
+                            Tool { width: (parent.width - 8px) / 3; x: (Tokens.rtl ? 0 : 2) * (self.width + 4px);
+                                label: Tokens.rtl ? "منقّط" : "Dotted"; ghost: true; quiet: true; enabled: !root.frozen;
+                                clicked => { root.visual-style("dashed=1;dashPattern=1 3;", self.label); }
+                            }
+                        }
+                    }
+                    Text { text: root.visual-notice; color: Tokens.ink-body; wrap: word-wrap; accessible-role: text; accessible-label: self.text; accessible-live-region: AccessibleLiveness.polite; }
                 }
             }
         }
@@ -1218,6 +1356,8 @@ export component EditorWindow inherits Window {
     in property <[string]> bpmn-styles;
     in-out property <string> style-text;
     in-out property <string> style-problem;
+    callback visual-style(string,string);
+    in property <string> visual-notice;
     callback apply-style(string) -> bool;
     function close-style() {
         root.style-open = false;
@@ -1902,6 +2042,11 @@ export component EditorWindow inherits Window {
     // 1 crosshair, 2 move, 3 hand, 4 up-down, 5 sideways, 6 and 7 diagonal.
     in property <int> pointer-shape;
     in property <string> selection-text;
+    in-out property <string> route-status;
+    Timer {
+        interval: 4s; running: root.route-status != "";
+        triggered => { root.route-status = ""; }
+    }
     in property <string> page-context;
     // The key, whether it goes far, and whether it repeats because it is held.
     in property <bool> mind-mode;
@@ -2398,6 +2543,7 @@ export component EditorWindow inherits Window {
         { id: 73, ar: "العرض نفسه", en: "Same width", keys: "Alt+9" },
         { id: 74, ar: "الارتفاع نفسه", en: "Same height", keys: "Alt+0" },
         { id: 75, ar: "الحجم نفسه", en: "Same size", keys: "Alt+Shift+S" },
+        { id: 125, ar: "أنماط سريعة", en: "Quick styles", keys: "" },
         { id: 124, ar: "تعديل مقابض الشكل", en: "Adjust shape handles", keys: "" },
         { id: 76, ar: "قلب أفقي", en: "Flip horizontally", keys: "Ctrl+H" },
         { id: 77, ar: "قلب عمودي", en: "Flip vertically", keys: "Ctrl+J" },
@@ -2491,6 +2637,9 @@ export component EditorWindow inherits Window {
         { id: 104, ar: "تحديد المتصل", en: "Select connected", keys: "Ctrl+Shift+J" },
         { id: 105, ar: "تحديد النوع نفسه", en: "Select same kind", keys: "Ctrl+Shift+K" },
         { id: 106, ar: "إضافة الشكل التالي", en: "Add next shape", keys: "Ctrl+Shift+N" },
+        { id: 152, ar: "إعادة توجيه الموصلات", en: "Reroute connectors", keys: "" },
+        { id: 153, ar: "نقطة بداية الموصل التالية", en: "Next connector start point", keys: "" },
+        { id: 154, ar: "نقطة نهاية الموصل التالية", en: "Next connector end point", keys: "" },
         { id: 62, ar: "تحديد كل الموصلات", en: "Select all connectors", keys: "Ctrl+Shift+E" },
         { id: 130, ar: "رسم خط متعدد المقاطع", en: "Draw polyline", keys: "" },
         { id: 131, ar: "رسم مضلع", en: "Draw polygon", keys: "" },
@@ -2557,6 +2706,10 @@ export component EditorWindow inherits Window {
         else if id == 23 { if root.pages.length > 1 { root.command(Command.delete-page); } }
         else if id == 24 { root.toggle-rail(); }
         else if id == 25 { root.toggle-inspector(); }
+        else if id == 125 && !root.view-only && root.selection.can-edit-style && !root.selection.text-box && root.flush() {
+            root.inspector-open = true;
+            inspector.focus-styles();
+        }
         else if id == 124 && !root.view-only && root.adjustments.length > 0 && root.flush() {
             root.inspector-open = true;
             inspector.focus-adjustment();
@@ -2572,6 +2725,9 @@ export component EditorWindow inherits Window {
         else if id == 104 { root.command(Command.select-connected); }
         else if id == 105 { root.command(Command.select-kind); }
         else if id == 106 { root.grow(root.rtl ? Nav.left : Nav.right,false); }
+        else if id == 152 { root.command(Command.reroute); }
+        else if id == 153 { root.command(Command.next-start); }
+        else if id == 154 { root.command(Command.next-end); }
         else if id == 62 { root.command(Command.select-lines); }
         else if id == 63 { root.insert-picture(); }
         else if id == 64 { if root.selection.picture { root.command(Command.crop); } }
@@ -3650,6 +3806,8 @@ export component EditorWindow inherits Window {
                             Tool { width:100%; ghost:true; enabled: !root.update-installing; label:root.rtl ? "ألوان المخطط" : "Diagram theme"; clicked => {root.open-design(true);} }
                         }
                         inspector := Inspector {
+                            visual-notice: root.visual-notice;
+                            visual-style(p,n) => { if root.flush() { root.visual-style(p,n); } }
                             y:0px; height:parent.height - 94px;
                             visible: root.inspector-shown;
                             width: root.end-size;
@@ -3976,8 +4134,8 @@ export component EditorWindow inherits Window {
                                             self.origin-y = self.mouse-y - root.pan-y;
                                         } else if e.button == PointerEventButton.left {
                                             if !root.view-only && e.modifiers.control {
-                                                let address = root.link-at(self.px,self.py);
-                                                if address != "" { root.link-prompt = address; return; }
+                                                let clicked-link = root.link-at(self.px,self.py);
+                                                if clicked-link != "" { root.link-prompt = clicked-link; return; }
                                             }
                                             self.button = e.button;
                                             self.press-x = self.mouse-x;
@@ -4270,6 +4428,16 @@ export component EditorWindow inherits Window {
                                     x: 5px + (root.rtl ? 5 - i : i) * 34px + 2px; y: 6px; size: 30px;
                                     icon: root.offer-icons[i]; text: name; checked: i == root.offer-row;
                                     clicked => { root.choose-offer(i); keys.focus(); }
+                                }
+                            }
+                            if root.route-status != "" && root.error == "": Rectangle {
+                                x: 12px; y: 8px; width: parent.width - 24px; height: 32px;
+                                border-radius: 6px; background: Tokens.accent-soft;
+                                Text {
+                                    x: 8px; width: parent.width - 16px; height: 100%;
+                                    color: Tokens.accent-ink; vertical-alignment: center; overflow: elide;
+                                    text: root.route-status;
+                                    accessible-role: AccessibleRole.text; accessible-label: self.text; accessible-live-region: AccessibleLiveness.polite;
                                 }
                             }
                             if root.ink-status != "" && root.error == "": Rectangle {

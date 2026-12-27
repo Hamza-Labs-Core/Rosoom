@@ -4,6 +4,7 @@ pub mod arrow;
 pub mod cloud;
 mod crop;
 pub mod edit;
+mod effects;
 mod embedded;
 mod figures;
 mod formats;
@@ -241,6 +242,10 @@ pub struct Stroke {
     pub sleek: bool,
     /// Preserve fractional border coverage on imported shapes.
     pub preserve_border: bool,
+    /// Deterministic displacement of connector shaft control points in page pixels.
+    pub sketch: f32,
+    /// Paint a shadow behind this connector, excluding its caption.
+    pub shadow: bool,
     /// What fills the ring of draw.io's "zero" ends, at the start and at the end:
     /// white, and dark on a dark page.
     pub paper: [[u8; 3]; 2],
@@ -290,6 +295,8 @@ impl Default for Stroke {
             crossings: vec![],
             sleek: false,
             preserve_border: false,
+            sketch: 0.,
+            shadow: false,
             paper: [[255; 3]; 2],
         }
     }

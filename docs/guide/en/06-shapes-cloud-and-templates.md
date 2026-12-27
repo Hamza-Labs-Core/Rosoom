@@ -16,7 +16,7 @@ With the keyboard, use <kbd>↑</kbd> and <kbd>↓</kbd> in the search field and
 
 1. In **All shapes**, search for **Rack**. Choose **Rack 8U (123)** for numbers on the left or **Rack 8U (١٢٣)** for Arabic digits on the right. Unit 1 is at the bottom.
 2. Search for **Network switch**, **Router**, **Firewall** or **Server**. Drag a device over the rack on the same layer. Its center picks the nearest free unit. Each device fills one unit.
-3. With the keyboard, use the search arrows and press **Enter** to insert a device. Move it into the rack with the arrow keys. Inside the rack, Up and Down move by one unit. Left or Right takes it out. A screen reader announces the device and unit.
+3. With the keyboard, use the search arrows and press <kbd>Enter</kbd> to insert a device. Move it into the rack with the arrow keys. Inside the rack, Up and Down move by one unit. Left or Right takes it out. A screen reader announces the device and unit.
 4. Move the rack to move its devices together. If all eight units are occupied, take one device out before adding another.
 
 Search for **Wireless**, **Phone**, **Printer** or **Cloud** to finish the network diagram. The new network and rack drawings are original Rosoom artwork under MPL 2.0. They travel with the draw.io file. Downloadable sets such as Cisco have separate terms shown with each set.
@@ -49,9 +49,9 @@ Rosoom keeps libraries locally. Choose **Save a copy** to share the current libr
 
 ## Make a three-step poster
 
-- In **All shapes**, search for **Step ribbon** under **Infographics**. Add one and type the first step. Press **Ctrl+D** twice, move the copies into a row and edit their labels.
-- Select one ribbon. Press **Ctrl+K** and choose **Adjust shape handles**. Drag a yellow diamond on the ribbon, or drag **Notch depth** or **Point depth** in the inspector, or use **Left** and **Right**. Press **Tab** for the next slider. Releasing the handle commits one change. Use **Undo** or **Redo** to revisit it.
-- For an Arabic poster, put the first step on the right. Select the ribbons and press **Ctrl+H** to flip them horizontally. The labels stay readable.
+- In **All shapes**, search for **Step ribbon** under **Infographics**. Add one and type the first step. Press <kbd>Ctrl+D</kbd> twice, move the copies into a row and edit their labels.
+- Select one ribbon. Press <kbd>Ctrl+K</kbd> and choose **Adjust shape handles**. Drag a yellow diamond on the ribbon, or drag **Notch depth** or **Point depth** in the inspector, or use <kbd>Left</kbd> and <kbd>Right</kbd>. Press <kbd>Tab</kbd> for the next slider. Releasing the handle commits one change. Use **Undo** or **Redo** to revisit it.
+- For an Arabic poster, put the first step on the right. Select the ribbons and press <kbd>Ctrl+H</kbd> to flip them horizontally. The labels stay readable.
 - Try a **Feathered arrow** from **Arrows**, a **Flag** from **Infographics**, or a **T shape** from **Advanced**. Each has its own controls. **Signs** such as **Fragile** have fixed outlines. Resize them with the selection box.
 - Save as **.drawio** to keep the shapes, direction and adjustments editable.
 
@@ -167,19 +167,19 @@ Press <kbd>Ctrl+K</kbd>. The command field also has **Insert rounded rectangle**
 
 ## UML diagrams
 
-Search **UML** in Shapes. Each entry has an English and Arabic name. Select a shape and press **Enter** to go into its rows. Use **Esc** to return to its parent.
+Search **UML** in Shapes. Each entry has an English and Arabic name. Select a shape and press <kbd>Enter</kbd> to go into its rows. Use <kbd>Esc</kbd> to return to its parent.
 
-- **Class** starts with a field and a method. Use **Ctrl+Enter** to add a row. Select a row and press **Up** or **Down** to move it. Choose **Sort members** in the inspector or with **Ctrl+K** to alphabetize fields and then methods. A separator in an imported list keeps the sections apart.
+- **Class** starts with a field and a method. Use <kbd>Ctrl+Enter</kbd> to add a row. Select a row and press <kbd>Up</kbd> or <kbd>Down</kbd> to move it. Choose **Sort members** in the inspector or with <kbd>Ctrl+K</kbd> to alphabetize fields and then methods. A separator in an imported list keeps the sections apart.
 - **Sequence diagram** inserts a client, a service, two activation bars and a call and reply. In Arabic the client starts on the right. Move a lifeline by its head to carry its activation. **Lifeline** adds one participant with an activation.
 - For a **use case**, put ovals inside a system boundary and actors outside. For an **activity**, connect actions through a choice, fork or join. For a **state machine**, connect an initial node, states and a final node.
 - For **components**, use ports and provided or required interfaces. For **deployment**, use deployment nodes, artifacts and communication paths.
 
-Select a connector, press **Ctrl+K**, type **UML** and choose a relationship. Aggregation puts a hollow diamond at the source and composition fills it. Generalization points a hollow triangle at the parent. Realization uses a dashed line. Use **Undo** or **Redo** to change the whole relationship in one step. Save as **.drawio** to keep the shapes, member rows and message ends editable.
+Select a connector, press <kbd>Ctrl+K</kbd>, type **UML** and choose a relationship. Aggregation puts a hollow diamond at the source and composition fills it. Generalization points a hollow triangle at the parent. Realization uses a dashed line. Use **Undo** or **Redo** to change the whole relationship in one step. Save as **.drawio** to keep the shapes, member rows and message ends editable.
 
 ## Draw a BPMN process
 
 Search Shapes for **BPMN**. Add a start event, a user task, a gateway and an end event. Use **Horizontal lanes** for participants in rows or **Vertical lanes** for columns. In Arabic the first column is on the right. Start your process there and draw toward the left. Event symbols keep their orientation.
 
-Select a BPMN shape and press **Ctrl+E**. Press **Shift+Tab** from the style field to reach **BPMN kind**. Use the arrow keys to choose a kind, then **Ctrl+Enter** to apply or **Esc** to cancel. The label and connections stay in place. For a timer, choose **Non-interrupting boundary** and place it on the activity border. For a user task, choose **Toggle parallel instances**. Reopen the list to add a compensation mark.
+Select a BPMN shape and press <kbd>Ctrl+E</kbd>. Press <kbd>Shift+Tab</kbd> from the style field to reach **BPMN kind**. Use the arrow keys to choose a kind, then <kbd>Ctrl+Enter</kbd> to apply or <kbd>Esc</kbd> to cancel. The label and connections stay in place. For a timer, choose **Non-interrupting boundary** and place it on the activity border. For a user task, choose **Toggle parallel instances**. Reopen the list to add a compensation mark.
 
 Select a connector and use the same list for sequence flow, message flow between participants, or an association with a data object. Save as draw.io to keep the editable settings. SVG exports the visible paths and marks.
