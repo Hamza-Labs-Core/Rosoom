@@ -211,7 +211,7 @@ fn tone(fill: &Fill) -> Option<Color> {
             background,
             tile,
         } => Some(crate::hatch::mean(*foreground, *background, tile)),
-        Fill::Image { .. } => None,
+        Fill::Image { .. } | Fill::Photo(_) => None,
     }
 }
 

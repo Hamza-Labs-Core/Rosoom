@@ -2605,7 +2605,7 @@ fn is_update_installing(flag: &AtomicBool, ui: &EditorWindow) -> bool {
 /// Nothing may change the document: an update is being installed, or the
 /// drawing is view only. Every callback that edits or writes asks this first.
 fn is_frozen(flag: &AtomicBool, ui: &EditorWindow) -> bool {
-    ui.get_view_only() || is_update_installing(flag, ui)
+    ui.get_importing() || ui.get_view_only() || is_update_installing(flag, ui)
 }
 
 pub(crate) fn splice_preedit(base: &str, preedit: &str, anchor: i32, cursor: i32) -> String {
@@ -3412,6 +3412,9 @@ fn editor_internal(
                     tracing::debug!(?cmd, "blocked editor command: installing an update or view only");
                     return;
                 }
+                if cmd == Command::Paste && clipboard::picture_paste(&w, &state, &installing_cmd) {
+                    return;
+                }
                 let s = &mut *state.borrow_mut();
                 w.set_error(Default::default());
                 s.style_given = false;
@@ -3685,7 +3688,7 @@ fn editor_internal(
         let installing_page = installing.clone();
         ui.on_switch_page(move |index| {
             if let Some(w) = weak.upgrade() {
-                if is_update_installing(&installing_page, &w) {
+                if w.get_importing() || is_update_installing(&installing_page, &w) {
                     tracing::debug!("blocked switch_page while update installation is in progress");
                     return;
                 }

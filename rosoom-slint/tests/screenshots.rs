@@ -2014,6 +2014,13 @@ fn picture_states() {
             };
             let files = slint::VecModel::from(vec![photo.to_str().unwrap().into()]);
             ui.invoke_drop_files(slint::ModelRc::new(files), -1., -1.);
+            let start = std::time::Instant::now();
+            while ui.get_importing() {
+                assert!(start.elapsed().as_secs() < 30);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+                slint::platform::update_timers_and_animations();
+            }
             assert!(ui.get_error().is_empty() && ui.get_selection().picture);
             ui.invoke_edit(Field::Label, caption.into());
             shot("inserted");

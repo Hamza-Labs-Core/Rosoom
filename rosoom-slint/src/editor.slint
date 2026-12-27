@@ -1758,9 +1758,11 @@ export component EditorWindow inherits Window {
     public function open-dropped(path:string) { root.ask-open(path,false); }
     /// Nothing is in front of the drawing that a dropped file would change.
     public pure function takes-files() -> bool {
-        return !root.naming-page && !root.recent-open && !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && !recovered.open && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.data-open && !root.comments-open && !root.find-open && root.save-warning == "";
+        return !root.importing && !root.naming-page && !root.recent-open && !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && !recovered.open && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.data-open && !root.comments-open && !root.find-open && root.save-warning == "";
     }
     // Pictures to insert, by their files.
+    in property <bool> importing;
+    callback cancel-import();
     callback pick-picture();
     callback drop-files([string],length,length);
     public function insert-picture() {
@@ -3188,6 +3190,10 @@ export component EditorWindow inherits Window {
         window-keys := FocusScope {
             focus-on-click: false;
             capture-key-pressed(e) => {
+                if root.importing {
+                    if e.text == Key.Escape { root.cancel-import(); }
+                    return accept;
+                }
                 // No key changes the drawing while a shape is dragged onto it.
                 if root.carrying {
                     if e.text == Key.Escape { root.end-carry(); }
@@ -5998,6 +6004,25 @@ export component EditorWindow inherits Window {
                             Tool { ghost: true; label: root.rtl ? "إلغاء" : "Cancel"; clicked => { root.dialog-open = false; root.error = ""; root.focus-editor(); } }
                             Tool { primary: true; enabled: !root.update-installing; label: root.exporting ? (root.rtl ? "تصدير" : "Export") : (root.rtl ? "حفظ" : "Save"); clicked => { root.write-file(filename.text,root.exporting); } }
                         }
+                    }
+                }
+            }
+            if root.importing: Rectangle {
+                y: Tokens.titlebar-height;
+                width: parent.width;
+                height: parent.height - self.y;
+                background: #0003;
+                TouchArea { }
+                Rectangle {
+                    width: min(parent.width, 380px);
+                    height: 60px;
+                    background: #202630;
+                    border-radius: 6px;
+                    Text {
+                        color: white;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        text: root.rtl ? "جارٍ إدراج الصور… اضغط على Esc للإلغاء" : "Importing pictures… Press Esc to cancel";
                     }
                 }
             }

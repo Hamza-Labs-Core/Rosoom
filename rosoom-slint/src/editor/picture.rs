@@ -102,18 +102,6 @@ pub(super) fn paint(tree: &rosoom_core::usvg::Tree, w: u32, h: u32) -> Option<Ve
     Some(map.take_demultiplied())
 }
 
-/// One diagram with all of these pictures, each a little lower than the last.
-pub(super) fn drawing(photos: &[Photo]) -> Result<DiagramSession> {
-    let (first, rest) = photos.split_first().context("no picture")?;
-    let mut doc = first.document()?;
-    for (i, photo) in rest.iter().enumerate() {
-        let next = photo.document()?;
-        let by = STEP * (i + 1) as f32;
-        doc.paste_page(0, 0, &next.pages()[0], by, by)?;
-    }
-    Ok(doc)
-}
-
 /// Why a picture was not inserted, for the person who chose it.
 fn picture_error(error: &anyhow::Error, path: &Path, rtl: bool) -> String {
     // Isolate the name so its own direction cannot reorder the sentence.
@@ -145,8 +133,7 @@ fn picture_error(error: &anyhow::Error, path: &Path, rtl: bool) -> String {
 
 impl Editor {
     /// Put these pictures around a point, as one step to undo.
-    fn place_photos(&mut self, layer: usize, photos: &[Photo], at: Point) -> Result<()> {
-        let doc = drawing(photos)?;
+    fn place_photos(&mut self, layer: usize, doc: &DiagramSession, at: Point) -> Result<()> {
         let source = &doc.pages()[0];
         let ids: Vec<_> = source.nodes.iter().map(|n| n.id).collect();
         let (x, y) = source
@@ -414,29 +401,160 @@ impl Editor {
     }
 }
 
-/// Insert the pictures in these files around a point of the page.
-fn insert_files(ui: &EditorWindow, state: &RefCell<Editor>, files: &[PathBuf], at: Point) {
-    let rtl = ui.get_rtl();
-    let mut photos = Vec::new();
+type Prepared = (Result<DiagramSession>, Option<String>);
+
+fn prepare(files: Vec<PathBuf>, rtl: bool, cancel: &AtomicBool) -> Prepared {
+    let _span = tracing::info_span!("picture_import", count = files.len()).entered();
+    if files.is_empty() {
+        return (clipboard::bitmap(), None);
+    }
+    let mut batch: Option<DiagramSession> = None;
+    let mut count = 0;
     let mut failed = None;
     for path in files {
-        match read_picture(path) {
-            Ok(photo) => photos.push(photo),
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        match read_picture(&path) {
+            Ok(photo) => {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let next = match photo.document() {
+                    Ok(next) => next,
+                    Err(error) => return (Err(error), None),
+                };
+                if let Some(doc) = &mut batch {
+                    let by = STEP * count as f32;
+                    if let Err(error) = doc.paste_page(0, 0, &next.pages()[0], by, by) {
+                        return (Err(error), None);
+                    }
+                } else {
+                    batch = Some(next);
+                }
+                count += 1;
+            }
             Err(error) => {
-                tracing::warn!(error = format!("{error:#}"), "could not read a picture");
-                failed.get_or_insert_with(|| picture_error(&error, path, rtl));
+                tracing::warn!(%error,"picture refused");
+                failed.get_or_insert_with(|| picture_error(&error, &path, rtl));
             }
         }
     }
+    if cancel.load(Ordering::Relaxed) {
+        return (Err(anyhow::anyhow!("cancelled")), None);
+    }
+    tracing::debug!(count, refused = failed.is_some(), "picture batch prepared");
+    (batch.context("no picture"), failed)
+}
+
+pub(super) fn start(
+    ui: &EditorWindow,
+    state: &Rc<RefCell<Editor>>,
+    installing: &Arc<AtomicBool>,
+    files: Vec<PathBuf>,
+    at: Option<Point>,
+) {
+    let rtl = ui.get_rtl();
+    let page = state.borrow().page;
+    let revision = state.borrow().session.revision();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let stop = cancel.clone();
+    let worker = std::thread::Builder::new()
+        .name("picture-import".into())
+        .spawn(move || {
+            let result = prepare(files, rtl, &stop);
+            if !stop.load(Ordering::Relaxed) {
+                let _ = tx.send(result);
+            }
+        });
+    if let Err(error) = worker {
+        tracing::warn!(%error,"picture worker unavailable");
+        ui.set_error(
+            if rtl {
+                "تعذّر إدراج الصور."
+            } else {
+                "Could not import pictures."
+            }
+            .into(),
+        );
+        return;
+    }
+    ui.set_error(Default::default());
+    ui.set_importing(true);
+    ui.invoke_focus_editor();
+    let weak = ui.as_weak();
+    let stop = cancel.clone();
+    let timer = Rc::new(slint::Timer::default());
+    let active = timer.clone();
+    ui.on_cancel_import(move || {
+        active.stop();
+        stop.store(true, Ordering::Relaxed);
+        if let Some(w) = weak.upgrade() {
+            w.set_importing(false);
+        }
+        tracing::debug!("picture import cancelled");
+    });
+    let weak = ui.as_weak();
+    let editor = Rc::downgrade(state);
+    let guard = installing.clone();
+    let tick = Rc::downgrade(&timer);
+    timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_millis(16),
+        move || {
+            let Some(tick) = tick.upgrade() else {
+                return;
+            };
+            if cancel.load(Ordering::Relaxed) || weak.upgrade().is_none() {
+                cancel.store(true, Ordering::Relaxed);
+                tick.stop();
+                return;
+            }
+            let ready = match rx.try_recv() {
+                Ok(done) => done,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(error) => (Err(error.into()), None),
+            };
+            tick.stop();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            w.set_importing(false);
+            if let Some(state) = editor.upgrade()
+                && !is_frozen(&guard, &w)
+                && !w.get_confirm_close()
+                && state.borrow().page == page
+                && state.borrow().session.revision() == revision
+            {
+                commit(&w, &state, ready, at);
+            }
+        },
+    );
+}
+
+fn commit(
+    ui: &EditorWindow,
+    state: &RefCell<Editor>,
+    (doc, mut failed): Prepared,
+    at: Option<Point>,
+) {
+    let rtl = ui.get_rtl();
     let mut s = state.borrow_mut();
     let s = &mut *s;
     ui.set_error(Default::default());
-    if !photos.is_empty() {
+    if doc.is_ok() || failed.is_none() {
         let layer = ui.get_layer() as usize;
         let before = (s.session.clone(), s.cursor.clone());
-        let placed = s
-            .flush()
-            .and_then(|()| s.place_photos(layer, &photos, at))
+        let placed = doc
+            .and_then(|doc| {
+                s.flush()?;
+                if let Some(at) = at {
+                    s.place_photos(layer, &doc, at)
+                } else {
+                    s.paste_document(ui, &doc)
+                }
+            })
             .and_then(|()| s.sync(ui));
         if let Err(error) = placed {
             tracing::warn!(error = format!("{error:#}"), "could not insert a picture");
@@ -512,7 +630,7 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
             && !w.get_view_only()
         {
             let at = w.invoke_view_centre();
-            insert_files(&w, &editor, &files, (at.x, at.y));
+            start(&w, &editor, &frozen, files, Some((at.x, at.y)));
         }
     });
     let weak = ui.as_weak();
@@ -526,7 +644,7 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
         let pictures: Vec<_> = files.iter().filter(|f| is_picture(f)).cloned().collect();
         if !w.get_view_only() && !pictures.is_empty() {
             let at = w.invoke_page_place(x, y);
-            insert_files(&w, &editor, &pictures, (at.x, at.y));
+            start(&w, &editor, &frozen, pictures, Some((at.x, at.y)));
             w.invoke_focus_editor();
         } else if let Some(file) = files
             .iter()

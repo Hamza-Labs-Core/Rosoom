@@ -6,6 +6,7 @@ mod crop;
 pub mod edit;
 mod effects;
 mod embedded;
+pub use embedded::ScreenPhoto;
 mod figures;
 mod formats;
 pub mod hatch;
@@ -159,6 +160,7 @@ pub type Color = [u8; 4];
 pub const INK: Color = [35, 57, 82, 255];
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fill {
+    Photo(Arc<ScreenPhoto>),
     Solid(Color),
     Radial {
         center: (f32, f32),

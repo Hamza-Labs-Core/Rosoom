@@ -13,6 +13,7 @@ pub(crate) enum Content {
         width: u32,
         height: u32,
         rgba: Arc<[u8]>,
+        screen: Arc<ScreenPhoto>,
         original: Arc<[u8]>,
         mime: &'static str,
         ratio: f32,
@@ -65,6 +66,7 @@ pub(crate) struct Budget {
     pixels: u64,
     decoded: u64,
     count: usize,
+    logo: bool,
 }
 pub(crate) fn source(raw: &str) -> Option<(&str, &str)> {
     let s = raw
@@ -173,6 +175,12 @@ impl Default for Budget {
     }
 }
 impl Budget {
+    pub(crate) fn for_logo() -> Self {
+        Self {
+            logo: true,
+            ..Self::default()
+        }
+    }
     pub fn of(most: usize) -> Self {
         Self {
             most,
@@ -180,6 +188,7 @@ impl Budget {
             pixels: 0,
             decoded: 0,
             count: 0,
+            logo: false,
         }
     }
     /// The file is a recovery copy. It has the pictures that the window had,
@@ -257,30 +266,57 @@ impl Budget {
         let width = ((w as f32 * scale).floor() as u32).max(1);
         let height = ((h as f32 * scale).floor() as u32).max(1);
         self.pixels += u64::from(width) * u64::from(height);
-        let reduced = if scale < 1. {
-            let mut out = tiny_skia::Pixmap::new(width, height).context(LIMIT)?;
-            let paint = tiny_skia::PixmapPaint {
-                quality: tiny_skia::FilterQuality::Bilinear,
-                ..Default::default()
-            };
-            out.draw_pixmap(
-                0,
-                0,
-                original.as_ref(),
-                &paint,
-                tiny_skia::Transform::from_scale(width as f32 / w as f32, height as f32 / h as f32),
-                None,
-            );
-            out
+        // Retain the colour for dark mode without decoding on the UI thread.
+        let mut sum = [0u64; 4];
+        let mut count = 0;
+        for pixel in original
+            .data()
+            .chunks_exact(4)
+            .step_by(((w * h) as usize / 1024).max(1))
+        {
+            for (total, component) in sum.iter_mut().zip(pixel) {
+                *total += u64::from(*component);
+            }
+            count += 1;
+        }
+        let [r, g, b, a] = sum;
+        let channel = |v: u64| ((v * 255 + a / 2) / a) as u8;
+        let average = (a > 0).then(|| {
+            [
+                channel(r),
+                channel(g),
+                channel(b),
+                ((a + count / 2) / count) as u8,
+            ]
+        });
+        let rgba: Arc<[u8]> = if self.logo {
+            shrink(original, width, height)?
         } else {
-            original
+            Arc::from([])
+        };
+        let bytes: Arc<[u8]> = bytes.into();
+        let screen = ScreenPhoto {
+            identity: Arc::new(()),
+            source_pixels: (w * h) as usize,
+            average,
+            bytes: bytes.clone(),
+            width,
+            height,
+            mime: match mime {
+                "data:image/png" => "data:image/png",
+                "data:image/gif" => "data:image/gif",
+                "data:image/webp" => "data:image/webp",
+                "data:image/bmp" => "data:image/bmp",
+                _ => "data:image/jpeg",
+            },
         };
         Ok(Content::Raster {
             width,
             height,
-            rgba: reduced.take().into(),
+            rgba,
+            screen: Arc::new(screen),
             ratio: w as f32 / h as f32,
-            original: bytes.into(),
+            original: bytes,
             mime: match mime {
                 "data:image/png" => "image/png",
                 "data:image/gif" => "image/gif",
@@ -553,6 +589,7 @@ impl Picture {
                 width,
                 height,
                 rgba,
+                screen,
                 ..
             } => {
                 if let Some(rect) = tiny_skia::Rect::from_xywh(b.x, b.y, b.w, b.h) {
@@ -561,11 +598,15 @@ impl Picture {
                         rule: crate::FillRule::Winding,
                         path: tiny_skia::PathBuilder::from_rect(rect),
                         stroke: None,
-                        fill: Some(crate::Fill::Image {
-                            width: *width,
-                            height: *height,
-                            rgba: rgba.clone(),
-                            repeat: false,
+                        fill: Some(if rgba.is_empty() {
+                            crate::Fill::Photo(screen.clone())
+                        } else {
+                            crate::Fill::Image {
+                                width: *width,
+                                height: *height,
+                                rgba: rgba.clone(),
+                                repeat: false,
+                            }
                         }),
                     }));
                 }
@@ -595,6 +636,132 @@ impl Picture {
                 }));
             }
         }
+    }
+}
+
+fn shrink(original: tiny_skia::Pixmap, width: u32, height: u32) -> Result<Arc<[u8]>> {
+    let (w, h) = (original.width(), original.height());
+    let reduced = if (width, height) != (w, h) {
+        let mut out = tiny_skia::Pixmap::new(width, height).context(LIMIT)?;
+        let paint = tiny_skia::PixmapPaint {
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..Default::default()
+        };
+        out.draw_pixmap(
+            0,
+            0,
+            original.as_ref(),
+            &paint,
+            tiny_skia::Transform::from_scale(width as f32 / w as f32, height as f32 / h as f32),
+            None,
+        );
+        out
+    } else {
+        original
+    };
+
+    Ok(reduced.take().into())
+}
+
+/// Scenes and undo snapshots retain only encoded data. Renderers borrow the
+/// display pixels for a single paint so that eviction actually releases them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScreenPhoto {
+    bytes: Arc<[u8]>,
+    identity: Arc<()>,
+    source_pixels: usize,
+    average: Option<crate::Color>,
+    mime: &'static str,
+    width: u32,
+    height: u32,
+}
+
+type Pixels = (Arc<[u8]>, u32, u32);
+struct PhotoCache {
+    entries: std::collections::VecDeque<(std::sync::Weak<()>, Pixels)>,
+    used: usize,
+    limit: usize,
+    #[cfg(test)]
+    peak: usize,
+}
+
+impl PhotoCache {
+    const fn new(pixels: usize) -> Self {
+        Self {
+            entries: std::collections::VecDeque::new(),
+            used: 0,
+            limit: pixels * 4,
+            #[cfg(test)]
+            peak: 0,
+        }
+    }
+    #[cfg(test)]
+    fn contains(&self, p: &ScreenPhoto) -> bool {
+        self.entries
+            .iter()
+            .any(|(key, _)| key.ptr_eq(&Arc::downgrade(&p.identity)))
+    }
+    fn show(&mut self, p: &ScreenPhoto) -> Result<&Pixels> {
+        let key = Arc::downgrade(&p.identity);
+        if let Some(i) = self.entries.iter().position(|(k, _)| k.ptr_eq(&key)) {
+            let hit = self.entries.remove(i).unwrap();
+            self.entries.push_back(hit);
+        } else {
+            // Only visible draws touch the queue. Under pressure, leave space for
+            // additional visible photos instead of rotating full-size buffers.
+            let mut w = p.width;
+            let mut h = p.height;
+            let desired = w as usize * h as usize * 4;
+            // Reserve the full source and one extra output for Vec to Arc.
+            // The cache lock serializes these transient allocations.
+            let room = self.limit.checked_sub(p.source_pixels * 4).context(LIMIT)?;
+            if self.used + 2 * desired > room {
+                let share = (room / (self.entries.len() + 2) / 4).max(1);
+                while (w * h) as usize > share {
+                    w = w.div_ceil(2);
+                    h = h.div_ceil(2);
+                }
+            }
+            let size = (w * h) as usize * 4;
+            while self.used + 2 * size > room || self.entries.len() >= 1024 {
+                let (_, old) = self.entries.pop_front().context(LIMIT)?;
+                self.used -= old.0.len();
+            }
+            let decoded = raster(p.mime, &p.bytes)?;
+            #[cfg(test)]
+            {
+                let live: usize = self.entries.iter().map(|(_, v)| v.0.len()).sum();
+                self.peak = self.peak.max(live + decoded.data().len() + 2 * size);
+            }
+            let pixels = shrink(decoded, w, h)?;
+            self.used += pixels.len();
+            self.entries.push_back((key, (pixels, w, h)));
+            #[cfg(test)]
+            {
+                self.peak = self
+                    .peak
+                    .max(self.entries.iter().map(|(_, v)| v.0.len()).sum());
+            }
+        }
+        Ok(&self.entries.back().unwrap().1)
+    }
+}
+
+impl ScreenPhoto {
+    pub fn average(&self) -> Option<crate::Color> {
+        self.average
+    }
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+    pub fn with_pixels<T>(&self, paint: impl FnOnce(&Arc<[u8]>, u32, u32) -> T) -> Result<T> {
+        static CACHE: std::sync::Mutex<PhotoCache> =
+            std::sync::Mutex::new(PhotoCache::new(SHOWN_PIXELS as usize));
+        let mut cache = CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (pixels, w, h) = cache.show(self)?;
+        Ok(paint(pixels, *w, *h))
     }
 }
 
@@ -683,5 +850,36 @@ mod tests {
         };
         assert_eq!(*width, 4096);
         assert_eq!(original.as_ref(), png);
+    }
+
+    #[test]
+    fn photos_share_a_bounded_lru() {
+        let mut cache = PhotoCache::new(5 * 64 * 64);
+        let png = tiny_skia::Pixmap::new(64, 64)
+            .unwrap()
+            .encode_png()
+            .unwrap();
+        let photos: Vec<_> = (0..12)
+            .map(|_| ScreenPhoto {
+                identity: Arc::new(()),
+                source_pixels: 64 * 64,
+                average: None,
+                bytes: png.clone().into(),
+                mime: "data:image/png",
+                width: 64,
+                height: 64,
+            })
+            .collect();
+        for i in [0, 1, 2, 0, 3, 4, 5, 6] {
+            cache.show(&photos[i]).unwrap();
+        }
+        assert!(cache.contains(&photos[0]));
+        assert!(!cache.contains(&photos[1]));
+        for p in &photos {
+            let (pixels, w, h) = cache.show(p).unwrap();
+            assert_eq!(pixels.len(), (w * h * 4) as usize);
+        }
+        assert!(cache.entries.back().unwrap().1.1 < 64);
+        assert!(cache.peak <= 5 * 64 * 64 * 4);
     }
 }

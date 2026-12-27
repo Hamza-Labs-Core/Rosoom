@@ -87,7 +87,7 @@ fn raster_box(xml: &str) -> rosoom_core::Box2 {
         .items
         .iter()
         .find_map(|v| match v {
-            Item::Shape(s) if matches!(s.fill, Some(rosoom_core::Fill::Image { .. })) => {
+            Item::Shape(s) if matches!(s.fill, Some(rosoom_core::Fill::Photo(_))) => {
                 Some(s.path.bounds())
             }
             _ => None,
@@ -252,7 +252,7 @@ fn picture_clipboard_survives_without_source_cells() -> anyhow::Result<()> {
                 .flat_map(|p| &p.items)
                 .filter(|i| match i {
                     Item::Placeholder { .. } | Item::Group { .. } => true,
-                    Item::Shape(s) => matches!(s.fill, Some(rosoom_core::Fill::Image { .. })),
+                    Item::Shape(s) => matches!(s.fill, Some(rosoom_core::Fill::Photo(_))),
                     _ => false,
                 })
                 .count();

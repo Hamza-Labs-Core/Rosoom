@@ -1666,6 +1666,35 @@ impl Painter<'_> {
                         paint.shader = shader;
                         gradient_cost(stops.len().min(detail), false)
                     }
+                    Fill::Photo(photo) => {
+                        if !place.is_some_and(|b| me.visible(b, 1.).is_some()) {
+                            return Ok(());
+                        }
+                        return photo.with_pixels(|pixels, w, h| {
+                            let img =
+                                sk::PixmapRef::from_bytes(pixels, w, h).context("invalid photo")?;
+                            let b = path.bounds();
+                            let t = Transform::from_row(
+                                b.width() / w as f32,
+                                0.,
+                                0.,
+                                b.height() / h as f32,
+                                b.x(),
+                                b.y(),
+                            );
+                            let photo_paint = Paint {
+                                shader: sk::Pattern::new(
+                                    img,
+                                    SpreadMode::Pad,
+                                    sk::FilterQuality::Bilinear,
+                                    me.alpha,
+                                    t,
+                                ),
+                                ..Default::default()
+                            };
+                            me.fill(path, &photo_paint, IMAGE, rule, draw_tr, mask)
+                        })?;
+                    }
                     Fill::Image {
                         width,
                         height,

@@ -1290,6 +1290,9 @@ fn cell_target(cell: Node, bounds: Box2, line: &[(f32, f32)]) -> crate::CellTarg
     }
 }
 
+#[cfg(test)]
+thread_local! {static TABLE_VISITS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+
 fn model(
     d: &mut Document,
     m: Node,
@@ -1392,8 +1395,13 @@ fn model(
             })
     };
     let mut table_ends: HashMap<&str, &str> = HashMap::new();
+    let mut children: HashMap<&str, Vec<Node>> = HashMap::new();
+    let mut ending: HashMap<&str, Vec<&str>> = HashMap::new();
     if cells.clone().any(|c| ruled(&c)) {
         for c in cells.clone().filter(|n| field(*n, "vertex") == Some("1")) {
+            if let Some(id) = field(c, "parent") {
+                children.entry(id).or_default().push(c);
+            }
             let mut holder = Some(c);
             for _ in 0..64 {
                 let Some(n) = holder else { break };
@@ -1403,6 +1411,9 @@ fn model(
                 holder = field(n, "parent").and_then(|id| parents.get(id)).copied();
             }
         }
+    }
+    for (table, last) in table_ends {
+        ending.entry(last).or_default().push(table);
     }
     let mut labels: HashMap<&str, Vec<Node>> = HashMap::new();
     for c in cells.clone().filter(|n| field(*n, "vertex") == Some("1")) {
@@ -1663,14 +1674,17 @@ fn model(
                 });
             }
         }
-        for (&table, _) in table_ends
-            .iter()
-            .filter(|(_, last)| cell_id(c) == Some(**last))
+        for &table in (!ending.is_empty())
+            .then(|| cell_id(c))
+            .flatten()
+            .and_then(|id| ending.get(id))
+            .into_iter()
+            .flatten()
         {
             let inside = |holder: &str| {
-                let held = cells.clone().filter(move |n| {
-                    field(*n, "vertex") == Some("1") && field(*n, "parent") == Some(holder)
-                });
+                let held = children.get(holder).into_iter().flatten().copied();
+                #[cfg(test)]
+                let held = held.inspect(|_| TABLE_VISITS.set(TABLE_VISITS.get() + 1));
                 let boxed =
                     held.filter_map(|n| cell_id(n).and_then(|id| Some((id, *boxes.get(id)?))));
                 boxed.collect::<Vec<_>>()
@@ -3355,6 +3369,40 @@ fn groups_accept_every_legacy_style_and_size() {
         }
     }
     assert!(checked >= 200);
+}
+
+#[test]
+fn hundreds_of_tables_visit_each_child_once() {
+    fn visits(n: usize) -> usize {
+        let mut xml =
+            String::from("<mxGraphModel><root><mxCell id='0'/><mxCell id='1' parent='0'/>");
+        for i in 0..n {
+            for (id, parent, style) in [
+                (
+                    format!("t{i}"),
+                    "1".into(),
+                    "shape=table;childLayout=tableLayout;rowLines=1;columnLines=1;",
+                ),
+                (format!("r{i}"), format!("t{i}"), "shape=tableRow;"),
+                (format!("a{i}"), format!("r{i}"), ""),
+                (format!("b{i}"), format!("r{i}"), ""),
+            ] {
+                xml.push_str(&format!("<mxCell id='{id}' parent='{parent}' style='{style}' vertex='1'><mxGeometry width='40' height='20' as='geometry'/></mxCell>"));
+            }
+        }
+        xml.push_str("</root></mxGraphModel>");
+        TABLE_VISITS.set(0);
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        load(
+            &mut Document::default(),
+            doc.root_element(),
+            &Default::default(),
+        )
+        .unwrap();
+        TABLE_VISITS.get()
+    }
+    assert_eq!(visits(200), 600);
+    assert_eq!(visits(400), 1200);
 }
 
 #[cfg(test)]

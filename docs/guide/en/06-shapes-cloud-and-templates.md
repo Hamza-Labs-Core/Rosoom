@@ -136,6 +136,8 @@ Choose **+** to copy an SVG or PNG into **My logos**. Use a distinct file name f
 
 Choose **Insert picture** in the library pane and pick one or more files, drag them from a folder onto the canvas, or paste a copied picture. Rosoom takes PNG, JPEG, GIF, WebP, BMP and SVG.
 
+While pictures load, press <kbd>Escape</kbd> to cancel the whole batch. After insertion, one undo removes the batch.
+
 - The picture is stored in the diagram, so the file can be moved or deleted afterwards.
 - A large photo is made smaller, to at most 2048 pixels on its longer side. The place and the camera written in a photo are left out.
 - Notes, names and scripts in the other kinds of picture are left out too.

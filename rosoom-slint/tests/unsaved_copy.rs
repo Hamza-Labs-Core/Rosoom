@@ -415,6 +415,13 @@ fn a_picture_that_is_being_cropped_is_so_in_the_regular_copy() {
         at.x,
         at.y,
     );
+    let start = std::time::Instant::now();
+    while ui.get_importing() {
+        assert!(start.elapsed().as_secs() < 30);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+        slint::platform::update_timers_and_animations();
+    }
     let saved = save_as(&ui, &dir, &folder.path());
     let whole = saved.pages()[0].nodes[0].bounds;
     assert!(ui.get_selection().picture, "{}", ui.get_error());

@@ -61,6 +61,17 @@ impl Hand {
         let files: Vec<SharedString> = files.iter().map(|f| f.to_str().unwrap().into()).collect();
         self.ui
             .invoke_drop_files(ModelRc::new(VecModel::from(files)), at.x, at.y);
+        self.finish_import();
+    }
+    fn finish_import(&self) {
+        let ui = &self.ui;
+        let start = std::time::Instant::now();
+        while ui.get_importing() {
+            assert!(start.elapsed().as_secs() < 30);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+            slint::platform::update_timers_and_animations();
+        }
     }
     fn hover(&self, x: f32, y: f32) {
         let position = self.at(x, y);
@@ -150,6 +161,7 @@ fn a_drop_beside_the_page_lands_in_the_middle() {
     let file = h.png("a.png", 40, 40);
     let files = ModelRc::new(VecModel::from(vec![file.to_str().unwrap().into()]));
     h.ui.invoke_drop_files(files, -1., -1.);
+    h.finish_import();
     let at = h.ui.invoke_view_centre();
     h.is_at(Box2::new(at.x - 20., at.y - 20., 40., 40.));
 }
@@ -456,4 +468,19 @@ fn opening_another_file_asks_about_a_crop_that_is_not_finished() {
         assert_eq!(h.ui.get_confirm_close(), changes);
         assert_eq!(picks.get(), i32::from(!changes));
     }
+}
+
+#[test]
+fn escape_discards_the_entire_pending_drop() {
+    let h = Hand::new();
+    let file = h.png("cancel.png", 300, 200);
+    let files = vec![SharedString::from(file.to_str().unwrap()); 3];
+    h.ui.invoke_drop_files(ModelRc::new(VecModel::from(files)), 100., 100.);
+    assert!(h.ui.get_importing());
+    h.key(Key::Escape);
+    assert!(!h.ui.get_importing());
+    h.drop(&[&file], 100., 100.);
+    assert_eq!(h.ui.get_nodes(), 1);
+    h.ui.invoke_command(Command::Undo);
+    assert_eq!(h.ui.get_nodes(), 0);
 }
