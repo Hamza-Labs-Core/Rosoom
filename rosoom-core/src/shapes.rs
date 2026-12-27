@@ -1279,13 +1279,15 @@ pub(crate) fn retain(raw: &str) -> Result<String> {
             continue;
         }
         if part.split_once('=').is_some_and(|(k, _)| {
+            // Keep the original factors when a canvas opacity multiplies them.
+            if matches!(k, "fillOpacity" | "strokeOpacity") {
+                return !raw.contains("opacity=");
+            }
             matches!(
                 k,
                 "fillColor"
-                    | "fillOpacity"
                     | "strokeColor"
                     | "strokeWidth"
-                    | "strokeOpacity"
                     | "fontColor"
                     | "fontSize"
                     | "textOpacity"

@@ -1169,7 +1169,18 @@ fn page_xml(
             style.push_str(&format!("absoluteArcSize=1;arcSize={};", radius * 2.));
         }
         let whole = whole_opacity(node);
-        let inherited = whole.is_some();
+        let keep_factors = whole.is_some_and(|raw| {
+            node.cloud_style.is_none()
+                && node.picture.is_none()
+                && crate::edit::matching_opacity(raw, node.fill, node.stroke)
+        });
+        let inherited = whole.is_some() && !keep_factors;
+        if inherited {
+            // Remove stale multipliers before emitting the effective alphas.
+            for key in ["fillOpacity", "strokeOpacity"] {
+                crate::edit::set_style(&mut style, key, None);
+            }
+        }
         // A color goes on being inherited until it is another one.
         let [fill_from, stroke_from, text_from] = {
             let keys = ["fillColor", "strokeColor", "fontColor"];
@@ -1190,7 +1201,7 @@ fn page_xml(
             let (h, a) = hex_rgba(fill);
             let h = if fill_from { "inherit" } else { &h };
             write!(style, "fillColor={h};")?;
-            if inherited || fill[3] < 255 {
+            if inherited || (!keep_factors && fill[3] < 255) {
                 style.push_str(&format!("fillOpacity={};", (a * 100.0).round() as u32));
             }
         } else if fill_from {
@@ -1218,7 +1229,7 @@ fn page_xml(
                 "spacing=6;"
             });
         }
-        if inherited || node.stroke[3] < 255 {
+        if inherited || (!keep_factors && node.stroke[3] < 255) {
             style.push_str(&format!("strokeOpacity={};", (sa * 100.0).round() as u32));
         }
         let (th, ta) = hex_rgba(node.text_color);
@@ -1325,7 +1336,7 @@ fn page_xml(
             style.push_str(&format!("fontFamily={};", node.font_family));
         }
         style.push_str(node.state.style());
-        if let Some(from) = whole {
+        if let Some(from) = whole.filter(|_| !keep_factors) {
             crate::edit::split_opacity(&mut style, from);
         }
         ensure!(
@@ -1431,6 +1442,9 @@ fn page_xml(
                 edge.stroke.width
             )
         };
+        let keep_factors = marks.contains("opacity=")
+            && edge.stroke.width > 0.
+            && crate::edit::matching_opacity(marks, None, edge.stroke.color);
         if let Some(extra) = edge.extra.as_deref() {
             let mut extra = std::borrow::Cow::Borrowed(extra);
             if extra.contains("=inherit") {
@@ -1441,6 +1455,11 @@ fn page_xml(
             // A name such as `blue;` would count more than a colour before it.
             let mut names = String::new();
             for part in extra.split(';').filter(|p| !p.is_empty()) {
+                if !keep_factors
+                    && (part.starts_with("opacity=") || part.starts_with("strokeOpacity="))
+                {
+                    continue;
+                }
                 let to = if part.contains('=') {
                     &mut edge_style
                 } else {
@@ -1643,7 +1662,7 @@ fn page_xml(
             );
             edge_style.push(';');
         }
-        if edge.stroke.color[3] < 255 {
+        if !keep_factors && edge.stroke.color[3] < 255 {
             let opacity = (sa * 100.0).round() as u32;
             if edge.stroke.width == 0. {
                 edge_style.push_str(&format!("textOpacity={opacity};"));

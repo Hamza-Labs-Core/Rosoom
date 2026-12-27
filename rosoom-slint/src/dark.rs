@@ -103,7 +103,7 @@ pub(crate) fn contrast(a: Color, b: Color) -> f32 {
 }
 
 /// What `top` looks like when painted over the opaque `under`.
-fn over(top: Color, under: Color) -> Color {
+pub(crate) fn over(top: Color, under: Color) -> Color {
     let a = f32::from(top[3]) / 255.;
     // Never below zero, so this rounds. `round` is much slower.
     let mix = |i: usize| (f32::from(top[i]) * a + f32::from(under[i]) * (1. - a) + 0.5) as u8;
@@ -115,7 +115,7 @@ fn over(top: Color, under: Color) -> Color {
 /// is one that is not drawn at all.
 fn readable_color(c: Color, under: Color, ratio: f32, ink: Color) -> Color {
     let seen = over(c, under);
-    if c[3] == 0 || contrast(seen, under) >= ratio {
+    if c[3] < 255 || contrast(seen, under) >= ratio {
         return c;
     }
     if neutral(c) && contrast(ink, under) >= ratio {
@@ -243,7 +243,7 @@ fn outline_faint_shapes(source: &DiagramPage, page: &mut DiagramPage, look: Dark
     // title or of the body.
     let faint_fill = |n: &DiagramNode, under: Color| {
         let faint = |c: &Color| contrast(over(*c, under), under) < LINE_RATIO;
-        if n.is_artwork() || line_of(n).is_some_and(|c| !faint(&c)) {
+        if n.is_artwork() || n.stroke[3] < 255 || line_of(n).is_some_and(|c| !faint(&c)) {
             return None;
         }
         n.fills().filter_map(|(_, c)| own(Some(c))).find(faint)
@@ -720,7 +720,7 @@ fn line_color(
         Seen::Page(under) => on(*under) >= LINE_RATIO,
         seen => c != look.ink || seen.color().is_none_or(|under| on(under) >= SHAPE_RATIO),
     });
-    if c[3] == 0 || is_fine {
+    if c[3] < 255 || is_fine {
         return c;
     }
     let grounds: Vec<(f32, f32, bool)> = grounds
@@ -1712,6 +1712,23 @@ mod tests {
                 .collect();
             let (white, dark) = ([255; 3], [look.panel[0], look.panel[1], look.panel[2]]);
             assert_eq!(rings, [[white, white], [white, dark], [dark, white]]);
+        }
+    }
+
+    #[test]
+    fn preview_keeps_deliberately_translucent_ink() {
+        for look in looks() {
+            let c = [0, 0, 0, 64];
+            assert_eq!(readable_color(c, look.paper, TEXT_RATIO, look.ink), c);
+            assert_eq!(
+                line_color(
+                    c,
+                    &[(Seen::Page(look.paper), 1.)],
+                    look,
+                    &mut HashMap::new()
+                ),
+                c
+            );
         }
     }
 

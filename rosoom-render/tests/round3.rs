@@ -493,6 +493,8 @@ fn gradients_and_sketch_are_visible_in_both_views() {
                 "{direction}"
             );
         }
+        let hidden = draw("fillOpacity=0;glass=1;sketch=1;fillStyle=hachure;", editor);
+        assert_eq!(hidden.pixel(50, 25), hidden.pixel(0, 0));
         let plain = draw("", editor);
         for style in [
             "glass=1;",
@@ -506,4 +508,47 @@ fn gradients_and_sketch_are_visible_in_both_views() {
             assert!(pix.data() == draw(style, editor).data());
         }
     }
+}
+
+#[test]
+fn paint_alpha_reaches_screen_png_svg_and_pdf() {
+    use std::io::Read;
+    let input = r##"<mxGraphModel pageWidth="100" pageHeight="100"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="s" vertex="1" parent="1" style="fillColor=#ff0000;gradientColor=#ff0000;opacity=50;fillOpacity=50;strokeColor=none;"><mxGeometry x="10" y="10" width="80" height="80" as="geometry"/></mxCell></root></mxGraphModel>"##;
+    let drawing = edit::DiagramSession::from_drawio(input.as_bytes()).unwrap();
+    let p = &drawing.pages()[0];
+    let screen = render(
+        &drawing.to_document().unwrap().pages[0],
+        100,
+        100,
+        &LocalText,
+    )
+    .unwrap();
+    let centre = screen.pixel(50, 50).unwrap();
+    assert_eq!(centre.red(), 255);
+    assert!(centre.green().abs_diff(191) <= 1);
+    let png = picture_png(
+        p,
+        Default::default(),
+        p.picture_bounds(),
+        (100, 100),
+        &LocalText,
+    )
+    .unwrap();
+    let decoded = sk::Pixmap::decode_png(&png).unwrap();
+    assert!(decoded.pixel(50, 50).unwrap().alpha().abs_diff(64) <= 1);
+    let svg = write::write_svg(&drawing, 0).unwrap();
+    assert_eq!(svg.matches(r#"stop-opacity="0.251""#).count(), 2);
+    let pdf = export_pdf(p, Default::default(), &LocalText).unwrap();
+    let start = pdf.windows(7).position(|w| w == b"stream\n").unwrap() + 7;
+    let mut pixels = Vec::new();
+    flate2::read::ZlibDecoder::new(&pdf[start..])
+        .read_to_end(&mut pixels)
+        .unwrap();
+    assert!(
+        pixels
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .any(|&[r, g, b]| r == 255 && g.abs_diff(191) <= 1 && g == b)
+    );
 }

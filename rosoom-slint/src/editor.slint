@@ -10,7 +10,7 @@ import {
     MaktabSettings, SettingsWindow, PageView, PageSample,
     MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit, Tooltip, SettingsSwitch, CaretKeys, Field as TextField,
 } from "@maktab-kit/kit.slint";
-import { AboutSlint, Button, CheckBox, ComboBox, Palette, Slider, TextEdit } from "std-widgets.slint";
+import { AboutSlint, Button, CheckBox, ComboBox, Palette, Slider, TextEdit, LineEdit } from "std-widgets.slint";
 import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, DataField, Preset, DragSource, DragStep, HeadButton, PickButton, BrushButton, TextOps, ListEdit, Part } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
@@ -56,7 +56,19 @@ export struct LineView { commands: string, box: BoxView }
 // beside and above it.
 export struct FoldView { left: float, top: float, size: float, beside: float, above: float, name: string, opens: bool }
 export struct LayerView { name:string, hidden:bool, locked:bool, included:bool }
+export struct ColourSample {
+    valid: bool, hex: string, paint: color, r: int, g: int, b: int,
+}
+export global ColourTools {
+    pure callback parse(string) -> ColourSample;
+    pure callback hex(color) -> string;
+    pure callback ratio(color,color,color,color,int,float,float) -> float;
+    in property <[string]> recent;
+}
+
 export struct Selection {
+    canvas-percent: float, fill-percent: float, stroke-percent: float, label-percent: float,
+    gradient-end: string, paper: color,
     // Which label of which shape or connector it is, and on which page.
     subject:string,
     multiple:bool, has-group:bool, can-group:bool, mixed-width:bool, mixed-height:bool, mixed-angle:bool,
@@ -150,7 +162,125 @@ component ShapeSlider inherits VerticalLayout {
     changed adjustment => { control.value = root.adjustment.current; }
 }
 
+component PaintPercent inherits VerticalLayout {
+    in property <string> title;
+    in property <float> percent;
+    callback apply(int);
+    Caption { text: root.title + " " + round(level.value) + "%"; }
+    level := Slider {
+        accessible-label: root.title;
+        maximum: 100; step: 1;
+        value: root.percent;
+        released(v) => { if v != root.percent { root.apply(round(v)); } }
+    }
+    changed percent => { level.value = root.percent; }
+}
+
+component CustomPaint inherits VerticalLayout {
+    in property <Selection> item;
+    callback apply(string,string);
+    spacing: 5px;
+    // The first two targets are shared by shapes and connectors.
+    private property <int> part: root.item.text-box ? 1 : target.current-index;
+    private property <string> key-name: ["strokeColor","fontColor","fillColor","gradientColor"][root.part];
+    private property <string> name: root.item.text-box ? (Tokens.rtl ? "النص" : "Text") : target.current-value;
+    private property <string> initial: root.part == 3 ? (root.item.gradient-end == "" ? "#93C5FD" : root.item.gradient-end) :
+        ColourTools.hex(root.part == 0 ? root.item.stroke : root.part == 1 ? root.item.ink : root.item.fill);
+    private property <ColourSample> sample: ColourTools.parse(code.text);
+    private property <float> ratio: ColourTools.ratio(root.item.ink,root.item.fill,root.item.paper,
+        root.sample.paint,root.part,root.item.label-percent,root.item.canvas-percent * root.item.fill-percent / 100);
+    changed initial => { code.text = root.initial; }
+    changed part => { code.text = root.initial; }
+    function commit-colour() {
+        if root.sample.valid {
+            root.apply(root.key-name + "=" + root.sample.hex + ";",root.name + " " + root.sample.hex);
+        }
+    }
+    target := ComboBox {
+        visible: !root.item.text-box;
+        height: self.visible ? 32px : 0px;
+        accessible-label: Tokens.rtl ? "موضع اللون" : "Colour target";
+        model: root.item.edge ? (Tokens.rtl ? ["الخط","النص"] : ["Line","Text"])
+            : (Tokens.rtl ? ["الحدود","النص","التعبئة","نهاية التدرّج"] : ["Stroke","Text","Fill","Gradient end"]);
+        current-index: root.item.edge ? 0 : 2;
+    }
+    Rectangle {
+        height: 32px;
+        Rectangle {
+            x: Tokens.rtl ? parent.width - self.width : 0px;
+            width: 32px; height: 32px; border-radius: 5px;
+            border-color: Tokens.border-control; border-width: 1px;
+            background: root.sample.valid ? root.sample.paint : transparent;
+        }
+        code := LineEdit {
+            x: Tokens.rtl ? 0px : 40px; width: parent.width - 40px;
+            text: root.initial;
+            accessible-label: Tokens.rtl ? "رمز اللون أو قيم الأحمر والأخضر والأزرق" : "Hex or RGB colour";
+            accepted(value) => { root.commit-colour(); }
+        }
+    }
+    for channel[i] in (Tokens.rtl ? ["أحمر","أخضر","أزرق"] : ["Red","Green","Blue"]): Rectangle {
+        height: 28px;
+        property <int> amount: [root.sample.r,root.sample.g,root.sample.b][i];
+        changed amount => { adjust.value = self.amount; }
+        Caption {
+            x: Tokens.rtl ? parent.width - self.width : 0px; width: 76px;
+            height: parent.height;
+            text: channel + " " + parent.amount;
+        }
+        adjust := Slider {
+            x: Tokens.rtl ? 0px : 78px; width: parent.width - 78px;
+            accessible-label: channel; maximum: 255; step: 1;
+            value: parent.amount;
+            changed(v) => {
+                code.text = ColourTools.hex(rgb(i == 0 ? round(v) : root.sample.r,
+                    i == 1 ? round(v) : root.sample.g, i == 2 ? round(v) : root.sample.b));
+            }
+        }
+    }
+    Text {
+        wrap: word-wrap; color: Tokens.ink-body; font-size: 12px;
+        horizontal-alignment: Tokens.rtl ? right : left;
+        accessible-role: text; accessible-live-region: AccessibleLiveness.polite; accessible-label: self.text;
+        text: !root.sample.valid ? (Tokens.rtl ? "أدخل ‎#RRGGBB أو ثلاث قيم من 0 إلى 255 مفصولة بفواصل." : "Enter #RRGGBB or three comma-separated values from 0 to 255.")
+            : root.sample.hex + (root.part == 0 ? "" : " · WCAG " + floor(root.ratio * 100) / 100 + ":1 " +
+                (root.ratio >= 4.5 ? "AA" : Tokens.rtl ? "تباين ضعيف" : "Low contrast"));
+    }
+    Tool {
+        label: Tokens.rtl ? "تطبيق اللون" : "Apply colour"; primary: true;
+        enabled: root.sample.valid; clicked => { root.commit-colour(); }
+    }
+    if ColourTools.recent.length > 0: VerticalLayout {
+        spacing: 3px;
+        Caption { text: Tokens.rtl ? "الألوان الأخيرة" : "Recent colours"; }
+        for recent-code in ColourTools.recent: Tool {
+            label: recent-code; quiet: true; ghost: true;
+            clicked => { code.text = recent-code; }
+            Rectangle {
+                x: Tokens.rtl ? parent.width - 24px : 6px; y: 6px;
+                width: 18px; height: 18px; border-radius: 3px;
+                background: ColourTools.parse(recent-code).paint;
+            }
+        }
+    }
+    if !root.item.text-box: PaintPercent {
+        title: Tokens.rtl ? "عتامة الرسم" : "Canvas opacity";
+        percent: root.item.canvas-percent;
+        apply(v) => { root.apply("opacity=" + v + ";",self.title + " " + v + "%"); }
+    }
+    PaintPercent {
+        title: root.name + (Tokens.rtl ? " · العتامة" : " opacity");
+        percent: root.part == 0 ? root.item.stroke-percent : root.part == 1 ? root.item.label-percent : root.item.fill-percent;
+        apply(v) => {
+            root.apply((root.part == 0 ? "strokeOpacity=" : root.part == 1 ? "textOpacity=" : "fillOpacity=") + v + ";",self.title + " " + v + "%");
+        }
+    }
+}
+
 component Inspector inherits Rectangle {
+    private property <bool> custom-open;
+    private property <string> paint-subject: root.item.subject;
+    changed paint-subject => { root.custom-open = false; }
     callback visual-style(string,string);
     in property <string> visual-notice;
     in property <[ShapeAdjustment]> adjustments;
@@ -691,6 +821,14 @@ component Inspector inherits Rectangle {
                         clicked => { root.command(kind); }
                     }
                 }
+                if root.item.can-edit-style && !root.frozen: Tool {
+                    label: Tokens.rtl ? "اللون والعتامة" : "Colour and opacity"; ghost: true;
+                    active: root.custom-open; clicked => { root.custom-open = !root.custom-open; }
+                }
+                if root.custom-open && root.item.can-edit-style && !root.frozen: CustomPaint {
+                    item: root.item;
+                    apply(p,n) => { root.visual-style(p,n); }
+                }
                 VerticalLayout {
                     visible: root.item.can-edit-style && !root.item.text-box;
                     accessible-role: groupbox;
@@ -819,8 +957,8 @@ component Inspector inherits Rectangle {
                             }
                         }
                     }
-                    Text { text: root.visual-notice; color: Tokens.ink-body; wrap: word-wrap; accessible-role: text; accessible-label: self.text; accessible-live-region: AccessibleLiveness.polite; }
                 }
+                Text { text: root.visual-notice; color: Tokens.ink-body; wrap: word-wrap; accessible-role: text; accessible-label: self.text; accessible-live-region: AccessibleLiveness.polite; }
             }
         }
     }
@@ -1359,7 +1497,12 @@ export component EditorWindow inherits Window {
     in-out property <string> style-text;
     in-out property <string> style-problem;
     callback visual-style(string,string);
-    in property <string> visual-notice;
+    in-out property <string> visual-notice;
+    changed visual-notice => { if root.visual-notice != "" { paint-expiry.restart(); } }
+    paint-expiry := Timer {
+        running: false; interval: 4s;
+        triggered => { root.visual-notice = ""; self.stop(); }
+    }
     callback apply-style(string) -> bool;
     function close-style() {
         root.style-open = false;

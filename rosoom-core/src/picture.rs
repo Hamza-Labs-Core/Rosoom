@@ -45,17 +45,14 @@ pub(crate) fn contrast(ink: Color, paper: Color) -> f64 {
     a.max(b) / a.min(b)
 }
 
-fn legible(mut c: Color, papers: [Color; 2]) -> Color {
-    if c[3] == 0 || papers.iter().all(|&p| contrast(c, p) >= 3.) {
+fn legible(c: Color, papers: [Color; 2]) -> Color {
+    // A deliberately translucent stroke or label must keep its coverage.
+    if c[3] < 255 || papers.iter().all(|&p| contrast(c, p) >= 3.) {
         return c;
     }
     let [a, b] = papers.map(luminance);
     let low = 3. * (a.min(b) + 0.05) - 0.05;
     let high = (a.max(b) + 0.05) / 3. - 0.05;
-    c[3] = 255;
-    if papers.iter().all(|&p| contrast(c, p) >= 3.) {
-        return c;
-    }
     // In single-paper mode there is no interval between two backgrounds.
     // Pick the nearest accessible luminance on either side of that paper.
     let target = if low >= high {
@@ -176,7 +173,7 @@ fn crossings(
 }
 fn edge_ink(source: Color, papers: [Color; 2], surfaces: &[Color]) -> Color {
     let mut best = legible(source, papers);
-    if source[3] == 0 || surfaces.len() <= 2 {
+    if source[3] < 255 || surfaces.len() <= 2 {
         return best;
     }
     let score = |c| {

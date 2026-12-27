@@ -2385,3 +2385,74 @@ fn keyboard_attachment_and_reroute_report_the_result_in_both_languages() {
     h.0.invoke_command(Command::Reroute);
     assert!(h.0.get_route_status().contains("الموصلات"));
 }
+
+#[test]
+fn custom_colour_and_opacity_in_both_languages() {
+    use i_slint_backend_testing::ElementHandle;
+    use rosoom_slint::ColourTools;
+    for rtl in [false, true] {
+        let h = Hand::new();
+        h.0.window().set_size(LogicalSize::new(1360., 2600.));
+        h.0.set_rtl(rtl);
+        h.0.invoke_insert(0);
+        let tools = h.0.global::<ColourTools>();
+        let sample = tools.invoke_parse("17, 34, 51".into());
+        assert!(sample.valid);
+        assert_eq!(sample.hex.as_str(), "#112233");
+        assert!(!tools.invoke_parse("#11223300".into()).valid);
+        let button = if rtl {
+            "اللون والعتامة"
+        } else {
+            "Colour and opacity"
+        };
+        ElementHandle::find_by_accessible_label(&h.0, button)
+            .next()
+            .unwrap()
+            .invoke_accessible_default_action();
+        let apply = if rtl {
+            "تطبيق اللون"
+        } else {
+            "Apply colour"
+        };
+        assert!(
+            ElementHandle::find_by_accessible_label(&h.0, apply)
+                .next()
+                .is_some()
+        );
+        let original = h.0.get_selection().fill;
+        h.0.invoke_visual_style("fillColor=#112233;".into(), sample.hex.clone());
+        assert!(h.0.get_visual_notice().contains("#112233"));
+        assert_eq!(h.0.get_selection().fill, sample.paint);
+        assert_eq!(tools.get_recent().row_data(0), Some(sample.hex));
+        h.0.invoke_command(Command::Undo);
+        assert_eq!(h.0.get_selection().fill, original);
+        h.0.invoke_command(Command::Redo);
+        h.0.invoke_visual_style("fillOpacity=0;".into(), "0%".into());
+        assert_eq!(h.0.get_selection().fill.alpha(), 0);
+        h.0.invoke_command(Command::Undo);
+        assert_eq!(h.0.get_selection().fill, sample.paint);
+        h.0.invoke_command(Command::Lock);
+        assert_eq!(h.0.get_selection().locked, 1);
+        h.0.invoke_visual_style("fillColor=#ABCDEF;opacity=0;".into(), "blocked".into());
+        assert!(!h.0.get_visual_notice().contains("blocked"));
+        assert_eq!(h.saved().pages()[0].nodes[0].fill, Some([17, 34, 51, 255]));
+    }
+}
+
+#[test]
+fn connector_line_and_label_alpha_are_independent() {
+    let h = Hand::joined(Command::RouteAngled);
+    h.0.invoke_visual_style(
+        "strokeColor=#831743;opacity=50;strokeOpacity=40;textOpacity=70;fontColor=#102030;".into(),
+        "50%".into(),
+    );
+    assert!(h.0.get_visual_notice().contains("50%"));
+    assert_eq!(h.0.get_selection().stroke.alpha(), 51);
+    h.0.invoke_command(Command::Undo);
+    assert_eq!(h.0.get_selection().stroke.alpha(), 255);
+    h.0.invoke_command(Command::Redo);
+    let again = h.saved();
+    let edge = &again.pages()[0].edges[0];
+    assert_eq!(edge.stroke.color, [131, 23, 67, 51]);
+    assert_eq!(edge.label_color, Some([16, 32, 48, 179]));
+}

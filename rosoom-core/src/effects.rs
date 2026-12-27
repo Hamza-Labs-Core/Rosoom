@@ -127,6 +127,19 @@ pub(crate) fn finish(mut s: Shape, raw: &str, b: Box2) -> impl Iterator<Item = S
         fill: Some(fill),
         stroke: None,
     };
+    // Decoration shares the paint underneath it, including transparent stops.
+    let tint = |alpha: u8| {
+        let coverage = match &s.fill {
+            Some(Fill::Solid(c)) => c[3],
+            Some(Fill::Linear { stops, .. }) => stops.first().map_or(255, |(_, c)| c[3]),
+            _ => 255,
+        };
+        if coverage == 255 {
+            alpha
+        } else {
+            ((u16::from(alpha) * u16::from(coverage) + 127) / 255) as u8
+        }
+    };
     let hatch = (s.fill.is_some()
         && said(raw, "sketch") == Some("1")
         && said(raw, "fillStyle") == Some("hachure"))
@@ -141,7 +154,7 @@ pub(crate) fn finish(mut s: Shape, raw: &str, b: Box2) -> impl Iterator<Item = S
             }
         }
         overlay(Fill::Hatch {
-            foreground: [0, 0, 0, 64],
+            foreground: [0, 0, 0, tint(64)],
             background: [0; 4],
             tile,
         })
@@ -151,8 +164,8 @@ pub(crate) fn finish(mut s: Shape, raw: &str, b: Box2) -> impl Iterator<Item = S
             start: (b.x, b.y),
             end: (b.x, b.y + b.h),
             stops: vec![
-                (0., [255, 255, 255, 150]),
-                (0.44, [255, 255, 255, 55]),
+                (0., [255, 255, 255, tint(150)]),
+                (0.44, [255, 255, 255, tint(55)]),
                 (0.45, [255, 255, 255, 0]),
             ],
         })

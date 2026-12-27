@@ -6,6 +6,83 @@ use rosoom_core::edit::{BadStyle, Cell, CellStyle, RouteKind, Unworn, Worn};
 use std::io::Read;
 use std::time::{Duration, SystemTime};
 
+/// Accept exactly six hexadecimal digits or three decimal bytes.
+fn parse_rgb(input: &str) -> Option<Color> {
+    let text = input.trim();
+    let [r, g, b] = if let Some(hex) = text.strip_prefix('#') {
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+        [r, g, b]
+    } else {
+        let mut channels = text.split(',').map(str::trim);
+        let mut next = || {
+            let part = channels.next()?;
+            if part.len() > 3 || !part.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            part.parse::<u8>().ok()
+        };
+        let rgb = [next()?, next()?, next()?];
+        if channels.next().is_some() {
+            return None;
+        }
+        rgb
+    };
+    Some([r, g, b, 255])
+}
+
+pub(super) fn wire_colours(ui: &EditorWindow) {
+    let tools = ui.global::<ColourTools>();
+    tools.on_parse(|input| {
+        let Some(c @ [r, g, b, _]) = parse_rgb(&input) else {
+            return ColourSample::default();
+        };
+        ColourSample {
+            valid: true,
+            paint: color(c),
+            hex: outline(c),
+            r: r.into(),
+            g: g.into(),
+            b: b.into(),
+        }
+    });
+    tools.on_hex(|c| outline(rgba(c)));
+    tools.on_ratio(
+        |ink, fill, paper, sample, part, label_percent, fill_percent| {
+            let mut ink = rgba(ink);
+            let mut fill = rgba(fill);
+            let preview = |pct: f32| {
+                let mut c = rgba(sample);
+                c[3] = (pct / 100. * 255.).round() as u8;
+                c
+            };
+            match part {
+                1 => ink = preview(label_percent),
+                2 | 3 => fill = preview(fill_percent),
+                _ => {}
+            }
+            let under = dark::over(fill, rgba(paper));
+            dark::contrast(dark::over(ink, under), under)
+        },
+    );
+}
+
+pub(super) fn remember_colour(ui: &EditorWindow, patch: &str) {
+    let Some(("strokeColor" | "fillColor" | "fontColor" | "gradientColor", value)) =
+        patch.trim_end_matches(';').split_once('=')
+    else {
+        return;
+    };
+    let Some(c) = parse_rgb(value) else { return };
+    let tools = ui.global::<ColourTools>();
+    let recent = tools.get_recent();
+    let hex = outline(c);
+    let rest = recent.iter().filter(|s| *s != hex).take(3);
+    tools.set_recent(model(std::iter::once(hex.clone()).chain(rest)));
+}
+
 /// The name of the file for the other windows, each of which is a process.
 const SHELF: &str = "copied-style.txt";
 /// A style is never longer.
@@ -196,11 +273,22 @@ impl Editor {
             && let Some(cell) = self.style_source()
         {
             let value = |key: &str| self.active().effect(cell, key);
+            [
+                s.canvas_percent,
+                s.fill_percent,
+                s.stroke_percent,
+                s.label_percent,
+            ] = self.active().paint_opacities(cell);
+            s.paper = color(self.active().background_color().unwrap_or([255; 4]));
+            let gradient = value("gradientColor");
+            if let Some(end) = gradient.and_then(parse_rgb) {
+                s.gradient_end = outline(end);
+            }
             s.shaded = value("shadow") == Some("1");
             s.glossy = value("glass") == Some("1");
             s.drawn = value("sketch") == Some("1");
             s.hatched = value("fillStyle") == Some("hachure");
-            s.gradient = value("gradientColor").is_some_and(|v| v != "none");
+            s.gradient = gradient.is_some_and(|v| v != "none");
             if !s.edge {
                 s.rounded = value("rounded") == Some("1");
             }
@@ -451,6 +539,27 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_colour_input() {
+        for v in ["#09aBff", " 9, 171, 255 "] {
+            assert_eq!(parse_rgb(v), Some([9, 171, 255, 255]));
+        }
+        for v in [
+            "",
+            "#abc",
+            "#ffffff00",
+            "#⚫⚫",
+            "#12345g",
+            "0,0",
+            "0,0,256",
+            "0,0,-1",
+            "0,0,0,1",
+            "#000000;opacity=0",
+        ] {
+            assert_eq!(parse_rgb(v), None, "{v}");
+        }
+    }
 
     fn styles() -> [CellStyle; 2] {
         let mut s = DiagramSession::new_blank(400., 300.).unwrap();

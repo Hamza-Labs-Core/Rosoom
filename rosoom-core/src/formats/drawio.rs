@@ -2514,6 +2514,8 @@ fn spare_style(raw: &str) -> Option<std::sync::Arc<str>> {
     let spare = |part: &&str| match part.split_once('=') {
         Some(("shape", "link" | "flexArrow" | "connector")) => false,
         Some(("labelBackgroundColor", v)) => v != "none",
+        Some(("opacity", _)) => true,
+        Some(("strokeOpacity", _)) => raw.contains("opacity="),
         Some((k, _)) => {
             !READ.contains(&k)
                 && !matches!(
