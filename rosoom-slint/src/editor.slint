@@ -2787,7 +2787,7 @@ export component EditorWindow inherits Window {
         { id: 102, ar: "تحرير الملف المقفل", en: "Edit the locked file", keys: "" },
         { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S" },
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
-        { id: 1, ar: "تصدير نسخة (.drawio / .svg / .png)", en: "Export a copy (.drawio / .svg / .png)", keys: "" },
+        { id: 1, ar: "تصدير نسخة (.drawio / .vsdx / .svg / .png)", en: "Export a copy (.drawio / .vsdx / .svg / .png)", keys: "" },
         { id: 200, ar: "طباعة أو حفظ بصيغة PDF…", en: "Print or save as PDF…", keys: "Ctrl+P" },
         { id: 2, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
         { id: 3, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
@@ -5871,7 +5871,7 @@ export component EditorWindow inherits Window {
                     background: Tokens.popover; border-color: Tokens.border-control; border-width: 1px; border-radius: 10px;
                     VerticalLayout {
                         padding: 16px; spacing: 10px;
-                        Caption { text: root.exporting ? (root.rtl ? "تصدير نسخة" : "Export a copy") : (root.rtl ? "حفظ باسم · .drawio" : "Save as · .drawio"); }
+                        Caption { text: root.exporting ? (root.rtl ? "تصدير نسخة" : "Export a copy") : (root.rtl ? "حفظ باسم · .drawio / .vsdx" : "Save as · .drawio / .vsdx"); }
                         Rectangle {
                             height: 30px; border-radius: 6px; border-width: 1px; border-color: filename.has-focus ? Tokens.focus : Tokens.border-card; background: Look.field;
                             filename := TextField {
@@ -6034,6 +6034,18 @@ export component EditorWindow inherits Window {
     in property <bool> can-replace;
     in-out property <bool> copy-only;
     in-out property <string> save-warning;
+    private property <string> visio-target;
+    private property <bool> visio-export;
+    out property <bool> visio-approved;
+    public function ask-visio(path:string, exporting:bool, report:string) {
+        root.dialog-open=false;
+        root.visio-target=path;
+        root.visio-export=exporting;
+        root.copy-only=false;
+        root.recovery=false;
+        root.save-warning=report;
+        root.focus-editor();
+    }
     private property <bool> recovery;
     callback save-current(bool);
     /// Open or delete the version an interrupted save left.
@@ -6054,6 +6066,7 @@ export component EditorWindow inherits Window {
         root.focus-editor();
     }
     function end-warning() {
+        root.visio-target="";
         root.save-warning = "";
         root.recovery = false;
         root.focus-editor();
@@ -6063,7 +6076,15 @@ export component EditorWindow inherits Window {
         question: root.recovery ? SaveQuestion.recovered : root.copy-only ? SaveQuestion.copy : SaveQuestion.replace;
         text: root.save-warning;
         copy => { root.end-warning(); root.save-as(); }
-        replace => { root.quick-save(true); }
+        replace => {
+            if root.visio-target != "" {
+                let target=root.visio-target;
+                root.end-warning();
+                root.visio-approved=true;
+                root.write-file(target,root.visio-export);
+                root.visio-approved=false;
+            } else {root.quick-save(true);}
+        }
         open-recovered => { root.end-warning(); root.answer-recovered(true); }
         delete-recovered => { root.end-warning(); root.answer-recovered(false); }
         dismissed => { root.end-warning(); }

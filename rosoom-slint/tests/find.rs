@@ -142,7 +142,7 @@ fn a_visio_field_can_be_found_and_read_with_the_keyboard() {
     let shape = vsdx::shape("ID='1'", (4., 4.), (3., 1.), body);
     let bytes = vsdx::Drawing::default().page("ID='0'", "", &shape).write();
     let hand = Hand::open(true, new_path().with_extension("vsdx"), &bytes);
-    assert!(hand.0.get_view_only());
+    assert!(!hand.0.get_view_only());
     let found = hand.find("ب", "طلب");
     assert_eq!(found.len(), 1);
     assert_eq!(plain(&found[0].title), "طلب جديد");
@@ -151,7 +151,7 @@ fn a_visio_field_can_be_found_and_read_with_the_keyboard() {
         .unwrap();
     assert_eq!(row.accessible_item_selected(), Some(true));
     hand.key(Key::Return);
-    assert!(!hand.0.get_find_open() && hand.0.get_view_only());
+    assert!(!hand.0.get_find_open() && !hand.0.get_view_only());
 }
 
 #[test]

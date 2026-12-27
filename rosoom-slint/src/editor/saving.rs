@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 #[derive(Default)]
 pub(super) struct Saving {
+    pub(super) visio_missing: usize,
     document: Document,
     /// Offered once, until it is answered.
     recovered: Option<Recovered>,
@@ -20,6 +21,7 @@ impl Saving {
         let document = Document::from_input(file, bytes);
         let recovered = document.take_recovery(rtl);
         Self {
+            visio_missing: 0,
             offer: recovered.as_ref().map(|found| found.message(rtl)),
             recovered,
             document,
@@ -37,12 +39,17 @@ impl Saving {
     }
 
     pub fn saved(&mut self, file: PathBuf, bytes: Vec<u8>, session: &DiagramSession) {
+        self.visio_missing = 0;
         self.document.saved(file, bytes);
         self.settle(session);
     }
 
     /// The writer keeps what it does not know, so the file stays the base of
     /// the next save.
+    pub(super) fn visio_source(&self) -> Option<&[u8]> {
+        self.document.input().filter(|data| data.starts_with(b"PK"))
+    }
+
     fn settle(&mut self, session: &DiagramSession) {
         self.document.keep_source();
         self.plain = session.plain_labels();
@@ -56,7 +63,10 @@ impl Saving {
 
 /// Files that hold the diagram as text the editor writes itself.
 pub(super) fn replaceable(file: &Path) -> bool {
-    matches!(output_extension(file).as_str(), "drawio" | "dio" | "xml")
+    matches!(
+        output_extension(file).as_str(),
+        "drawio" | "dio" | "xml" | "vsdx"
+    )
 }
 
 pub(super) fn install(
@@ -114,6 +124,16 @@ pub(super) fn offer(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
 }
 
 impl Editor {
+    pub(super) fn visio_report(&self, rtl: bool) -> String {
+        let report =
+            self.session
+                .visio_losses(self.saving.visio_source(), self.saving.visio_missing, rtl);
+        tracing::debug!(
+            categories = report.lines().count(),
+            "checked Visio save losses"
+        );
+        report
+    }
     /// What a new file will not have, for the hint below its name.
     pub(super) fn tell_losses(&self, ui: &EditorWindow) {
         let missing = self.missing();
@@ -166,19 +186,37 @@ impl Editor {
         {
             return Err(Some(crate::update::install_dir_save_error(rtl).into()));
         }
-        let packed = (self.flush()).and_then(|()| write::write_drawio(&self.session));
+        let visio = output_extension(&path) == "vsdx";
+        let packed = self.flush().and_then(|()| {
+            if visio {
+                self.session.write_vsdx(self.saving.visio_source())
+            } else {
+                write::write_drawio(&self.session).map(String::into_bytes)
+            }
+        });
         let Ok(xml) = packed else {
             return Err(None);
         };
-        let lost = self.lost(rtl);
-        let xml = xml.into_bytes();
+        let lost = if visio {
+            [self.visio_report(rtl), self.lost(rtl)]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            self.lost(rtl)
+        };
         let stamp = maktab_kit::recovery::stamp(&xml);
         let pages = self.session.pages().len();
         let result = (self.saving.document).save(&path, xml, &lost, rtl, confirmed, |data| {
+            if visio {
+                return rosoom_core::parse(data).is_ok_and(|saved| saved.pages.len() == pages);
+            }
             DiagramSession::from_drawio(data).is_ok_and(|saved| saved.pages().len() == pages)
         });
         match result {
             Ok(()) => {
+                self.saving.visio_missing = 0;
                 self.session.mark_saved();
                 self.is_in_file(stamp);
                 self.saving.settle(&self.session);

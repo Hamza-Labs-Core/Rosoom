@@ -5,6 +5,7 @@ use super::*;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VisioPage {
+    pub(crate) glue: HashMap<(usize, u32, bool), u32>,
     pub background: bool,
     pub backgrounds: Vec<String>,
     pub scale: f64,
@@ -25,6 +26,8 @@ pub struct VisioLayer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisioShape {
+    pub(crate) parent: Option<usize>,
+    pub(crate) group: bool,
     pub id: Option<u32>,
     pub layer: usize,
     pub bounds: Box2,
@@ -259,6 +262,8 @@ impl State {
         }
         let owner = self.records.shapes.len();
         self.records.shapes.push(VisioShape {
+            group: false,
+            parent: None,
             id: field(node, "ID").and_then(|s| s.parse().ok()),
             layer,
             bounds: Box2::new(x, y, (right - x).max(1.), (bottom - y).max(1.)),

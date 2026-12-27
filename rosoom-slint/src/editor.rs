@@ -2253,6 +2253,7 @@ impl Editor {
         }
         let extension = output_extension(path);
         let bytes = match extension.as_str() {
+            "vsdx" => self.session.write_vsdx(self.saving.visio_source())?,
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
             "svg" | "png" | "jpg" | "jpeg" | "webp" if export => {
                 self.export_pictures(ui, path, &extension)?;
@@ -2537,6 +2538,23 @@ fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path, edit: bool) ->
         Ok(doc) if !doc.pages.is_empty() => (doc.pages, doc.unshown),
         _ => return Err(error),
     };
+    if output_extension(file) == "vsdx"
+        && pages.iter().all(|p| p.visio.is_some())
+        && let Ok(session) = rosoom_render::edit_visio(pages.iter())
+        && replace_document(ui, editor, session, None, Some(file)).is_ok()
+    {
+        let stamp = maktab_kit::recovery::stamp(&bytes);
+        editor.copies.other_document(Some(stamp));
+        editor.saving = saving::Saving::opened(file, bytes, ui.get_rtl());
+        editor.saving.visio_missing = unshown.len();
+        ui.set_can_replace(true);
+        tracing::debug!(
+            pages = pages.len(),
+            unshown = unshown.len(),
+            "opened editable Visio drawing"
+        );
+        return Ok(());
+    }
     // Parser errors can quote the document. Only record counts for view-only imports.
     tracing::debug!(
         pages = pages.len(),
@@ -3729,7 +3747,16 @@ fn editor_internal(
                     w.set_error(crate::update::install_dir_save_error(w.get_rtl()).into());
                     return;
                 }
-                let result = s.flush().and_then(|()| s.write(&w, target, export));
+                let result = s.flush().and_then(|()| {
+                    if output_extension(target)=="vsdx" && !w.get_visio_approved(){
+                        let report=s.visio_report(w.get_rtl());
+                        if !report.is_empty(){
+                            w.invoke_ask_visio(path.clone(),export,report.into());
+                            return Ok(());
+                        }
+                    }
+                    s.write(&w, target, export)
+                });
                 let large = result
                     .as_ref()
                     .is_err_and(|e| e.is::<PictureTooLarge>());
