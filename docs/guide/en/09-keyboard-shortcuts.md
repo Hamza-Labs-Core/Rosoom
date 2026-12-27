@@ -1,7 +1,6 @@
 # Keyboard shortcuts
 
 On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawing, the map and full-screen shortcuts below also work alongside <kbd>F1</kbd>, <kbd>Ctrl+,</kbd>, <kbd>Ctrl+K</kbd>, <kbd>Ctrl+F</kbd>, <kbd>Ctrl+N</kbd>, <kbd>Ctrl+O</kbd>, <kbd>Ctrl+P</kbd>, <kbd>Ctrl+0</kbd> and <kbd>Ctrl+Shift+9</kbd>.
-| <kbd>Ctrl+Shift+A</kbd> | Auto layout with layered flow |
 
 ## Anywhere in the window
 
@@ -56,6 +55,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | --- | --- |
 | <kbd>V</kbd> | Select tool |
 | <kbd>C</kbd> | Connect tool. With two shapes selected, connect them |
+| <kbd>Ctrl+Shift+A</kbd> | Auto layout with layered flow |
 | <kbd>Tab</kbd>, <kbd>Shift+Tab</kbd> | Select the next or the previous shape or line |
 | <kbd>Page Down</kbd>, <kbd>Page Up</kbd> | Choose a part of the selected line |
 | Arrow keys | Move the selection. With <kbd>Shift</kbd>, by a larger step |
