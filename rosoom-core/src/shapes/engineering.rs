@@ -88,10 +88,6 @@ pub(crate) fn is_known(k: &str) -> bool {
     }
 }
 
-pub(crate) fn is_schematic_style(raw: &str) -> bool {
-    is_known(super::key(raw))
-}
-
 /// Exact normalized `(x, y)` perimeter connection points (`ports`) for each engineering shape.
 pub(crate) fn ports_of(raw: &str) -> Option<&'static [(f32, f32)]> {
     let expanded = ROLES

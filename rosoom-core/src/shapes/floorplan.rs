@@ -139,7 +139,7 @@ fn wall_thickness(raw: &str, b: Box2) -> f32 {
 }
 
 /// Decompose a wall shape into axis-aligned wall bar rectangles in page coordinates.
-pub(crate) fn wall_bars(raw: &str, b: Box2) -> Vec<Box2> {
+fn wall_bars(raw: &str, b: Box2) -> Vec<Box2> {
     let k = super::key(raw);
     let t = wall_thickness(raw, b);
     match k {
