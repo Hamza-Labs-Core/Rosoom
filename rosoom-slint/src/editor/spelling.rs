@@ -92,18 +92,28 @@ struct Card {
     at: ShowPlace,
 }
 
-type ShowPlace = (u64, usize, Vec<u64>, Option<u64>, Option<Option<u64>>);
+#[derive(Clone, PartialEq, Eq)]
+struct ShowPlace {
+    revision: u64,
+    page: usize,
+    nodes: Vec<u64>,
+    edge: Option<u64>,
+    label: Option<Option<u64>>,
+}
 
-type WaveKey = (
-    u64,
-    usize,
-    Option<u64>,
-    bool,
-    u64,
-    bool,
-    bool,
-    Option<(Lettering, usize)>,
-);
+#[derive(Clone, PartialEq, Eq)]
+struct WaveKey {
+    revision: u64,
+    page: usize,
+    raw_node: Option<u64>,
+    off: bool,
+    leave_gen: u64,
+    en_loaded: bool,
+    ar_loaded: bool,
+    caret: Option<(Lettering, usize)>,
+}
+
+type EdgeRowsMap = HashMap<(u64, Option<u64>), rosoom_core::edit::LabelRows>;
 
 struct Underway {
     id: u64,
@@ -350,13 +360,13 @@ impl Editor {
     }
 
     fn show_place_snapshot(&self) -> ShowPlace {
-        (
-            self.session.revision(),
-            self.page,
-            self.cursor.nodes.clone(),
-            self.cursor.edge,
-            self.cursor.label,
-        )
+        ShowPlace {
+            revision: self.session.revision(),
+            page: self.page,
+            nodes: self.cursor.nodes.clone(),
+            edge: self.cursor.edge,
+            label: self.cursor.label,
+        }
     }
 
     fn active_typing_caret(&self) -> Option<(Lettering, usize)> {
@@ -443,16 +453,17 @@ impl Editor {
             return;
         }
 
-        let key: WaveKey = (
-            self.session.revision(),
-            self.page,
-            self.raw_label(self.page),
-            self.spelling.off,
-            self.spelling.leave_gen,
-            Language::English.is_loaded(),
-            Language::Arabic.is_loaded(),
-            self.active_typing_caret(),
-        );
+        let caret = self.active_typing_caret();
+        let key = WaveKey {
+            revision: self.session.revision(),
+            page: self.page,
+            raw_node: self.raw_label(self.page),
+            off: self.spelling.off,
+            leave_gen: self.spelling.leave_gen,
+            en_loaded: Language::English.is_loaded(),
+            ar_loaded: Language::Arabic.is_loaded(),
+            caret,
+        };
         if let Some((cached_key, cached_wave)) = &self.spelling.wave_cache
             && *cached_key == key
         {
@@ -462,7 +473,7 @@ impl Editor {
             return;
         }
 
-        let wave = self.compute_page_wave(&ui.as_weak(), key.7);
+        let wave = self.compute_page_wave(&ui.as_weak(), caret);
         if tools.get_wave().as_str() != wave {
             tools.set_wave(wave.as_str().into());
         }
@@ -494,7 +505,7 @@ impl Editor {
         let clean_set = &mut self.spelling.clean_labels.1;
 
         let mut shown: Option<rosoom_core::edit::DiagramPage> = None;
-        let mut edge_rows: Option<HashMap<(u64, Option<u64>), rosoom_core::edit::LabelRows>> = None;
+        let mut edge_rows: Option<EdgeRowsMap> = None;
         let mut path = String::new();
         let mut count = 0usize;
 

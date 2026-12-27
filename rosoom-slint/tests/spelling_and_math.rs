@@ -15,7 +15,7 @@ use slint::{
     platform::{Key, PointerEventButton, WindowEvent},
 };
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
@@ -360,9 +360,4 @@ fn mathematical_typesetting_toggle_bilingual_speech_and_vector_pdf_printout_succ
     for f in [path, out_path] {
         let _ = std::fs::remove_file(f);
     }
-}
-
-#[allow(dead_code)]
-fn _assert_path_clean(p: &Path) {
-    assert!(!p.as_os_str().is_empty());
 }

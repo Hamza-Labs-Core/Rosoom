@@ -67,33 +67,33 @@ pub fn scan_math_spans(text: &str) -> Vec<MathSpan> {
         if bytes[i] == b'\\' {
             match bytes.get(i + 1).copied() {
                 Some(b'(') => {
-                    if let Some(end) = find_escaped_close(bytes, i + 2, b')') {
-                        if !text[i + 2..end].trim().is_empty() {
-                            out.push(MathSpan {
-                                outer: i..end + 2,
-                                inner: i + 2..end,
-                                flavor: MathFlavor::Latex,
-                                display: false,
-                            });
-                            i = end + 2;
-                            continue;
-                        }
+                    if let Some(end) = find_escaped_close(bytes, i + 2, b')')
+                        && !text[i + 2..end].trim().is_empty()
+                    {
+                        out.push(MathSpan {
+                            outer: i..end + 2,
+                            inner: i + 2..end,
+                            flavor: MathFlavor::Latex,
+                            display: false,
+                        });
+                        i = end + 2;
+                        continue;
                     }
                     i += 2;
                     continue;
                 }
                 Some(b'[') => {
-                    if let Some(end) = find_escaped_close(bytes, i + 2, b']') {
-                        if !text[i + 2..end].trim().is_empty() {
-                            out.push(MathSpan {
-                                outer: i..end + 2,
-                                inner: i + 2..end,
-                                flavor: MathFlavor::Latex,
-                                display: true,
-                            });
-                            i = end + 2;
-                            continue;
-                        }
+                    if let Some(end) = find_escaped_close(bytes, i + 2, b']')
+                        && !text[i + 2..end].trim().is_empty()
+                    {
+                        out.push(MathSpan {
+                            outer: i..end + 2,
+                            inner: i + 2..end,
+                            flavor: MathFlavor::Latex,
+                            display: true,
+                        });
+                        i = end + 2;
+                        continue;
                     }
                     i += 2;
                     continue;
@@ -105,33 +105,32 @@ pub fn scan_math_spans(text: &str) -> Vec<MathSpan> {
                 _ => {}
             }
         } else if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'$') {
-            if let Some(end) = find_double_dollar_close(bytes, i + 2) {
-                if !text[i + 2..end].trim().is_empty() {
-                    out.push(MathSpan {
-                        outer: i..end + 2,
-                        inner: i + 2..end,
-                        flavor: MathFlavor::Latex,
-                        display: true,
-                    });
-                    i = end + 2;
-                    continue;
-                }
+            if let Some(end) = find_double_dollar_close(bytes, i + 2)
+                && !text[i + 2..end].trim().is_empty()
+            {
+                out.push(MathSpan {
+                    outer: i..end + 2,
+                    inner: i + 2..end,
+                    flavor: MathFlavor::Latex,
+                    display: true,
+                });
+                i = end + 2;
+                continue;
             }
             i += 2;
             continue;
-        } else if bytes[i] == b'`' {
-            if let Some(end) = find_backtick_close(bytes, i + 1) {
-                if !text[i + 1..end].trim().is_empty() {
-                    out.push(MathSpan {
-                        outer: i..end + 1,
-                        inner: i + 1..end,
-                        flavor: MathFlavor::AsciiMath,
-                        display: false,
-                    });
-                    i = end + 1;
-                    continue;
-                }
-            }
+        } else if bytes[i] == b'`'
+            && let Some(end) = find_backtick_close(bytes, i + 1)
+            && !text[i + 1..end].trim().is_empty()
+        {
+            out.push(MathSpan {
+                outer: i..end + 1,
+                inner: i + 1..end,
+                flavor: MathFlavor::AsciiMath,
+                display: false,
+            });
+            i = end + 1;
+            continue;
         }
         i += 1;
     }
@@ -413,20 +412,19 @@ impl Equation {
             .enumerate()
             .map(|(idx, g)| {
                 let gy = top_minus_baseline + g.y * scale;
-                let lean = if g.italic && g.font.try_face().is_none_or(|f| !f.is_italic()) {
-                    0.2
-                } else {
-                    0.0
-                };
+                let slanted = g.italic && g.font.try_face().is_none_or(|f| !f.is_italic());
+                let lean = if slanted { 0.2 } else { 0.0 };
                 Glyph {
                     font: g.font,
                     size: g.size * scale,
+                    fit: 1.0,
                     id: g.id,
                     byte: g.pdf_byte,
                     x: dx + g.x * scale + lean * gy,
                     y: gy,
                     advance: g.advance * scale,
                     span: Some(idx),
+                    slant: slanted,
                 }
             })
             .collect();
@@ -1097,17 +1095,17 @@ fn layout_row(items: &[Expr], ctx: BuildCtx<'_>, depth: usize) -> Equation {
         .fold(em * 0.45, f32::max);
     let mut total_w = 0f32;
     let mut xs = Vec::with_capacity(boxes.len());
-    for i in 0..boxes.len() {
+    for (i, b) in boxes.iter().enumerate() {
         if i > 0 {
             // Add medium math space around binary operators/relations (unless unary at start).
-            let binary_here = is_op[i] && i > 0 && i + 1 < boxes.len();
+            let binary_here = is_op[i] && i + 1 < boxes.len();
             let binary_prev = is_op[i - 1] && (i - 1) > 0;
             if binary_here || binary_prev {
                 total_w += em * 0.20;
             }
         }
         xs.push(total_w);
-        total_w += boxes[i].width;
+        total_w += b.width;
     }
     let mut out = Equation::sized(total_w, above + below, above, em);
     for (b, x) in boxes.into_iter().zip(xs) {

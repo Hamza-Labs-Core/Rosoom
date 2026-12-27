@@ -596,7 +596,7 @@ impl ResolvedConnector {
 }
 
 impl DiagramSession {
-    fn check_label(&self, text: &str, replaced: usize) -> Result<()> {
+    pub(super) fn check_label(&self, text: &str, replaced: usize) -> Result<()> {
         let now = caption_bytes(self.pages.iter().flat_map(|p| &p.edges));
         ensure!(
             text.len() <= MAX_LABEL_BYTES
