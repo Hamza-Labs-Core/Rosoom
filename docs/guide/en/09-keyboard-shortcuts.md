@@ -5,7 +5,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 ## Anywhere in the window
 
 | Keys | What it does |
-| --- | --- |
+|---|---|
 | <kbd>F7</kbd> | Show or hide the overview map |
 | <kbd>Alt+Arrow</kbd> | Pan with the map open |
 | <kbd>F9</kbd> | Search the shape outline in an editable diagram |
@@ -20,6 +20,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Ctrl+Shift+O</kbd> | Recent files |
 | <kbd>Ctrl+S</kbd> | Save |
 | <kbd>Ctrl+Shift+S</kbd> or <kbd>F12</kbd> | Save as |
+| <kbd>F12</kbd> | Make a draw.io copy of an open Visio drawing |
 | <kbd>Ctrl+P</kbd> | Print or save as PDF |
 | <kbd>Ctrl+Z</kbd> | Undo |
 | <kbd>Ctrl+Y</kbd> or <kbd>Ctrl+Shift+Z</kbd> | Redo |
@@ -55,9 +56,10 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 ## On the canvas
 
 | Keys | What it does |
-| --- | --- |
+|---|---|
 | <kbd>V</kbd> | Select tool |
 | <kbd>C</kbd> | Connect tool. With two shapes selected, connect them |
+| <kbd>Ctrl+Shift+A</kbd> | Auto layout with layered flow |
 | <kbd>Tab</kbd>, <kbd>Shift+Tab</kbd> | Select the next or the previous shape or line |
 | <kbd>Page Down</kbd>, <kbd>Page Up</kbd> | Choose a part of the selected line |
 | Arrow keys | Move the selection. With <kbd>Shift</kbd>, by a larger step |
@@ -102,7 +104,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 ## In a table
 
 | Keys | What it does |
-| --- | --- |
+|---|---|
 | <kbd>Enter</kbd> | Go into the selected table or row. In a cell, write in it |
 | <kbd>Esc</kbd> | Go back from the cell to the row, and from the row to the table |
 | Any letter | Write in the selected cell |
@@ -116,7 +118,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 ## In a pool
 
 | Keys | What it does |
-| --- | --- |
+|---|---|
 | <kbd>Enter</kbd> | Go into the selected pool. On a lane, select the first shape in it |
 | <kbd>Esc</kbd> | Go back from the lane to the pool |
 | Arrow keys | Move the selected lane to the next place |
@@ -129,7 +131,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 These keys work in cells, labels and every other text field.
 
 | Keys | What it does |
-| --- | --- |
+|---|---|
 | <kbd>←</kbd>, <kbd>→</kbd> | Move one character, to that side |
 | <kbd>Ctrl+←</kbd>, <kbd>Ctrl+→</kbd> | Move one word (<kbd>Option</kbd> on a Mac) |
 | <kbd>Home</kbd>, <kbd>End</kbd> | Go to the start or the end of the line. In Arabic text the start is on the right |
@@ -139,7 +141,7 @@ These keys work in cells, labels and every other text field.
 ## In the File menu
 
 | Keys | What it does |
-| --- | --- |
+|---|---|
 | <kbd>↑</kbd>, <kbd>↓</kbd> | Move through the menu |
 | <kbd>Enter</kbd> | Choose |
 | <kbd>N</kbd>, <kbd>O</kbd>, <kbd>S</kbd>, <kbd>Shift+S</kbd> | New from template, Open, Save, Save as |
@@ -148,7 +150,7 @@ These keys work in cells, labels and every other text field.
 ## In the templates
 
 | Keys | What it does |
-| --- | --- |
+|---|---|
 | Arrow keys, <kbd>Tab</kbd> | Move through the cards |
 | <kbd>Enter</kbd> | Open the card |
 | <kbd>Ctrl+Tab</kbd> | Change the group |
@@ -157,7 +159,7 @@ These keys work in cells, labels and every other text field.
 ## In Arrange or Diagram theme
 
 | Keys | What it does |
-| --- | --- |
+|---|---|
 | <kbd>↑</kbd>, <kbd>↓</kbd>, <kbd>Tab</kbd> | Choose a layout or a color |
 | <kbd>Space</kbd>, <kbd>←</kbd>, <kbd>→</kbd> | Switch the background, in Diagram theme |
 | <kbd>Enter</kbd> | Apply |
@@ -166,7 +168,7 @@ These keys work in cells, labels and every other text field.
 ## In the shape search field
 
 | Keys | What it does |
-| --- | --- |
+|---|---|
 | <kbd>↑</kbd>, <kbd>↓</kbd> | Move through the results |
 | <kbd>Enter</kbd> | Add the result to the page |
 | <kbd>Esc</kbd> | Close the shape library |
@@ -178,7 +180,7 @@ Focus the drawing and press **F4** on an empty page to start. Type a title, pres
 Press **F4** again to leave mind map mode. To continue a saved map or the Mind map template, select one idea and press **F4**. Use a tree with one incoming connector per idea except the root. Editing the tree rearranges its shapes and replaces manual connector bends. In Arabic the root starts on the right.
 
 | Keys | What it does |
-| --- | --- |
+|---|---|
 | Tab | Add a child, opening a folded branch |
 | Enter | Add a sibling immediately below this idea. The root has no siblings |
 | Shift+Tab | Go to the parent |

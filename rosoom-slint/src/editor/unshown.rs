@@ -21,6 +21,15 @@ fn kind(part: &Part, rtl: bool) -> String {
                 format!("lines of the kind {kind}")
             };
         }
+        Part::VisioData => ("data over the limit", "بيانات زائدة على الحد"),
+        Part::VisioLink => (
+            "unresolved or unsupported link destinations",
+            "وجهات روابط غير معروفة أو غير مدعومة",
+        ),
+        Part::Background => (
+            "missing, repeated or excessive background references",
+            "مراجع خلفيات مفقودة أو مكررة أو زائدة على الحد",
+        ),
         Part::Shape => ("damaged shapes", "أشكال تالفة"),
         Part::Master => ("missing masters", "أشكال رئيسية مفقودة"),
         Part::Page => ("pages", "صفحات"),
@@ -108,5 +117,11 @@ mod tests {
         );
         assert_eq!(line(&[&shadows], true), "لا يظهر هنا: ظلال زائدة على الحد");
         assert_eq!(line(&[], true), "");
+        let unresolved = one(Part::VisioLink, "Plan");
+        assert!(line(&[&unresolved], false).contains("unsupported link destinations"));
+        assert!(line(&[&unresolved], true).contains("وجهات روابط"));
+        let cycle = one(Part::Background, "8");
+        assert!(line(&[&cycle], false).contains("background references"));
+        assert!(line(&[&cycle], true).contains("خلفيات"));
     }
 }

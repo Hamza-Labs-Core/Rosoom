@@ -17,6 +17,9 @@ use std::{
 
 #[cfg(test)]
 mod budget;
+mod copy;
+mod metadata;
+pub use metadata::{VisioLayer, VisioPage, VisioShape};
 mod outline;
 mod shade;
 mod sheet;
@@ -125,6 +128,8 @@ struct PageInfo<'a> {
     id: String,
     background: bool,
     behind: Option<String>,
+    universal: String,
+    layers: Vec<VisioLayer>,
     hidden: HashSet<u32>,
     scope: Scope,
     cast: Cast,
@@ -142,6 +147,8 @@ impl<'a> PageInfo<'a> {
             id: String::new(),
             background: false,
             behind: None,
+            universal: String::new(),
+            layers: vec![],
             hidden: HashSet::new(),
             scope: Scope::default(),
             cast: Cast::default(),
@@ -157,6 +164,7 @@ struct Holder<'a> {
     scope: Scope,
     /// It has a shadow for all that is in it.
     shaded: bool,
+    layer: Option<usize>,
 }
 
 /// Where a shape is.
@@ -196,6 +204,13 @@ struct State {
     unshaded: bool,
     page: usize,
     items: Vec<Item>,
+    records: VisioPage,
+    /// Parallel to items, including group shadows inserted before their ink.
+    owners: Vec<usize>,
+    layer_map: HashMap<u32, usize>,
+    destinations: HashMap<String, usize>,
+    metadata_bytes: usize,
+    default_layer: usize,
     /// How many of them are shadows, and what all shadows of the file took.
     shades: usize,
     shade_cost: usize,
@@ -254,9 +269,11 @@ pub(super) fn part(d: &mut Document, root: Node, name: &str) -> Result<()> {
         hidden: &info.hidden,
         cast: info.cast,
     };
+    reader.state.begin_source(&info, false);
     reader.page(root, &info, info.height);
     let mut page = Page::new(name, info.width as f32, info.height as f32);
-    page.items = state.items;
+    page.diagram_id = Some("visio-0".into());
+    state.finish_page(&mut page);
     d.unshown.append(&mut state.unshown);
     push_page(d, page)
 }
@@ -518,16 +535,11 @@ fn page_info<'a>(
             (816., 1056.)
         }
     };
-    let hidden = sheet
-        .into_iter()
-        .flat_map(|n| n.children())
-        .filter(|n| field(*n, "N") == Some("Layer"))
-        .flat_map(|n| n.children())
-        .filter(|row| {
-            row.children()
-                .any(|c| field(c, "N") == Some("Visible") && field(c, "V") == Some("0"))
-        })
-        .filter_map(|row| field(row, "IX")?.parse().ok())
+    let layers = metadata::layers(sheet);
+    let hidden = layers
+        .iter()
+        .filter(|l| !l.visible)
+        .filter_map(|l| l.index)
         .collect();
     let said = |key: &str| {
         let mut cells = sheet?.children();
@@ -546,6 +558,8 @@ fn page_info<'a>(
         id: field(page, "ID").unwrap_or_default().to_owned(),
         background: matches!(field(page, "Background"), Some("1" | "true")),
         behind: field(page, "BackPage").map(str::to_owned),
+        universal: field(page, "NameU").unwrap_or_default().into(),
+        layers,
         hidden,
         scope: Scope::new(Scope::default(), said),
         cast: Cast::of_page(cell),
@@ -580,7 +594,7 @@ fn read_comments(doc: &Xml) -> Notes {
         let author = authors.get(id).copied().unwrap_or(id);
         let date = n.attribute("Date").unwrap_or_default();
         let body: String = n
-            .children()
+            .descendants()
             .filter(|c| c.is_text())
             .filter_map(|c| c.text())
             .collect();
@@ -598,7 +612,8 @@ fn read_comments(doc: &Xml) -> Notes {
 }
 
 fn draw(d: &mut Document, file: &File, left: &mut Left, comments: Option<&Xml>) -> Result<State> {
-    let mut notes = comments.map(read_comments).unwrap_or_default();
+    let notes = comments.map(read_comments).unwrap_or_default();
+    let mut note_room = TEXT_BYTES;
     let (files, pages) = (file.files, file.pages);
     let by_id: HashMap<&str, usize> = (0..pages.len())
         .rev()
@@ -607,12 +622,16 @@ fn draw(d: &mut Document, file: &File, left: &mut Left, comments: Option<&Xml>) 
         .collect();
     let behind = |page: &PageInfo| by_id.get(page.behind.as_deref()?).copied();
     // A background is seen behind its pages. One that no page has is a page.
-    let used: HashSet<usize> = pages
-        .iter()
-        .filter(|page| !page.background)
-        .filter_map(behind)
-        .filter(|at| pages[*at].background)
-        .collect();
+    let mut used = HashSet::new();
+    for page in pages.iter().filter(|p| !p.background) {
+        let mut next = behind(page);
+        while let Some(index) = next {
+            if !pages[index].background || !used.insert(index) {
+                break;
+            }
+            next = behind(&pages[index]);
+        }
+    }
     let photo = |part: &str| files.read(part, PICTURE_BYTES).ok();
     let mut state = State::default();
     let texts: Texts = files
@@ -625,24 +644,57 @@ fn draw(d: &mut Document, file: &File, left: &mut Left, comments: Option<&Xml>) 
         parts: HashMap::new(),
         followed: HashSet::new(),
     };
-    let mut count = 0;
-    for at in (0..pages.len()).filter(|at| !used.contains(at)) {
+    let visible = (0..pages.len()).filter(|at| !used.contains(at));
+    for at in visible.clone().take(64) {
+        for key in [&pages[at].name, &pages[at].universal, &pages[at].id] {
+            if !key.is_empty() {
+                state.destinations.entry(key.clone()).or_insert(at);
+            }
+        }
+    }
+    for (count, at) in visible.enumerate() {
         let page = &pages[at];
-        if count == 64 {
+        if count >= 64 {
             state.name(Part::Page, &page.name);
             continue;
         }
         state.page = count;
         (state.full, state.plain, state.unshaded) = (false, false, false);
-        count += 1;
         let mut layers = vec![at];
-        while let Some(next) = behind(&pages[layers[layers.len() - 1]])
-            .filter(|next| layers.len() < 8 && !layers.contains(next))
-        {
+        let mut seen = HashSet::from([at]);
+        while let Some(id) = pages[*layers.last().unwrap()].behind.as_deref() {
+            let Some(&next) = by_id.get(id) else {
+                state.name(Part::Background, id);
+                break;
+            };
+            if !seen.insert(next) || layers.len() >= 64 {
+                state.name(Part::Background, id);
+                break;
+            }
             layers.push(next);
         }
+        let mut out = Page::new(&page.name, page.width as f32, page.height as f32);
+        state.records.background = page.background;
+        state.records.scale = page.scale;
         for layer in layers.into_iter().rev() {
             let info = &pages[layer];
+            state.begin_source(info, layer != at);
+            // Shape numbers are local to the source page, even when the
+            // same background is behind several foreground pages.
+            if let Some(entries) = notes.get(&info.id) {
+                for (id, (author, date, body)) in entries {
+                    let Some(left) =
+                        note_room.checked_sub(author.len() + date.len() + body.len() + 64)
+                    else {
+                        state.name(Part::VisioData, &info.name);
+                        break;
+                    };
+                    note_room = left;
+                    state.records.note_sources.push(state.default_layer);
+                    out.comments
+                        .push((*id, (author.clone(), date.clone(), body.clone())));
+                }
+            }
             let part = info.part.unwrap_or("");
             // A background is needed again and again, any other page once.
             let source = if used.contains(&layer) {
@@ -697,9 +749,9 @@ fn draw(d: &mut Document, file: &File, left: &mut Left, comments: Option<&Xml>) 
             };
             state.name(missing, &info.name);
         }
-        let mut out = Page::new(&page.name, page.width as f32, page.height as f32);
-        out.comments = notes.remove(&page.id).unwrap_or_default();
-        out.items = std::mem::take(&mut state.items);
+
+        out.diagram_id = Some(format!("visio-{at}"));
+        state.finish_page(&mut out);
         state.shades = 0;
         push_page(d, out)?;
     }
@@ -724,6 +776,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             ids: vec![],
             scope: page.scope,
             shaded: false,
+            layer: None,
         };
         for shape in sheet::shapes(root) {
             self.shape(shape, page.rels, false, &holder, 0);
@@ -759,13 +812,14 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
     ) {
         if !self.has_room() {
             self.boxed(node, holder);
+            self.state.owners.resize(self.state.items.len(), usize::MAX);
             return;
         }
         self.state.shapes += 1;
         let mut sheet = self.book.sheet(node, rels, taken, &mut self.state.work);
         sheet.scope = self.book.scope(&sheet, holder.scope);
         let layers = sheet.cells.get("LayerMember").map_or("", |cell| cell.v);
-        if sheet.kind == Some("Guide") || self.is_hidden(layers) {
+        if sheet.kind == Some("Guide") {
             return;
         }
         if depth >= DEPTH {
@@ -817,17 +871,22 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             1.
         };
         let start = self.state.items.len();
+        let owner = self
+            .state
+            .record(node, &sheet, layers, holder.layer, map, (w, h));
         let shadow = self.book.shadow(&sheet, depth == 0, &self.cast);
         let shadow = shadow.filter(|_| !holder.shaded);
         if mode == 1. {
             self.show(node, &sheet, &place);
         }
+        self.state.owners.resize(self.state.items.len(), owner);
         // Also when the group itself cannot be shown.
         let inside = Holder {
             map,
             size: (w, h),
             ids: sheet.ids.clone(),
             scope: sheet.scope,
+            layer: Some(self.state.records.shapes[owner].layer),
             shaded: holder.shaded || shadow.as_ref().is_some_and(|shadow| shadow.alone),
         };
         let children = self.book.children(&sheet, &mut self.state.work);
@@ -837,8 +896,13 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         if mode == 2. {
             self.show(node, &sheet, &place);
         }
+        self.state.owners.resize(self.state.items.len(), owner);
         if let Some(shadow) = shadow {
+            let before = self.state.items.len();
             self.shade(start, &shadow);
+            if self.state.items.len() > before {
+                self.state.owners.insert(start, owner);
+            }
         }
     }
 

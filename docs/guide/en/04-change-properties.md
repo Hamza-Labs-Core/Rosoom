@@ -133,7 +133,7 @@ Write a name between `%` signs in the label, such as `%owner%`, and turn on **Sh
 Rosoom looks for the name in the shape first, then in what the shape is in, on the page and in the file. These names always work:
 
 | Name | What it shows |
-| --- | --- |
+|---|---|
 | `%page%` | The name of the page |
 | `%pagenumber%`, `%pagecount%` | The number of the page, and how many there are |
 | `%filename%` | The name of the file, once it is saved |

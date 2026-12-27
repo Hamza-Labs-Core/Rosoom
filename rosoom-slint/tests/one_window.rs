@@ -427,6 +427,51 @@ fn a_visio_drawing_names_what_it_does_not_show_and_stays_as_it_is() {
 }
 
 #[test]
+fn visio_copy_is_named_in_both_languages_and_opens_from_the_keyboard() {
+    let dir = Folder::new("visio-copy");
+    let shape = vsdx::shape(
+        "ID='1'",
+        (3., 3.),
+        (2., 1.),
+        "<Text>طلب</Text><Hyperlinks><Hyperlink Address='https://example.org/' Description='تلميح'/></Hyperlinks><Cell N='LayerMember' V='0'/><Section N='Property'><Row N='Owner'><Cell N='Value' V='سارة'/></Row></Section>",
+    );
+    let bytes = vsdx::Drawing::default()
+        .page(
+            "ID='0' Name='طلبات'",
+            "<Section N='Layer'><Row IX='0'><Cell N='Name' V='طلبات'/></Row></Section>",
+            &shape,
+        )
+        .write();
+    let file = dir.file("orders.vsdx", &bytes);
+    let ui = start(Some(&file));
+    assert!(!shown(&ui, "Make draw.io copy").is_empty());
+    keys(&ui, &[Key::Alt.into(), Key::F8.into()]);
+    assert_eq!(ui.get_focus_hint().as_str(), "تلميح");
+    keys(&ui, &[Key::F12.into()]);
+    assert!(!shown(&ui, "Make copy").is_empty());
+    keys(&ui, &[Key::Escape.into()]);
+    assert!(ui.get_view_only());
+    speak(true);
+    wait();
+    press(&ui, "إنشاء نسخة draw.io");
+    press(&ui, "إنشاء نسخة");
+    finish_painting(&ui);
+    assert!(!ui.get_view_only() && ui.get_dirty(), "{}", ui.get_error());
+    assert!(!ui.get_can_replace());
+    let copy = dir.0.join("copy.drawio");
+    ui.invoke_write_file(copy.to_str().unwrap().into(), false);
+    let xml = fs::read(&copy).unwrap();
+    let saved = rosoom_core::edit::DiagramSession::from_drawio(&xml).unwrap();
+    assert!(String::from_utf8_lossy(&xml).contains("image=data:image/png,"));
+    assert_eq!(saved.pages()[0].links()[0].1, "https://example.org/");
+    let page = &saved.pages()[0];
+    assert!(page.layers.iter().any(|l| l.name == "طلبات"));
+    let data = saved.cell_data(0, page.nodes[0].id).unwrap();
+    assert!(data.entries.iter().any(|(_, v)| v == "سارة"));
+    assert_eq!(fs::read(file).unwrap(), bytes);
+}
+
+#[test]
 fn nothing_can_change_or_save_a_view_only_drawing() {
     let dir = Folder::new("guard");
     let xml = drawing(false, "");
@@ -689,7 +734,7 @@ fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
     for kept in ["Pages", "Zoom in", "Zoom out", "Open"] {
         assert!(!shown(&ui, kept).is_empty(), "{kept:?} is missing");
     }
-    let all: Vec<_> = (0..=200)
+    let all: Vec<_> = (0..=202)
         .map(|id| PaletteItem {
             id,
             en: "Entry".into(),
@@ -700,7 +745,7 @@ fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
     let ids: Vec<_> = offered.iter().map(|c| c.id).collect();
     assert_eq!(
         ids,
-        [24, 27, 28, 29, 32, 33, 34, 36, 39, 40, 48, 98, 99, 200]
+        [24, 27, 28, 29, 32, 33, 34, 36, 39, 40, 48, 98, 99, 200, 201]
     );
 
     // Find (98) opens the search, which goes to a result.
