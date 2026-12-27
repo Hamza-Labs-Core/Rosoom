@@ -21,6 +21,7 @@ pub(crate) struct Fixing {
     pub dx: f32,
     pub dy: f32,
     pub off_border: bool,
+    pub explicit_perimeter: bool,
 }
 
 /// An attached end, resolved for the present place of its shape.
@@ -375,7 +376,7 @@ impl Site {
             && port != Port::Center
             && (0. ..=1.).contains(&x)
             && (0. ..=1.).contains(&y)
-            && !self.border.is_box()
+            && (fixing.explicit_perimeter || !self.border.is_box())
             // The middle of a side is already on the border of these two.
             && !(SIDES.contains(&port)
                 && matches!(self.border, Border::Ellipse | Border::Diamond))
@@ -882,12 +883,60 @@ pub(crate) fn met_on(edge: &DiagramEdge, sites: [Option<&Site>; 2]) -> Met {
     Met { ends, bends }
 }
 
+/// Read custom snap points only when showing or editing them. An empty
+/// array deliberately disables the preset points.
+pub(super) fn custom_ports(value: &str) -> Option<Vec<Port>> {
+    let points: Vec<[f32; 2]> = serde_json::from_str(value).ok()?;
+    points
+        .into_iter()
+        .map(|[x, y]| ((0. ..=1.).contains(&x) && (0. ..=1.).contains(&y)).then(|| Port::at(x, y)))
+        .collect()
+}
+
 impl DiagramNode {
-    /// The points of a shape that a connector can be fixed to: the middle of
-    /// each side first, then the points between.
+    /// The actual location of a fixed point, including the shape's pose.
+    pub fn connection_at(&self, port: Port) -> Point {
+        Site::of(self).fixed(port, Fixing::default())
+    }
+
+    /// Undo rotation and the style's coordinate transform before storing a drop.
+    pub fn perimeter_port(&self, p: Point, reach: f32) -> Option<Port> {
+        let site = Site::of(self);
+        let at = site.meet(p);
+        if (at.0 - p.0).hypot(at.1 - p.1) > reach {
+            return None;
+        }
+        let b = site.b;
+        let local = rotate_point(at, b.center(), -site.turn);
+        let mut x = ((local.0 - b.x) / b.w).clamp(0., 1.);
+        let mut y = ((local.1 - b.y) / b.h).clamp(0., 1.);
+        if site.pose.carried {
+            if site.pose.flip.0 {
+                x = 1. - x;
+            }
+            if site.pose.flip.1 {
+                y = 1. - y;
+            }
+        }
+        for _ in 0..site.pose.turns {
+            (x, y) = (y, 1. - x);
+        }
+        (x.is_finite() && y.is_finite()).then(|| Port::at(x, y))
+    }
+
+    /// Custom connection points in file order, or the middle of each side
+    /// followed by the preset points between them.
     pub fn connection_points(&self) -> Vec<(Port, (f32, f32))> {
         let fraction = |(x, y): (f32, f32)| Port::Fraction(x.to_bits(), y.to_bits());
         let site = Site::of(self);
+        if let Some(points) =
+            super::caption::style_value(&self.source_style, "points").and_then(custom_ports)
+        {
+            return points
+                .into_iter()
+                .map(|port| (port, site.fixed(port, Fixing::default())))
+                .collect();
+        }
         let mut ports = SIDES.to_vec();
         match site.border {
             Border::Ellipse | Border::Diamond => {

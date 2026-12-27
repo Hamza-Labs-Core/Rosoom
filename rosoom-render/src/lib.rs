@@ -2010,6 +2010,7 @@ fn hash_connector(points: &[(f32, f32)], s: &Stroke, clip: Option<[u32; 4]>) -> 
     }
     h = fnv_u32(h, s.width.to_bits());
     h = fnv_u32(h, s.dash_offset.to_bits());
+    h = fnv_u32(h, s.sketch.to_bits());
     h = fnv_u32(h, (s.start_inset + s.start_space).to_bits());
     h = fnv_u32(h, (s.end_inset + s.end_space).to_bits());
     h = fnv_u32(h, s.start_size.map_or(0, f32::to_bits));

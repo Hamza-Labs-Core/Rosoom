@@ -195,12 +195,34 @@ fn style(s: &str) -> Style<'_> {
 }
 /// The style of a connector. `noEdgeStyle` puts its edge style out of use: the
 /// line runs straight from bend to bend.
-fn edge_style(s: &str) -> Style<'_> {
-    let mut st = shape_style(s);
+fn edge_style(s: &str) -> (Style<'_>, bool, bool) {
+    let (mut sketch, mut shadow) = (false, false);
+    let mut st = collect_style(s, |key, value| match key {
+        "sketch" => sketch = value == "1",
+        "shadow" => shadow = value == "1",
+        _ => {}
+    });
     if st.get("noEdgeStyle") == Some(&"1") {
         st.remove("edgeStyle");
     }
-    st
+    (st, sketch, shadow)
+}
+
+/// Both the read-only picture and the editor use the same endpoint offsets.
+fn read_fixing(st: &Style, dx: &str, dy: &str, perimeter: &str) -> crate::edit::Fixing {
+    let offset = |key: &str| {
+        st.get(key)
+            .and_then(|v| num(v).ok())
+            .filter(|v| v.abs() <= 100000.)
+            .unwrap_or(0.)
+    };
+    let flag = st.get(perimeter);
+    crate::edit::Fixing {
+        explicit_perimeter: flag == Some(&"1"),
+        dx: offset(dx),
+        dy: offset(dy),
+        off_border: flag == Some(&"0"),
+    }
 }
 
 /// What draw.io's own stylesheet (`styles/default.xml`, version 33.0.6) says
@@ -368,6 +390,28 @@ pub(crate) fn said<'a>(raw: &'a str, key: &str) -> Option<&'a str> {
         None => sheet::of(part, key),
     })
 }
+/// Resolve paint flags alongside the existing opacity scan, once per shared style.
+pub(crate) fn paint_flags(raw: &str) -> (bool, bool) {
+    let mut opacity = false;
+    let mut effects = false;
+    for part in raw.split(';') {
+        match part.split_once('=') {
+            Some(("opacity", _)) => opacity = true,
+            Some(("gradientColor", value)) if value != "none" => effects = true,
+            Some(("shadow" | "glass" | "sketch" | "dashed", "1")) => effects = true,
+            None if !part.is_empty() => {
+                effects |= sheet::named(part).iter().any(|(key, _)| {
+                    matches!(
+                        *key,
+                        "gradientColor" | "shadow" | "glass" | "sketch" | "dashed"
+                    )
+                })
+            }
+            _ => {}
+        }
+    }
+    (opacity, effects)
+}
 /// The shape that a part of a style asks for.
 pub(crate) fn shape_in(part: &str) -> Option<&str> {
     match part.split_once('=') {
@@ -396,13 +440,20 @@ pub(crate) fn unsaid(key: &str) -> &'static str {
 /// A shape's style with the named styles filled in. As in draw.io, the later
 /// of a name and a value wins.
 pub(crate) fn shape_style(raw: &str) -> Style<'_> {
+    collect_style(raw, |_, _| {})
+}
+
+fn collect_style(raw: &str, mut visit: impl FnMut(&str, &str)) -> Style<'_> {
     let mut st = Style::new();
     for part in raw.split(';') {
-        match part.split_once('=') {
-            Some((key, value)) => {
+        if let Some((key, value)) = part.split_once('=') {
+            visit(key, value);
+            st.insert(key, value);
+        } else {
+            for &(key, value) in sheet::named(part) {
+                visit(key, value);
                 st.insert(key, value);
             }
-            None => st.extend(sheet::named(part).iter().copied()),
         }
     }
     st
@@ -658,7 +709,7 @@ pub(crate) fn font_bits(source: &str) -> Option<u8> {
 pub(crate) fn edit_style(t: &mut TextBox, source: &str) -> f32 {
     // Shape-only styles have no label properties. Avoid allocating a style
     // table on every frame for the common unformatted shapes.
-    if source.is_empty()
+    if crate::shapes::plain(source)
         || source.split(';').all(|v| {
             (!v.contains('=') && !sheet::letters(v))
                 || v == "whiteSpace=wrap"
@@ -1221,6 +1272,7 @@ fn model(
     );
     let mut boxes = HashMap::new();
     let mut viewer_outlines = HashMap::new();
+    let mut viewer_style = None;
     let mut rotations: HashMap<&str, f32> = HashMap::new();
     let mut vertex_meta: HashMap<&str, (f32, bool)> = HashMap::new();
     let mut poses: HashMap<&str, crate::edit::Pose> = HashMap::new();
@@ -1329,14 +1381,19 @@ fn model(
             boxes.insert(id, b);
         }
         let raw = field(c, "style").unwrap_or("");
-        let mut st = shape_style(raw);
+        // A run of identical vertices can share the parsed declarations.
+        // Only inherited colors and pre-positioned captions need local edits.
+        if viewer_style.as_ref().is_none_or(|(key, _)| *key != raw) {
+            viewer_style = Some((raw, shape_style(raw)));
+        }
+        let mut st = std::borrow::Cow::Borrowed(&viewer_style.as_ref().unwrap().1);
         if raw.contains("=inherit") {
-            inherit(&mut st, c, &parents);
+            inherit(st.to_mut(), c, &parents);
         }
         let key = st
             .get("shape")
             .copied()
-            .unwrap_or(raw.split(';').next().unwrap_or(""));
+            .unwrap_or_else(|| raw.split(';').next().unwrap_or(""));
         let (icon, sign) = artwork(raw, key);
         let product = crate::cloud::display_name(raw);
         let rot = st
@@ -1435,29 +1492,6 @@ fn model(
                     let c = st.get("fillColor").and_then(|v| color(v));
                     s.recolor(apply_opacity(c.unwrap_or(sheet::FILL), "fillOpacity"))
                 }
-                if s.fill.is_some()
-                    && let Some(end) = st.get("gradientColor").and_then(|s| color(s))
-                {
-                    let start = match s.fill {
-                        Some(Fill::Solid(c)) => c,
-                        _ => [255; 4],
-                    };
-                    let end = apply_opacity(end, "fillOpacity");
-                    let origin = (b.x, b.y);
-                    let right = (b.x + b.w, b.y);
-                    let bottom = (b.x, b.y + b.h);
-                    let (from, to) = match st.get("gradientDirection").copied() {
-                        Some("north") => (bottom, origin),
-                        Some("west") => (right, origin),
-                        Some("east") => (origin, right),
-                        _ => (origin, bottom),
-                    };
-                    s.fill = Some(Fill::Linear {
-                        start: from,
-                        end: to,
-                        stops: vec![(0., start), (1., end)],
-                    })
-                }
                 crate::figures::tint(form, raw, i, &mut s);
                 if s.stroke.is_some() {
                     if stroke_w == 0.0 || st.get("strokeColor") == Some(&"none") {
@@ -1478,7 +1512,15 @@ fn model(
                 if let Some(border) = &mut s.stroke {
                     border.preserve_border = st.get("rounded") == Some(&"1");
                 }
-                p.items.push(Item::Shape(s))
+                if !outline.has_effects() {
+                    p.items.push(Item::Shape(s));
+                    continue;
+                }
+                crate::effects::paint(&mut s, raw, b);
+                p.items.extend(
+                    crate::effects::finish(s, raw, b)
+                        .flat_map(|layer| crate::effects::items(layer, raw)),
+                )
             }
         }
         if let Some(image) = &picture {
@@ -1506,19 +1548,19 @@ fn model(
                 match st.get("imageAlign").copied() {
                     Some("center") => {}
                     Some("right") => {
-                        st.remove("spacingRight");
+                        st.to_mut().remove("spacingRight");
                     }
                     _ => {
-                        st.remove("spacingLeft");
+                        st.to_mut().remove("spacingLeft");
                     }
                 }
             }
             // The picture or cloud caption already positioned this label.
-            st.remove("verticalLabelPosition");
-            st.remove("labelPosition");
+            st.to_mut().remove("verticalLabelPosition");
+            st.to_mut().remove("labelPosition");
             if icon.is_some() || sign.is_some() || product.is_some() {
                 // These leave their own gap below the picture.
-                st.insert(PLACED, "1");
+                st.to_mut().insert(PLACED, "1");
             }
         }
         let value = if value.is_empty() {
@@ -1551,7 +1593,7 @@ fn model(
         }
         caption_with_default_size(&mut p, bounds, label, value, &st, sheet::SHAPE_TEXT)?;
         if let Some(service) = name {
-            let mut service_style = st.clone();
+            let mut service_style = st.into_owned();
             service_style.insert("html", "0");
             service_style.insert("textDirection", "ltr");
             caption(&mut p, service_bounds, &service, &service_style, cache)?;
@@ -1663,7 +1705,8 @@ fn model(
     let mut multi_inputs: Vec<crate::arrow::MultiEdgeInput> = Vec::new();
 
     for c in cells.filter(|n| field(*n, "edge") == Some("1")) {
-        let st = edge_style(field(c, "style").unwrap_or(""));
+        let visual = field(c, "style").unwrap_or("");
+        let (st, sketch, shadow) = edge_style(visual);
         // Points of a line in a container count from the corner of that one.
         let (dx, dy) = cell_id(c)
             .and_then(|id| offsets.get(id))
@@ -1716,6 +1759,10 @@ fn model(
             }
         }
         let mut stroke = edge_stroke(&st);
+        if sketch {
+            stroke.sketch = crate::effects::sketch(visual);
+        }
+        stroke.shadow = shadow;
         let is_sleek = st.get("rosoomAutoCurve") == Some(&"1");
         let mut is_auto_curve = is_sleek && st.get("curved") == Some(&"1");
         stroke.sleek = is_sleek;
@@ -1826,10 +1873,8 @@ fn model(
                 ratio(x).to_bits(),
                 ratio(y).to_bits(),
             ));
-            let fixing = crate::edit::Fixing {
-                off_border: st.get(off) == Some(&"0"),
-                ..Default::default()
-            };
+            let (dx, dy) = [("exitDx", "exitDy"), ("entryDx", "entryDy")][i];
+            let fixing = read_fixing(&st, dx, dy, off);
             (
                 site.fixed(port, fixing),
                 site.seen(port, fixing).is_vertical(),
@@ -2147,6 +2192,9 @@ fn model(
         e.stroke.label_gap = gap;
         e.stroke.gaps = gaps;
         if e.stroke.width > 0.0 {
+            if e.stroke.shadow {
+                crate::effects::connector_shadow(&mut p.items, &e.points, &e.stroke);
+            }
             p.items.push(Item::Connector {
                 points: e.points,
                 stroke: e.stroke,
@@ -2485,6 +2533,7 @@ fn editable_groups(
         // ancestor work even for cyclic or adversarial parent references.
         let mut indexed = HashMap::new();
         let mut layers = HashMap::new();
+        let mut previous = None;
         for c in cells.clone() {
             let layer = field(c, "parent") == Some("0")
                 && field(c, "vertex") != Some("1")
@@ -2510,7 +2559,11 @@ fn editable_groups(
                 ensure!(indexed.insert(id, c).is_none(), Refusal::SameId);
             }
             let raw = field(c, "style").unwrap_or_default();
-            let st = style(raw);
+            // Repeated vertices share the validation pass as well as the outline cache.
+            if previous.as_ref().is_none_or(|(key, _)| *key != raw) {
+                previous = Some((raw, style(raw)));
+            }
+            let st = &previous.as_ref().unwrap().1;
             ensure!(
                 layer
                     || ["vertex", "edge"].iter().any(|k| field(c, k) == Some("1"))
@@ -2523,17 +2576,12 @@ fn editable_groups(
                     && st.get("curved") != Some(&"1")
                     // Explicit waypoints now use the same rounded path in both views.
                     // Automatic orthogonal routing can still differ from draw.io.
-                    && right_angled(&st))
+                    && right_angled(st))
                 || (field(c, "vertex") == Some("1")
                     && st.get("dashed") == Some(&"1")
                     && st.get("strokeColor") != Some(&"none")
                     && st.get("strokeWidth") != Some(&"0"))
                 || st.get("html") == Some(&"1")
-                || st.keys().any(|k| matches!(*k, "gradientColor" | "shadow"))
-                || raw
-                    .split(';')
-                    .flat_map(sheet::named)
-                    .any(|(k, v)| matches!(*k, "gradientColor" | "shadow") && *v != "none")
                 || (!layer
                     && field(c, "vertex") != Some("1")
                     && field(c, "edge") != Some("1")
@@ -2909,7 +2957,7 @@ fn editable_groups(
                 simplified = true;
                 continue;
             }
-            let st = edge_style(field(c, "style").unwrap_or_default());
+            let (st, _, _) = edge_style(field(c, "style").unwrap_or_default());
             let (dx, dy, layer) = parent_offset(c)?;
             simplified |= field(c, "parent")
                 .and_then(|id| indexed.get(id))
@@ -3045,17 +3093,7 @@ fn editable_groups(
                 if !fixes {
                     return crate::edit::Fixing::default();
                 }
-                let offset = |key: &str| {
-                    st.get(key)
-                        .and_then(|v| num(v).ok())
-                        .filter(|v| v.abs() <= 100000.)
-                        .unwrap_or(0.)
-                };
-                crate::edit::Fixing {
-                    dx: offset(dx),
-                    dy: offset(dy),
-                    off_border: st.get(perimeter) == Some(&"0"),
-                }
+                read_fixing(&st, dx, dy, perimeter)
             };
             keys.insert(key_offset(c), format!("e{next_id}"));
             // Another program can bend the line and leave the key as it was.

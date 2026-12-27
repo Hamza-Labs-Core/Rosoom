@@ -2663,8 +2663,20 @@ pub(crate) fn build_geometry(
     detail: usize,
 ) -> Result<BuiltConnector> {
     use crate::LineShape;
+    // Apply the effect after routing and profiling, before a wide arrow's body
+    // moves into the filled paths. Keep arrowheads and label gaps intact.
+    let sketch = |paths: &mut [Path]| {
+        if stroke.sketch > 0. {
+            for path in paths {
+                *path = crate::effects::rough(path, stroke.sketch);
+            }
+        }
+    };
     if stroke.line_shape == LineShape::Connector {
-        return centerline(points, stroke, clip, native_dash, detail);
+        let mut built = centerline(points, stroke, clip, native_dash, detail)?;
+        sketch(&mut built.shaft_paths);
+        built.is_curved |= stroke.sketch > 0.;
+        return Ok(built);
     }
     let wide = stroke.line_shape == LineShape::FlexArrow;
     let mut line = stroke.clone();
@@ -2680,6 +2692,8 @@ pub(crate) fn build_geometry(
     for path in &built.shaft_paths {
         profile_paths(path, stroke.body_width(), wide, &mut paths);
     }
+    sketch(&mut paths);
+    built.is_curved |= stroke.sketch > 0.;
     if wide {
         built.head_fills.extend(paths);
         built.shaft_paths.clear();
