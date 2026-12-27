@@ -1492,12 +1492,23 @@ impl<'a> Scene<'a> {
         let ends = [&a, &b];
         let mut walls = self.walls(edge, ends, true);
         walls.extend(self.names(ends));
+        let straight = path.len() == 2;
         let shared = |p: Point, q: Point| {
             let vertical = (p.0 - q.0).abs() < 0.01;
             let axes = |v: Point| if vertical { v } else { (v.1, v.0) };
             let ((x, y), (_, z)) = (axes(p), axes(q));
             used.iter().any(|line| {
-                line.windows(2).any(|w| {
+                line.windows(2).enumerate().any(|(i, w)| {
+                    // A line that branches away from a common port may share
+                    // its first or last leg. Keep the through line straight.
+                    // Two coincident straight lines still need separate runs.
+                    if straight
+                        && line.len() > 2
+                        && ((i == 0 && (same(w[0], p) || same(w[0], q)))
+                            || (i + 2 == line.len() && (same(w[1], p) || same(w[1], q))))
+                    {
+                        return false;
+                    }
                     let ((u, v), (s, t)) = (axes(w[0]), axes(w[1]));
                     (u - s).abs() < 0.01
                         && (u - x).abs() < LEG - 0.01
@@ -1505,7 +1516,6 @@ impl<'a> Scene<'a> {
                 })
             })
         };
-        let straight = path.len() == 2;
         let last = path.len() - 2;
         for i in 0..=last {
             let (p, q) = (path[i], path[i + 1]);

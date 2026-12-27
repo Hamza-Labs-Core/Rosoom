@@ -650,6 +650,10 @@ fn a_line_crosses_the_lane_between_two_others() {
         let [from, to] = sides(down, rtl);
         let line = draw_line(&mut s, (a, from), (c, to));
         assert_eq!(corners(&s, line).len(), 2, "straight across");
+        // The other line shares the port, then turns toward the second lane.
+        // Explicit spacing must also leave the through line straight.
+        s.reroute_connectors(0).unwrap();
+        assert_eq!(corners(&s, line).len(), 2, "straight after rerouting");
         // A step in the way is still gone around, inside the pool.
         let to = node(&s, a).bounds.center();
         let at = node(&s, b).bounds.center();
