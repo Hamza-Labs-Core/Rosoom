@@ -744,6 +744,9 @@ impl Editor {
     /// The layout of the window depends on these, so set them before drawing.
     fn show_mode(&self, ui: &EditorWindow) {
         ui.set_view_only(self.view.is_some());
+        ui.set_visio_copy_available(self.view.as_ref().is_some_and(|pages| {
+            !pages.is_empty() && pages.iter().all(|p| p.page.visio.is_some())
+        }));
         ui.set_partial_preview(false);
         let names: Vec<_> = match &self.view {
             Some(pages) => pages.iter().map(|p| p.page.name.as_str().into()).collect(),
@@ -2663,6 +2666,36 @@ fn wire_open(
     };
     let chosen = open.clone();
     ui.on_open_file(move |path| chosen(Path::new(path.as_str()), false, false));
+    let copy_state = state.clone();
+    let copy_window = ui.as_weak();
+    let busy = installing.clone();
+    ui.on_copy_visio(move || {
+        let Some(w) = copy_window.upgrade() else {
+            return;
+        };
+        if is_update_installing(&busy, &w) || !w.get_visio_copy_available() {
+            return;
+        }
+        let mut editor = copy_state.borrow_mut();
+        let Some(pages) = editor.view.as_ref() else {
+            return;
+        };
+        let copy = rosoom_render::visio_copy(pages.iter().map(|v| v.page.as_ref()));
+        let opened =
+            copy.and_then(|session| replace_document(&w, &mut editor, session, None, None));
+        drop(editor);
+        if opened.is_ok() {
+            w.invoke_opened();
+            w.set_dirty(true);
+        } else {
+            let message = if w.get_rtl() {
+                "تعذّر إنشاء نسخة ضمن حدود التحرير. بقي الرسم الأصلي مفتوحًا."
+            } else {
+                "The copy exceeds the editing limits. The original drawing is still open."
+            };
+            w.set_error(message.into());
+        }
+    });
     let (unlock, locked) = (open.clone(), state.clone());
     ui.on_edit_locked(move || {
         let file = locked.borrow().current_file.clone();

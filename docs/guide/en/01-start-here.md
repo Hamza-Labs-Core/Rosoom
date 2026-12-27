@@ -14,7 +14,7 @@ The **Open** dialog offers these files: `.drawio`, `.dio`, `.xml`, `.svg`, `.png
 
 - Most `.drawio` diagrams open for editing.
 - A drawing that Rosoom can show but not edit, such as an SVG file without a diagram, a Visio drawing or a `.drawio` file with a shape tied to a connector, opens **view only**. A line at the top says: “View only: this diagram has parts Rosoom cannot edit.” You can zoom, change page and open another file, but you cannot change or save the drawing. See [A file opens view only](11-fix-problems.md#a-file-opens-view-only).
-- A Visio drawing (`.vsdx`) shows its real shapes with their patterns and shadows, connectors, groups, pictures and text. Colors come from the drawing’s palette, theme or individual shapes. Lines keep their weight, dashes, caps and arrows. Text keeps its position, angle and margins. Words keep their own size, color and style, and each paragraph its own alignment and direction. Press **Ctrl+F** to find text, including saved field values. A screen reader reads the matching labels. Words also keep their font if Rosoom has it, and otherwise show in a similar one. Rosoom never changes the file. If a page has something that Rosoom cannot show, the status bar names it.
+- A Visio drawing (`.vsdx`) shows its real shapes with their patterns and shadows, connectors, groups, pictures and text. Colors come from the drawing’s palette, theme or individual shapes. Lines keep their weight, dashes, caps and arrows. Text keeps its position, angle and margins. Words keep their own size, color and style, and each paragraph its own alignment and direction. Press <kbd>Ctrl+F</kbd> to find text, including saved field values. A screen reader reads the matching labels. Words also keep their font if Rosoom has it, and otherwise show in a similar one. Rosoom never changes the file. If a page has something that Rosoom cannot show, the status bar names it.
 
 ## The window
 
@@ -41,6 +41,18 @@ Press <kbd>Ctrl+K</kbd>, or click the command field. Type part of a command. Use
 
 Use the controls beside zoom in the status bar. These view changes leave the file and undo history alone.
 
-- **Overview map** (**F7**) shows the current page. The blue rectangle follows the visible area. Click a location to center it or drag the rectangle. With the map open, **Alt+Arrow** pans by a quarter of the window.
-- **Shape outline** (**F9**) lists visible shapes by page, layer and container in editable diagrams. Type part of a name to filter the list. Use **↑** and **↓** or **Page Up** and **Page Down**, then **Enter** to go to the shape. A group can be selected as a unit. Hidden shapes and children of folded containers are omitted. In view-only drawings use **Ctrl+F** to find text.
-- **Full screen** (**F11**) hides the side panels while keeping the editing tools available. Use the page arrows or **Page Down** and **Page Up** to present the pages in order. **Esc** closes an open search first. Press **Esc** or **F11** to restore the window and panels.
+- **Overview map** (<kbd>F7</kbd>) shows the current page. The blue rectangle follows the visible area. Click a location to center it or drag the rectangle. With the map open, <kbd>Alt+Arrow</kbd> pans by a quarter of the window.
+- **Shape outline** (<kbd>F9</kbd>) lists visible shapes by page, layer and container in editable diagrams. Type part of a name to filter the list. Use <kbd>↑</kbd> and <kbd>↓</kbd> or <kbd>Page Up</kbd> and <kbd>Page Down</kbd>, then <kbd>Enter</kbd> to go to the shape. A group can be selected as a unit. Hidden shapes and children of folded containers are omitted. In view-only drawings use <kbd>Ctrl+F</kbd> to find text.
+- **Full screen** (<kbd>F11</kbd>) hides the side panels while keeping the editing tools available. Use the page arrows or <kbd>Page Down</kbd> and <kbd>Page Up</kbd> to present the pages in order. <kbd>Esc</kbd> closes an open search first. Press <kbd>Esc</kbd> or <kbd>F11</kbd> to restore the window and panels.
+
+## Make a draw.io copy of a Visio drawing
+
+Open the `.vsdx` file. Each page uses its own paper size and scale. Backgrounds appear behind the drawing, starting with the deepest background. A repeated reference stops the chain. The status bar names parts that could not be shown.
+
+1. Press <kbd>Alt+F8</kbd> to move between hints and links. Press <kbd>Alt+Enter</kbd> to follow a link. Press <kbd>F8</kbd> to read comments.
+2. Press <kbd>F12</kbd> or choose **Make draw.io copy**. Review the conversion details, then choose **Make copy**. The original stays unchanged.
+3. Under **Layers**, show or hide a layer. Unlock a locked layer before editing its shapes. A shape on several layers uses the first visible one, or the first listed if all are hidden. The original numbers remain in `visioLayers`. The print flag stays in the file as `visioPrint`.
+4. Select a shape and press <kbd>Ctrl+M</kbd> to read its data. Match the numbers on `visioLabel1`, `visioPrompt1` and `visioValue1` to read each field. The first link is active. Other destinations stay in the data. Press <kbd>F8</kbd> for comments.
+5. Press <kbd>Ctrl+S</kbd> and choose a new `.drawio` file.
+
+The copy uses one picture per shape. You can move and resize the pictures. Text and connectors are part of the pictures. Formulas do not recalculate. Backgrounds become separate layers on each page. If the drawing exceeds the editing limits, the original remains open.

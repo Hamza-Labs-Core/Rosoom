@@ -9,7 +9,7 @@ use std::{
 pub(crate) mod drawio;
 pub(crate) mod office;
 pub(crate) mod svg;
-mod visio;
+pub(crate) mod visio;
 mod weight;
 const MAX: usize = 8 * 1024 * 1024;
 pub(crate) const XML_LIMIT: usize = 2 * 1024 * 1024;
