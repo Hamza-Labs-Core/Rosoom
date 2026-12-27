@@ -158,3 +158,138 @@ fn the_line_follows_a_moved_shape() {
     assert_eq!(corners(page), [(400., 320.), (570., 320.), (570., 460.)]);
     assert!(page.edges[0].waypoints.is_empty(), "no bends were added");
 }
+
+fn check_viewer(xml: &str, path: &[Point]) {
+    let page = rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0);
+    let line = page.items.iter().find_map(|item| match item {
+        rosoom_core::Item::Connector { points, .. } => Some(points),
+        _ => None,
+    });
+    assert_eq!(line.unwrap().as_slice(), path);
+}
+
+#[test]
+fn first_elbow_bend_can_override_the_named_direction() {
+    let cells = cell("a", "", HOME) + &cell("b", "", [480., 400., 100., 40.]);
+    for (style, x, y, vertical) in [
+        ("horizontal", 440, 250, true),
+        ("horizontal", 440, 500, true),
+        ("vertical", 250, 370, false),
+        ("vertical", 620, 370, false),
+        ("vertical", 620, 250, false),
+        ("vertical", 440, 370, true),
+        ("horizontal", 440, 370, false),
+    ] {
+        let style = format!("edgeStyle=elbowEdgeStyle;elbow={style};rounded=0;endArrow=none;");
+        let xml = file(&cells, &style).replace(
+            r#"relative="1" as="geometry"/>"#,
+            &format!(r#"relative="1" as="geometry"><Array as="points"><mxPoint x="{x}" y="{y}"/><mxPoint x="100" y="100"/></Array></mxGeometry>"#));
+        let mut s = opened(&xml);
+        let path = corners(&s.pages()[0]);
+        let (x, y) = (x as f32, y as f32);
+        let shared = if vertical {
+            [(350., y), (530., y)]
+        } else {
+            [(x, 320.), (x, 420.)]
+        };
+        assert_eq!(path[1..3], shared);
+        check_viewer(&xml, &path);
+        let id = s.pages()[0].edges[0].id;
+        let (grip, at) = s.pages()[0].grips(id)[0];
+        let to = if vertical {
+            (at.0 + 5., 375.)
+        } else {
+            (445., at.1 + 5.)
+        };
+        assert!(s.bend(0, id, grip, to, 0., false).unwrap());
+        let after = corners(&s.pages()[0]);
+        assert_eq!(
+            after[1..3],
+            if vertical {
+                [(350., to.1), (530., to.1)]
+            } else {
+                [(to.0, 320.), (to.0, 420.)]
+            }
+        );
+        assert!(s.undo());
+        assert_eq!(corners(&s.pages()[0]), path);
+        assert!(s.redo());
+        assert_eq!(corners(&s.pages()[0]), after);
+        assert_eq!(
+            corners(&opened(&write_drawio(&s).unwrap()).pages()[0]),
+            after
+        );
+    }
+}
+
+#[test]
+fn a_shape_can_turn_its_own_limit_independently_of_the_other_end() {
+    let cells = cell(
+        "a",
+        "rotation=90;portConstraintRotation=1;portConstraint=north;",
+        [330., 300., 40., 40.],
+    ) + &cell("b", "portConstraint=west;", [480., 400., 100., 40.]);
+    let xml = file(
+        &cells,
+        "edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=none;",
+    );
+    let s = opened(&xml);
+    let path = corners(&s.pages()[0]);
+    assert_eq!(
+        path,
+        [(370., 320.), (425., 320.), (425., 420.), (480., 420.)]
+    );
+    check_viewer(&xml, &path);
+}
+
+#[test]
+fn edge_constraints_override_shape_sides_and_turn_with_each_end() {
+    let style = "edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=none;sourcePortConstraint=south;targetPortConstraint=north;";
+    for (pose, source, target) in [
+        ("", (350., 340.), (530., 400.)),
+        ("rotation=180;", (350., 340.), (530., 400.)),
+        (
+            "rotation=270;portConstraintRotation=1;",
+            (370., 320.),
+            (510., 420.),
+        ),
+        (
+            "direction=north;portConstraintRotation=1;",
+            (400., 320.),
+            (480., 420.),
+        ),
+        (
+            "direction=south;flipH=1;portConstraintRotation=1;",
+            (400., 320.),
+            (480., 420.),
+        ),
+        (
+            "flipV=1;portConstraintRotation=1;",
+            (350., 300.),
+            (530., 440.),
+        ),
+    ] {
+        let shape = format!("portConstraint=eastwest;{pose}");
+        let cells = cell("a", &shape, HOME) + &cell("b", &shape, [480., 400., 100., 40.]);
+        let xml = file(&cells, style);
+        let mut s = opened(&xml);
+        let path = corners(&s.pages()[0]);
+        assert_eq!(
+            (path[0], *path.last().unwrap()),
+            (source, target),
+            "{pose} {path:?}"
+        );
+        check_viewer(&xml, &path);
+        let id = s.pages()[0].nodes[0].id;
+        s.move_node(0, id, 10., 0.).unwrap();
+        let saved = write_drawio(&s).unwrap();
+        for key in [
+            "sourcePortConstraint=south",
+            "targetPortConstraint=north",
+            "portConstraint=eastwest",
+        ] {
+            assert!(saved.contains(key));
+        }
+        assert_eq!(corners(&opened(&saved).pages()[0]), corners(&s.pages()[0]));
+    }
+}

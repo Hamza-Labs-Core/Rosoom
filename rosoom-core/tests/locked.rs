@@ -1248,6 +1248,34 @@ fn only_a_route_of_its_own_changes_for_a_folded_lane() {
             assert!(own || right > 490., "{mark} {points:?}");
             let saved = write_drawio(&s).unwrap();
             assert!(saved.contains(&line), "{mark}\n{saved}");
+            if own {
+                let step = id(&s, "step");
+                s.move_node(0, step, 40., 0.).unwrap();
+                let saved = write_drawio(&s).unwrap();
+                assert!(!saved.contains(r#"<Array as="points">"#), "{saved}");
+                assert!(saved.contains("rosoomRoute=0;"));
+                let mut again = open(&saved);
+                let lane = id(&again, "two");
+                let edge = &again.pages()[0].edges[0];
+                assert!(edge.finds_its_way());
+                assert_eq!(
+                    again.pages()[0].route(edge.id).unwrap().points,
+                    s.pages()[0].route(s.pages()[0].edges[0].id).unwrap().points
+                );
+                again.fold(0, lane, false).unwrap();
+                let page = &again.pages()[0];
+                let path = page.outline(&page.edges[0]);
+                assert!(!page.edges[0].waypoints.is_empty());
+                assert_eq!(path[0].0, node(&again, "step").bounds.center().0);
+                assert_eq!(
+                    path.last().unwrap().0,
+                    node(&again, "last").bounds.center().0
+                );
+                assert!(
+                    path.windows(2)
+                        .all(|w| w[0].0 == w[1].0 || w[0].1 == w[1].1)
+                );
+            }
         }
     }
 }
