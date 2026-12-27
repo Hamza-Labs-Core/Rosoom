@@ -11,6 +11,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Alt+Arrow</kbd> | Pan with the map open |
 | <kbd>F9</kbd> | Search the shape outline in an editable diagram |
 | <kbd>Shift+F9</kbd> | Read diagram and check accessibility in an editable drawing |
+| <kbd>Ctrl+Shift+B</kbd> | Compare the active diagram with another version on disk |
 | <kbd>F11</kbd> | Toggle full screen. Esc exits |
 | <kbd>Page Up</kbd> / <kbd>Page Down</kbd> | Previous or next page in full screen |
 | <kbd>Ctrl+K</kbd> | Open the command field |
@@ -50,7 +51,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Ctrl+M</kbd> | Edit the data of the selection, the page and the file. <kbd>Ctrl+Enter</kbd> applies it |
 | <kbd>Ctrl+Home</kbd>, <kbd>Ctrl+End</kbd> | Fold or unfold the selected container |
 | <kbd>Shift+F10</kbd> | Open the menu for the selection |
-| <kbd>F6</kbd> or <kbd>Alt+U</kbd> | Go to the update bar, when it is shown |
+| <kbd>F6</kbd> or <kbd>Alt+U</kbd> | Go to the update bar or the plug-in and macro notice, when shown |
 | <kbd>Esc</kbd> | Close a menu or a dialog, and return to **Select**. In a number or color field of the inspector, go back to the old value |
 
 ## On the canvas
@@ -181,6 +182,16 @@ These keys work in cells, labels and every other text field.
 | <kbd>Enter</kbd> | Replace the word with the selected suggestion, or run the selected action |
 | <kbd>F7</kbd> | Move to the next misspelled word |
 | <kbd>Esc</kbd> | Close the spelling card |
+
+## While comparing versions
+
+| Keys | What it does |
+|---|---|
+| <kbd>↑</kbd>, <kbd>↓</kbd> | Jump to the previous or next changed shape, connector or page |
+| <kbd>Page Up</kbd>, <kbd>Page Down</kbd> | Jump five changes back or forward |
+| <kbd>Home</kbd>, <kbd>End</kbd> | Jump to the first or last change |
+| <kbd>Enter</kbd> | Focus and center the selected change on the canvas |
+| <kbd>Esc</kbd> | Close the comparison list and canvas highlights |
 
 ## Mind maps by keyboard
 

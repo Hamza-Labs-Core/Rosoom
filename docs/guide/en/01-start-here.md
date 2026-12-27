@@ -10,11 +10,13 @@ Rosoom follows the language and the theme of your computer. To choose your own, 
 
 ## What Rosoom can open
 
-The **Open** dialog offers these files: `.drawio`, `.dio`, `.xml`, `.svg`, `.png`, `.vsdx` and `.odg`.
+The **Open** dialog offers native and imported diagram files: `.drawio`, `.dio`, `.xml`, `.svg`, `.png`, `.vsdx`, `.vsdm`, `.vssm`, `.vstm`, `.odg`, `.excalidraw`, `.graphml`, `.gliffy`, `.gon`, `.lucid`, `.rtb` and `.json`.
 
 - Most `.drawio` diagrams open for editing.
+- Diagrams exported from Excalidraw, GraphML (including yEd), Gliffy, Lucidchart and Miro open offline as editable diagrams that you can save as `.drawio`. See [Import from other diagram tools](02-open-and-save.md#import-from-other-diagram-tools).
+- If a `.drawio` file requests plug-ins or scripts, or a Visio file contains VBA macros, Rosoom shows a notice at the top: plug-ins and macros are never executed, and remain untouched in the file when you save. See [Plug-ins, macros and safe automation](02-open-and-save.md#plug-ins-macros-and-safe-automation).
 - A drawing that Rosoom can show but not edit, such as an SVG file without a diagram or a `.drawio` file with a shape tied to a connector, opens **view only**. A line at the top says: “View only: this diagram has parts Rosoom cannot edit.” You can zoom, change page and open another file, but you cannot change or save the drawing. See [A file opens view only](11-fix-problems.md#a-file-opens-view-only).
-- Open a Visio drawing (`.vsdx`) to edit shapes, labels and connectors. If conversion fails, Rosoom opens the drawing for viewing only.
+- Open a Visio drawing (`.vsdx` or `.vsdm`) to edit shapes, labels and connectors. If conversion fails, Rosoom opens the drawing for viewing only.
 
 ## The window
 
@@ -23,7 +25,7 @@ The **Open** dialog offers these files: `.drawio`, `.dio`, `.xml`, `.svg`, `.png
 - **Library pane.** The shape presets, **All shapes**, **Cloud**, **Pages** and **Layers**.
 - **Canvas.** The page on a dotted background.
 - **Inspector.** The properties of the selected shape or connector, and **Arrange** and **Diagram theme**.
-- **Status bar.** The page number, the count of shapes and connectors, **Check spelling**, **Overview map**, **Shape outline**, **Full screen**, the zoom buttons, and **Unsaved changes** or **Saved locally**.
+- **Status bar.** The page number, the count of shapes and connectors, **Check spelling**, **Overview map**, **Shape outline**, **Compare versions**, **Full screen**, the zoom buttons, and **Unsaved changes** or **Saved locally**.
 
 Hold the pointer over a button to see its name.
 
@@ -43,6 +45,7 @@ Use the controls beside zoom in the status bar. These view changes leave the fil
 
 - **Overview map** (<kbd>Alt+F7</kbd>, or <kbd>F7</kbd> in a view-only drawing) shows the current page. The blue rectangle follows the visible area. Click a location to center it or drag the rectangle. With the map open, <kbd>Alt+Arrow</kbd> pans by a quarter of the window.
 - **Shape outline** (<kbd>F9</kbd>) lists visible shapes by page, layer and container in editable diagrams. Type part of a name to filter the list. Use <kbd>↑</kbd> and <kbd>↓</kbd> or <kbd>Page Up</kbd> and <kbd>Page Down</kbd>, then <kbd>Enter</kbd> to go to the shape. A group can be selected as a unit. Hidden shapes and children of folded containers are omitted. In view-only drawings use <kbd>Ctrl+F</kbd> to find text.
+- **Compare versions** (<kbd>Ctrl+Shift+B</kbd>) compares the open diagram against another `.drawio` or `.vsdx` version on disk without changing either file. Colored marks highlight differences on the canvas, and a change list lets you jump to every added, removed, moved, resized or edited shape and connector across pages. See [Compare two versions of a diagram](02-open-and-save.md#compare-two-versions-of-a-diagram).
 - **Full screen** (<kbd>F11</kbd>) hides the side panels while keeping the editing tools available. Use the page arrows or <kbd>Page Down</kbd> and <kbd>Page Up</kbd> to present the pages in order. <kbd>Esc</kbd> closes an open search first. Press <kbd>Esc</kbd> or <kbd>F11</kbd> to restore the window and panels.
 
 ## Edit and save a Visio drawing

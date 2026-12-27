@@ -4,7 +4,7 @@
 **Security Posture:** `#![forbid(unsafe_code)]` across core/render crates, zero network/script execution, bounded XML/ZIP/path/raster budgets, full Arabic/RTL & Latin shaping via `nosos-text`.
 
 ## Architecture Overview
-- `rosoom-core` — Hardened parser, document/scene IR (`Scene`, shapes, connectors, groups, layers, styles), and format serializers (`.vsdx`, `.drawio`/`.mxfile`, `.svg`, Office DrawingML).
+- `rosoom-core` — Hardened parser, document/scene IR (`Scene`, shapes, connectors, groups, layers, styles), format serializers (`.vsdx`/`.vsdm`, `.drawio`/`.mxfile`, `.svg`, Office DrawingML), pure-Rust offline migration importers (`Excalidraw`, `GraphML`, `Gliffy`, `Lucidchart`, `Miro`), non-destructive multi-page version comparison (`compare`), and inert plug-in/VBA macro detection (`policy`). See `02-plugins-and-automation-policy.md`.
 - `rosoom-render` — Deterministic CPU vector & text renderer (tiny-skia + `nosos-text` BiDi/Arabic shaping), hit-testing, snap guides, and high-DPI PNG/SVG/PDF export.
 - `rosoom-slint` — Embeddable Slint canvas widget + standalone diagramming UI (Fluent-inspired dark/light & RTL/LTR chrome).
 - `fuzz` — Cargo-fuzz targets for untrusted `.vsdx`, `.drawio`, `.svg`, and DrawingML inputs.

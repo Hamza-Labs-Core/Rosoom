@@ -2,7 +2,9 @@
 
 Rosoom does not have these features in this version.
 
-- **Save as another file type.** Saving writes `.drawio` only. SVG, PNG, JPEG and WebP are for export. See [Open and save](02-open-and-save.md).
+- **Save as another file type.** Saving writes `.drawio` or Visio packages. SVG, PNG, JPEG and WebP are for export. See [Open and save](02-open-and-save.md).
+- **Run third-party plug-ins, scripts or VBA macros.** Rosoom never executes draw.io JavaScript plug-ins, `<script>` tags or Visio VBA macros, and keeps them untouched in the file when you save. See [Plug-ins, macros and safe automation](02-open-and-save.md#plug-ins-macros-and-safe-automation).
+- **Import vendor-only embeds from whiteboard tools.** Web embeds, hosted videos and proprietary smart tables in Excalidraw, Gliffy, Lucidchart or Miro exports are skipped and listed when you open the file.
 - **Edit or save a view-only drawing.** SVG files without an embedded diagram and some `.drawio` files open for viewing. See [A file opens view only](11-fix-problems.md#a-file-opens-view-only).
 - **Show everything in a Visio drawing.** Square gradients and some arrowheads look simpler than in Visio. Text shows without bullets, indents, spacing between paragraphs, raised or lowered letters, and lines through words. Justified text is not stretched, and text that Visio shows in capitals only by its format appears as it was typed: "ORDER" can show as "Order". A shadow that leans shows as one straight behind the shape. Shadows of text and pictures, shadows inside a shape, and other effects are not shown. Pictures in EMF or WMF format, objects of other programs and ink are not shown.
 - **Open FODG files** (`.fodg`). The **Open** dialog does not offer them.
