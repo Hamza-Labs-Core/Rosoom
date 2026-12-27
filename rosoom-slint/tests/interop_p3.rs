@@ -162,8 +162,8 @@ fn build_minimal_vsd_v6_arabic() -> Vec<u8> {
             write_ptr(&mut s, pt, off, len, fmt);
         }
         if list_sz > 1 {
-            for i in 0..ptrs.len() {
-                s.extend_from_slice(&(i as u32).to_le_bytes());
+            for i in 0..list_sz {
+                s.extend_from_slice(&i.to_le_bytes());
             }
         }
         s

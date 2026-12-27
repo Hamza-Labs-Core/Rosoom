@@ -194,7 +194,7 @@ fn editable_odg_imports_pages_layers_styles_connectors_groups_images_and_arabic_
     assert_eq!(edge.stroke.end_kind, Arrow::Triangle);
 
     // Lowered scene preserves linear gradient, RTL right alignment, bold text, and internal page link.
-    let lowered = session.lower().unwrap();
+    let lowered = session.to_document().unwrap();
     assert!(lowered.pages[0].items.iter().any(|item| matches!(
         item,
         Item::Shape(s) if matches!(s.fill, Some(Fill::Linear { .. }))

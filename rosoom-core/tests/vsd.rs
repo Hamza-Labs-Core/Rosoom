@@ -178,9 +178,7 @@ fn build_cfb_v3(streams: &[(&str, bool, &[u8])]) -> Vec<u8> {
     // Reserve FAT sectors themselves (up to 109 FAT sectors in header DIFAT).
     let fat_sectors_needed = (fat.len() + 128).div_ceil(128);
     let fat_first = data_sectors.len() as u32;
-    for _ in 0..fat_sectors_needed {
-        fat.push(FATSECT);
-    }
+    fat.extend(std::iter::repeat_n(FATSECT, fat_sectors_needed));
     let mut fat_bytes = Vec::with_capacity(fat_sectors_needed * 512);
     for &entry in &fat {
         fat_bytes.extend_from_slice(&entry.to_le_bytes());
