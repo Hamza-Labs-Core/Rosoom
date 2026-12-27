@@ -870,11 +870,12 @@ mod tests {
         };
         let rack = add("١٢٣", Box2::new(10., 10., 200., 240.));
         let device = add("Network switch", Box2::new(60., 203., 80., 30.));
-        add("موجّه", Box2::new(60., 203., 80., 30.));
+        // Aim just above the center of occupied unit 2 so unit 3 is closer than 1.
+        let router = add("موجّه", Box2::new(60., 185., 80., 30.));
         let page = &doc.pages()[0];
         assert_eq!(page.nodes[1].group_id, Some(rack));
         assert_eq!(page.rack_unit(device), Some(2));
-        assert_ne!(page.rack_unit(page.nodes[2].id), Some(2));
+        assert_eq!(page.rack_unit(router), Some(3));
         doc.move_node(0, device, 0., 30.).unwrap();
         assert_eq!(doc.pages()[0].rack_unit(device), Some(1));
         assert!(doc.undo());
