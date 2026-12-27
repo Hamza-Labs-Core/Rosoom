@@ -301,9 +301,9 @@ fn the_lanes_of_a_pool_in_a_pool_are_selected_and_changed() {
     assert_eq!(hand.said(), "Lane 2 of 3 «Lane 3»");
     let p = hand.page();
     let inner = p.nodes.iter().find(|n| n.label == "inner").unwrap();
-    let names: Vec<_> = p.pool_lanes(inner.id);
-    let names: Vec<_> = names.iter().map(|id| &node(&p, *id).label).collect();
-    assert_eq!(names, ["a", "Lane 3", "b"]);
+    let ids = p.pool_lanes(inner.id);
+    let labels: Vec<_> = ids.iter().map(|id| &node(&p, *id).label).collect();
+    assert_eq!(labels, ["a", "Lane 3", "b"]);
     assert_eq!(inner.bounds.h, 320.);
     hand.key(Key::Escape);
     assert_eq!(hand.said(), "Lane 1 of 2 «inner»");
