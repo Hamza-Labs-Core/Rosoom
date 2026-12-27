@@ -9,6 +9,7 @@ The spell checker reads these lists. They are in the format of Hunspell, packed 
 
 To read one: `gzip -dc ar.dic.gz`. The packed file is the source form of the list.
 
+
 en_US Hunspell Dictionary
 Version 2020.12.07
 Mon Dec 7 20:14:35 2020 -0500 [5ef55f9]
@@ -356,6 +357,7 @@ and Australian word list.  It is under the following copyright:
 
 Build Date: Mon Dec  7 20:19:27 EST 2020
 Wordlist Command: mk-list --accents=strip en_US 60
+
 
 en_GB-ise Hunspell Dictionary
 Version 2020.12.07
@@ -705,10 +707,12 @@ and Australian word list.  It is under the following copyright:
 Build Date: Mon Dec  7 20:19:30 EST 2020
 Wordlist Command: mk-list --accents=strip en_GB-ise 60
 
+
 Author of Hunspell-ar, the arabic dictionary for Hunspell (spellchecker):
 2006-2008, Mohamed Kebdani, med.kebdani (at) gmail.com
 Arabic Thesaurus
 2006-2009, Taha Zerrouki, taha_zerrouki at gawab.com
+
 
 
 GPL 2.0/LGPL 2.1/MPL 1.1 tri-license
@@ -718,6 +722,7 @@ The contents of this software may be used under the terms of the GNU General Pub
 Software distributed under these licenses is distributed on an "AS IS" basis,
 WITHOUT WARRANTY OF ANY KIND, either express or implied. See the licences
 for the specific language governing rights and limitations under the licenses.
+
 
 
 
