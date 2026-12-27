@@ -2,6 +2,10 @@
 //! draw.io style keys mapped to our existing ECMA geometry and local line work.
 use super::*;
 pub mod bpmn;
+mod bytecode;
+pub(crate) mod engineering;
+pub(crate) mod enterprise;
+pub mod floorplan;
 pub(crate) mod mockups;
 use anyhow::Context;
 
@@ -882,6 +886,867 @@ pub static LIBRARY: &[Entry] = &[
         "Message translator",
         "محوّل الرسائل",
     ),
+    // Story #119 — ArchiMate 3 / 3.2 (and 4 search parity)
+    drawn(
+        "archResource",
+        "ArchiMate",
+        "Strategy resource",
+        "مورد استراتيجي",
+    ),
+    drawn("archCapability", "ArchiMate", "Capability", "قدرة"),
+    drawn(
+        "archValueStream",
+        "ArchiMate",
+        "Value stream stage",
+        "مرحلة تدفق القيمة",
+    ),
+    drawn("archCourse", "ArchiMate", "Course of action", "مسار عمل"),
+    drawn("archActor", "ArchiMate", "Business actor", "فاعل أعمال"),
+    drawn("archRole", "ArchiMate", "Business role", "دور أعمال"),
+    drawn(
+        "archCollab",
+        "ArchiMate",
+        "Business collaboration",
+        "تعاون أعمال",
+    ),
+    drawn(
+        "archInterface",
+        "ArchiMate",
+        "Business interface",
+        "واجهة أعمال",
+    ),
+    drawn(
+        "archProcess",
+        "ArchiMate",
+        "Business process",
+        "عملية أعمال",
+    ),
+    drawn(
+        "archFunction",
+        "ArchiMate",
+        "Business function",
+        "وظيفة أعمال",
+    ),
+    drawn(
+        "archInteraction",
+        "ArchiMate",
+        "Business interaction",
+        "تفاعل أعمال",
+    ),
+    drawn("archEvent", "ArchiMate", "Business event", "حدث أعمال"),
+    drawn("archService", "ArchiMate", "Business service", "خدمة أعمال"),
+    drawn("archObject", "ArchiMate", "Business object", "كائن أعمال"),
+    drawn(
+        "archContract",
+        "ArchiMate",
+        "Business contract",
+        "عقد أعمال",
+    ),
+    drawn(
+        "archRepresentation",
+        "ArchiMate",
+        "Business representation",
+        "تمثيل أعمال",
+    ),
+    drawn("archProduct", "ArchiMate", "Business product", "منتج أعمال"),
+    drawn(
+        "archComponent",
+        "ArchiMate",
+        "Application component",
+        "مكوّن تطبيقي",
+    ),
+    drawn("archNode", "ArchiMate", "Technology node", "عقدة تقنية"),
+    drawn("archDevice", "ArchiMate", "Technology device", "جهاز تقني"),
+    drawn(
+        "archSystemSoftware",
+        "ArchiMate",
+        "System software",
+        "برمجيات النظام",
+    ),
+    drawn(
+        "archNetwork",
+        "ArchiMate",
+        "Communication network",
+        "شبكة اتصال",
+    ),
+    drawn("archPath", "ArchiMate", "Communication path", "مسار اتصال"),
+    drawn(
+        "archArtifact",
+        "ArchiMate",
+        "Technology artifact",
+        "ملف تقني",
+    ),
+    drawn(
+        "archFacility",
+        "ArchiMate",
+        "Physical facility",
+        "منشأة مادية",
+    ),
+    drawn(
+        "archEquipment",
+        "ArchiMate",
+        "Physical equipment",
+        "معدات مادية",
+    ),
+    drawn("archMaterial", "ArchiMate", "Physical material", "مادة خام"),
+    drawn(
+        "archDistribution",
+        "ArchiMate",
+        "Distribution network",
+        "شبكة توزيع",
+    ),
+    drawn("archStakeholder", "ArchiMate", "Stakeholder", "صاحب مصلحة"),
+    drawn("archDriver", "ArchiMate", "Driver", "دافع"),
+    drawn("archAssessment", "ArchiMate", "Assessment", "تقييم"),
+    drawn("archGoal", "ArchiMate", "Goal", "هدف"),
+    drawn("archOutcome", "ArchiMate", "Outcome", "محصّلة"),
+    drawn("archPrinciple", "ArchiMate", "Principle", "مبدأ"),
+    drawn(
+        "archRequirement",
+        "ArchiMate",
+        "ArchiMate requirement",
+        "متطلب معماري",
+    ),
+    drawn("archConstraint", "ArchiMate", "Constraint", "قيد"),
+    drawn("archMeaning", "ArchiMate", "Meaning", "دلالة"),
+    drawn("archValue", "ArchiMate", "Value", "قيمة"),
+    drawn("archWorkPackage", "ArchiMate", "Work package", "حزمة عمل"),
+    drawn("archDeliverable", "ArchiMate", "Deliverable", "مُخرَج تسليم"),
+    drawn("archPlateau", "ArchiMate", "Plateau", "هضبة بنية"),
+    drawn("archGap", "ArchiMate", "Implementation gap", "فجوة تنفيذ"),
+    drawn(
+        "archLocation",
+        "ArchiMate",
+        "ArchiMate location",
+        "موقع معماري",
+    ),
+    drawn(
+        "archGrouping",
+        "ArchiMate",
+        "ArchiMate grouping",
+        "تجميع معماري",
+    ),
+    drawn("archJunctionAnd", "ArchiMate", "AND junction", "ملتقى عطف"),
+    drawn("archJunctionOr", "ArchiMate", "OR junction", "ملتقى تخيير"),
+    // Story #119 — SysML
+    drawn(
+        "mxgraph.sysml.compDef",
+        "SysML",
+        "SysML block",
+        "كتلة SysML",
+    ),
+    drawn(
+        "mxgraph.sysml.req",
+        "SysML",
+        "SysML requirement",
+        "متطلب SysML",
+    ),
+    drawn(
+        "mxgraph.sysml.package",
+        "SysML",
+        "SysML diagram frame",
+        "إطار SysML",
+    ),
+    drawn(
+        "mxgraph.sysml.package2",
+        "SysML",
+        "SysML package",
+        "حزمة SysML",
+    ),
+    drawn(
+        "mxgraph.sysml.port1",
+        "SysML",
+        "Flow port (in)",
+        "منفذ تدفق داخلي",
+    ),
+    drawn(
+        "mxgraph.sysml.port2",
+        "SysML",
+        "Flow port (out)",
+        "منفذ تدفق خارجي",
+    ),
+    drawn(
+        "mxgraph.sysml.port3",
+        "SysML",
+        "Flow port (inout)",
+        "منفذ تدفق ثنائي",
+    ),
+    drawn(
+        "mxgraph.sysml.paramDgm",
+        "SysML",
+        "Constraint block",
+        "كتلة قيود",
+    ),
+    drawn(
+        "mxgraph.sysml.consProp",
+        "SysML",
+        "Parametric property",
+        "خاصية معلمية",
+    ),
+    drawn("mxgraph.sysml.itemFlow", "SysML", "Item flow", "تدفق عنصر"),
+    drawn(
+        "mxgraph.sysml.callBehAct",
+        "SysML",
+        "Call behavior",
+        "استدعاء سلوك",
+    ),
+    drawn(
+        "mxgraph.sysml.sendSigAct",
+        "SysML",
+        "SysML send signal",
+        "إرسال إشارة SysML",
+    ),
+    drawn(
+        "mxgraph.sysml.accEvent",
+        "SysML",
+        "SysML accept event",
+        "التقاط حدث SysML",
+    ),
+    drawn(
+        "mxgraph.sysml.timeEvent",
+        "SysML",
+        "SysML time event",
+        "حدث زمني SysML",
+    ),
+    drawn(
+        "mxgraph.sysml.useCaseExtPt",
+        "SysML",
+        "Use case with extension points",
+        "حالة استخدام بنقاط تمديد",
+    ),
+    drawn(
+        "mxgraph.sysml.submachineState",
+        "SysML",
+        "Submachine state",
+        "حالة آلة فرعية",
+    ),
+    // Story #119 — Lean Value Stream Mapping
+    drawn(
+        "mxgraph.lean_mapping.manufacturing_process",
+        "Value stream",
+        "Manufacturing process",
+        "عملية تصنيع",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.shared_process",
+        "Value stream",
+        "Shared process",
+        "عملية مشتركة",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.data_box",
+        "Value stream",
+        "VSM data box",
+        "صندوق بيانات التدفق",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.outside_sources",
+        "Value stream",
+        "Supplier or customer",
+        "مورّد أو عميل",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.inventory_box",
+        "Value stream",
+        "Inventory triangle",
+        "مثلث المخزون",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.supermarket",
+        "Value stream",
+        "Supermarket",
+        "متجر سحب",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.buffer_or_safety_stock",
+        "Value stream",
+        "Safety stock",
+        "مخزون أمان",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.fifo_sequence_flow",
+        "Value stream",
+        "FIFO lane",
+        "مسار الوارد أولًا",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.production_kanban",
+        "Value stream",
+        "Production kanban",
+        "بطاقة كانبان إنتاج",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.withdrawal_kanban",
+        "Value stream",
+        "Withdrawal kanban",
+        "بطاقة كانبان سحب",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.signal_kanban",
+        "Value stream",
+        "Signal kanban",
+        "بطاقة كانبان إشارة",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.kanban_post",
+        "Value stream",
+        "Kanban post",
+        "حامل كانبان",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.push_arrow",
+        "Value stream",
+        "Push arrow",
+        "سهم دفع",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.physical_pull",
+        "Value stream",
+        "Pull arrow",
+        "سهم سحب",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.electronic_info_flow_edge",
+        "Value stream",
+        "Electronic information flow",
+        "تدفق معلومات إلكتروني",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.timeline",
+        "Value stream",
+        "Timeline ladder",
+        "سلم الزمن",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.operator",
+        "Value stream",
+        "Line operator",
+        "مشغّل خط",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.truck_shipment",
+        "Value stream",
+        "Truck shipment",
+        "شحنة نقل",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.kaizen_lightening_burst",
+        "Value stream",
+        "Kaizen burst",
+        "ومضة كايزن",
+    ),
+    drawn(
+        "mxgraph.lean_mapping.load_leveling",
+        "Value stream",
+        "Heijunka box",
+        "صندوق تسوية الإنتاج",
+    ),
+    // Story #120 — Floor plans
+    drawn("mxgraph.floorplan.wall", "Floor plan", "Floor wall", "جدار"),
+    drawn(
+        "mxgraph.floorplan.wallCorner",
+        "Floor plan",
+        "Corner wall",
+        "جدار زاوية",
+    ),
+    drawn(
+        "mxgraph.floorplan.wallU",
+        "Floor plan",
+        "U-wall",
+        "جدار ثلاثي",
+    ),
+    drawn(
+        "mxgraph.floorplan.room",
+        "Floor plan",
+        "Enclosed room",
+        "غرفة مغلقة",
+    ),
+    drawn(
+        "mxgraph.floorplan.doorLeft",
+        "Floor plan",
+        "Left-hinged door",
+        "باب مفصلي أيسر",
+    ),
+    drawn(
+        "mxgraph.floorplan.doorRight",
+        "Floor plan",
+        "Right-hinged door",
+        "باب مفصلي أيمن",
+    ),
+    drawn(
+        "mxgraph.floorplan.doorDouble",
+        "Floor plan",
+        "Double door",
+        "باب مزدوج",
+    ),
+    drawn(
+        "mxgraph.floorplan.doorSliding",
+        "Floor plan",
+        "Sliding door",
+        "باب منزلق",
+    ),
+    drawn(
+        "mxgraph.floorplan.window",
+        "Floor plan",
+        "Wall window",
+        "نافذة جدار",
+    ),
+    drawn(
+        "mxgraph.floorplan.windowBay",
+        "Floor plan",
+        "Bay window",
+        "نافذة بارزة",
+    ),
+    drawn(
+        "mxgraph.floorplan.desk",
+        "Floor plan",
+        "Office desk",
+        "مكتب عمل",
+    ),
+    drawn(
+        "mxgraph.floorplan.workstation",
+        "Floor plan",
+        "Corner workstation",
+        "محطة عمل زاوية",
+    ),
+    drawn(
+        "mxgraph.floorplan.chair",
+        "Floor plan",
+        "Visitor chair",
+        "كرسي زيارة",
+    ),
+    drawn(
+        "mxgraph.floorplan.office_chair",
+        "Floor plan",
+        "Swivel chair",
+        "كرسي مكتب دوار",
+    ),
+    drawn(
+        "mxgraph.floorplan.table",
+        "Floor plan",
+        "Round table",
+        "طاولة دائرية",
+    ),
+    drawn(
+        "mxgraph.floorplan.table_conference",
+        "Floor plan",
+        "Conference table",
+        "طاولة اجتماعات",
+    ),
+    drawn("mxgraph.floorplan.couch", "Floor plan", "Sofa", "أريكة"),
+    drawn(
+        "mxgraph.floorplan.bookcase",
+        "Floor plan",
+        "Storage cabinet",
+        "خزانة تخزين",
+    ),
+    drawn(
+        "mxgraph.floorplan.stairs",
+        "Floor plan",
+        "Staircase",
+        "درج مستقيم",
+    ),
+    drawn(
+        "mxgraph.floorplan.spiral_stairs",
+        "Floor plan",
+        "Spiral stairs",
+        "درج حلزوني",
+    ),
+    drawn(
+        "mxgraph.floorplan.elevator",
+        "Floor plan",
+        "Elevator",
+        "مصعد",
+    ),
+    drawn(
+        "mxgraph.floorplan.plant",
+        "Floor plan",
+        "Potted plant",
+        "نبات داخلي",
+    ),
+    drawn(
+        "mxgraph.floorplan.dimension",
+        "Floor plan",
+        "Dimension line",
+        "خط أبعاد",
+    ),
+    drawn(
+        "mxgraph.floorplan.dimensionBottom",
+        "Floor plan",
+        "Bottom dimension line",
+        "خط أبعاد سفلي",
+    ),
+    // Story #125 — Electrical
+    drawn(
+        "mxgraph.electrical.resistors.resistor_1",
+        "Electrical",
+        "IEC resistor",
+        "مقاومة قياسية",
+    ),
+    drawn(
+        "mxgraph.electrical.resistors.resistor_2",
+        "Electrical",
+        "Zigzag resistor",
+        "مقاومة متعرجة",
+    ),
+    drawn(
+        "mxgraph.electrical.resistors.potentiometer_1",
+        "Electrical",
+        "Potentiometer",
+        "مقاومة متغيرة",
+    ),
+    drawn(
+        "mxgraph.electrical.capacitors.capacitor_1",
+        "Electrical",
+        "Capacitor",
+        "مكثف",
+    ),
+    drawn(
+        "mxgraph.electrical.capacitors.capacitor_2",
+        "Electrical",
+        "Polarized capacitor",
+        "مكثف مستقطب",
+    ),
+    drawn(
+        "mxgraph.electrical.inductors.inductor_3",
+        "Electrical",
+        "Inductor coil",
+        "ملف حثي",
+    ),
+    drawn(
+        "mxgraph.electrical.inductors.transformer_1",
+        "Electrical",
+        "Transformer",
+        "محوّل كهربائي",
+    ),
+    drawn(
+        "mxgraph.electrical.diodes.diode",
+        "Electrical",
+        "Semiconductor diode",
+        "ثنائي شبه موصل",
+    ),
+    drawn(
+        "mxgraph.electrical.diodes.zener_diode_2",
+        "Electrical",
+        "Zener diode",
+        "ثنائي زينر",
+    ),
+    drawn(
+        "mxgraph.electrical.opto_electronics.led_2",
+        "Electrical",
+        "LED diode",
+        "ثنائي باعث للضوء",
+    ),
+    drawn(
+        "mxgraph.electrical.transistors.npn_transistor_1",
+        "Electrical",
+        "NPN transistor",
+        "ترانزستور NPN",
+    ),
+    drawn(
+        "mxgraph.electrical.transistors.pnp_transistor_1",
+        "Electrical",
+        "PNP transistor",
+        "ترانزستور PNP",
+    ),
+    drawn(
+        "mxgraph.electrical.mosfets1.n-channel_mosfet_1",
+        "Electrical",
+        "N-channel MOSFET",
+        "ترانزستور MOSFET",
+    ),
+    drawn(
+        "mxgraph.electrical.abstract.operational_amp_1",
+        "Electrical",
+        "Operational amplifier",
+        "مضخم عملياتي",
+    ),
+    drawn(
+        "mxgraph.electrical.miscellaneous.monocell_battery",
+        "Electrical",
+        "DC battery",
+        "بطارية تيار مستمر",
+    ),
+    drawn(
+        "elSourceAc",
+        "Electrical",
+        "AC voltage source",
+        "مصدر جهد متردد",
+    ),
+    drawn(
+        "elSourceDc",
+        "Electrical",
+        "DC voltage source",
+        "مصدر جهد مستمر",
+    ),
+    drawn(
+        "mxgraph.electrical.signal_sources.protective_earth",
+        "Electrical",
+        "Earth ground",
+        "تأريض كهربائي",
+    ),
+    drawn(
+        "mxgraph.electrical.signal_sources.chassis",
+        "Electrical",
+        "Chassis ground",
+        "أرضي الهيكل",
+    ),
+    drawn(
+        "mxgraph.electrical.electro-mechanical.simple_switch",
+        "Electrical",
+        "SPST switch",
+        "مفتاح فصل ووصل",
+    ),
+    drawn(
+        "mxgraph.electrical.electro-mechanical.spdt",
+        "Electrical",
+        "SPDT changeover switch",
+        "مفتاح تحويل ثنائي",
+    ),
+    drawn(
+        "mxgraph.electrical.miscellaneous.fuse_2",
+        "Electrical",
+        "Electrical fuse",
+        "منصهر حماية",
+    ),
+    drawn(
+        "elLogicAnd",
+        "Electrical",
+        "Logic AND gate",
+        "بوابة منطقية AND",
+    ),
+    drawn(
+        "elLogicNand",
+        "Electrical",
+        "Logic NAND gate",
+        "بوابة منطقية NAND",
+    ),
+    drawn(
+        "elLogicOr",
+        "Electrical",
+        "Logic OR gate",
+        "بوابة منطقية OR",
+    ),
+    drawn(
+        "elLogicNor",
+        "Electrical",
+        "Logic NOR gate",
+        "بوابة منطقية NOR",
+    ),
+    drawn(
+        "elLogicXor",
+        "Electrical",
+        "Logic XOR gate",
+        "بوابة منطقية XOR",
+    ),
+    drawn(
+        "mxgraph.electrical.logic_gates.inverter_2",
+        "Electrical",
+        "Logic NOT inverter",
+        "عاكس منطقي NOT",
+    ),
+    drawn(
+        "mxgraph.electrical.abstract.node",
+        "Electrical",
+        "Solder junction dot",
+        "نقطة لحام وتفرع",
+    ),
+    // Story #125 — Pipes & P&ID
+    drawn(
+        "mxgraph.pid.piping.double_flange",
+        "Pipes and P&ID",
+        "Flanged pipe",
+        "أنبوب ذو شفة",
+    ),
+    drawn(
+        "mxgraph.pid.piping.concentric_reducer",
+        "Pipes and P&ID",
+        "Pipe reducer",
+        "وصلة تضييق أنبوب",
+    ),
+    drawn("pidGateValve", "Pipes and P&ID", "Gate valve", "صمام بوابة"),
+    drawn(
+        "pidGlobeValve",
+        "Pipes and P&ID",
+        "Globe valve",
+        "صمام كروي السدادة",
+    ),
+    drawn("pidBallValve", "Pipes and P&ID", "Ball valve", "صمام كرة"),
+    drawn(
+        "pidCheckValve",
+        "Pipes and P&ID",
+        "P&ID check valve",
+        "صمام عدم رجوع للأنابيب",
+    ),
+    drawn(
+        "pidControlValve",
+        "Pipes and P&ID",
+        "Diaphragm control valve",
+        "صمام تحكم بغشاء",
+    ),
+    drawn(
+        "mxgraph.pid.pumps.centrifugal_pump_1",
+        "Pipes and P&ID",
+        "Centrifugal pump",
+        "مضخة طرد مركزي",
+    ),
+    drawn(
+        "mxgraph.pid.pumps.gear_pump",
+        "Pipes and P&ID",
+        "Gear pump",
+        "مضخة تروس",
+    ),
+    drawn(
+        "mxgraph.pid.compressors.centrifugal_compressor",
+        "Pipes and P&ID",
+        "Gas compressor",
+        "ضاغط غاز",
+    ),
+    drawn(
+        "mxgraph.pid.vessels.pressurized_vessel",
+        "Pipes and P&ID",
+        "Pressure vessel",
+        "وعاء ضغط",
+    ),
+    drawn(
+        "mxgraph.pid.vessels.storage_tank",
+        "Pipes and P&ID",
+        "Storage tank",
+        "خزان سوائل",
+    ),
+    drawn(
+        "mxgraph.pid.vessels.tower",
+        "Pipes and P&ID",
+        "Distillation column",
+        "برج تقطير",
+    ),
+    drawn(
+        "mxgraph.pid.heat_exchangers.shell_and_tube_heat_exchanger_1",
+        "Pipes and P&ID",
+        "Shell-and-tube heat exchanger",
+        "مبادل حراري أنبوبي",
+    ),
+    drawn(
+        "mxgraph.pid.heat_exchangers.condenser",
+        "Pipes and P&ID",
+        "Overhead condenser",
+        "مكثف حراري",
+    ),
+    drawn(
+        "pidInstField",
+        "Pipes and P&ID",
+        "Field instrument",
+        "جهاز قياس ميداني",
+    ),
+    drawn(
+        "pidInstRoom",
+        "Pipes and P&ID",
+        "Control room instrument",
+        "جهاز غرفة التحكم",
+    ),
+    drawn(
+        "mxgraph.pid2inst.sharedCont",
+        "Pipes and P&ID",
+        "PLC shared indicator",
+        "مؤشر تحكم مشترك",
+    ),
+    // Story #125 — Fluid power
+    drawn(
+        "mxgraph.fluid_power.x10020",
+        "Fluid power",
+        "2/2 directional valve",
+        "صمام توجيهي 2/2",
+    ),
+    drawn(
+        "mxgraph.fluid_power.x10050",
+        "Fluid power",
+        "3/2 directional valve",
+        "صمام توجيهي 3/2",
+    ),
+    drawn(
+        "mxgraph.fluid_power.x10090",
+        "Fluid power",
+        "4/2 directional valve",
+        "صمام توجيهي 4/2",
+    ),
+    drawn(
+        "mxgraph.fluid_power.x10150",
+        "Fluid power",
+        "4/3 directional valve",
+        "صمام توجيهي 4/3",
+    ),
+    drawn(
+        "mxgraph.fluid_power.x10380",
+        "Fluid power",
+        "Hydraulic check valve",
+        "صمام عدم رجوع هيدروليكي",
+    ),
+    drawn(
+        "mxgraph.fluid_power.x10450",
+        "Fluid power",
+        "Pressure relief valve",
+        "صمام تنفيس الضغط",
+    ),
+    drawn(
+        "mxgraph.fluid_power.x10580",
+        "Fluid power",
+        "Throttle flow valve",
+        "صمام خنق التدفق",
+    ),
+    drawn(
+        "mxgraph.fluid_power.x11250",
+        "Fluid power",
+        "Single-acting cylinder",
+        "أسطوانة أحادية الفعل",
+    ),
+    drawn(
+        "mxgraph.fluid_power.x11290",
+        "Fluid power",
+        "Double-acting cylinder",
+        "أسطوانة ثنائية الفعل",
+    ),
+    drawn(
+        "mxgraph.fluid_power.x10850",
+        "Fluid power",
+        "Hydraulic pump",
+        "مضخة هيدروليكية",
+    ),
+    drawn(
+        "mxgraph.fluid_power.x10870",
+        "Fluid power",
+        "Variable hydraulic pump",
+        "مضخة هيدروليكية متغيرة",
+    ),
+    drawn(
+        "mxgraph.fluid_power.x10910",
+        "Fluid power",
+        "Pneumatic compressor",
+        "ضاغط هوائي",
+    ),
+    drawn(
+        "mxgraph.fluid_power.x10940",
+        "Fluid power",
+        "Hydraulic motor",
+        "محرك هيدروليكي",
+    ),
+    drawn(
+        "mxgraph.fluid_power.x11520",
+        "Fluid power",
+        "Fluid filter",
+        "مرشح موائع",
+    ),
+    drawn(
+        "mxgraph.fluid_power.x11450",
+        "Fluid power",
+        "Hydraulic reservoir",
+        "خزان هيدروليكي",
+    ),
+    drawn(
+        "mxgraph.fluid_power.x11490",
+        "Fluid power",
+        "Hydraulic accumulator",
+        "مركم هيدروليكي",
+    ),
 ];
 // Snapshots share both the original style and its last local outline. Translation,
 // paint and text changes do not invalidate guides. A resize replaces one entry.
@@ -901,6 +1766,10 @@ struct StyleData {
     takes_shapes: bool,
     lifeline_head: Option<f32>,
     titled: bool,
+    is_wall: bool,
+    is_opening: bool,
+    is_dimension: bool,
+    is_schematic: bool,
 }
 #[derive(Debug)]
 struct Cached {
@@ -936,6 +1805,16 @@ impl From<String> for ShapeStyle {
                 .and_then(|s| s.parse::<f32>().ok())
                 .unwrap_or(figures::LIFELINE_HEAD)
         });
+        let (is_wall, is_opening, is_dimension, is_schematic) = if might_be_specialist(shape) {
+            (
+                floorplan::is_wall_key(shape),
+                floorplan::is_opening_key(shape),
+                floorplan::is_dimension_key(shape),
+                engineering::is_known(shape),
+            )
+        } else {
+            (false, false, false, false)
+        };
         Self(std::sync::Arc::new(StyleData {
             spacing: crate::formats::drawio::said(&raw, "spacing").is_some(),
             opacity,
@@ -947,6 +1826,10 @@ impl From<String> for ShapeStyle {
             takes_shapes,
             lifeline_head,
             titled: titled(&raw),
+            is_wall,
+            is_opening,
+            is_dimension,
+            is_schematic,
             raw,
             ..Default::default()
         }))
@@ -999,6 +1882,18 @@ impl ShapeStyle {
     }
     pub(crate) fn has_opacity(&self) -> bool {
         self.0.opacity
+    }
+    pub(crate) fn is_wall(&self) -> bool {
+        self.0.is_wall
+    }
+    pub(crate) fn is_opening(&self) -> bool {
+        self.0.is_opening
+    }
+    pub(crate) fn is_dimension(&self) -> bool {
+        self.0.is_dimension
+    }
+    pub(crate) fn is_schematic(&self) -> bool {
+        self.0.is_schematic
     }
 
     pub(crate) fn at(
@@ -1117,8 +2012,14 @@ impl edit::DiagramNode {
                 });
             }
             figures::dot(key, &self.source_style, sh);
-            if key.starts_with("mxgraph.bpmn.") {
-                bpmn::ink(&self.source_style, i, sh);
+            if might_be_specialist(key) {
+                if key.starts_with("mxgraph.bpmn.") {
+                    bpmn::ink(&self.source_style, i, sh);
+                } else {
+                    enterprise::ink(key, i, sh);
+                    floorplan::ink(key, i, sh);
+                    engineering::ink(key, i, sh);
+                }
             }
         }
         if !self.source_style.has_effects() {
@@ -1134,6 +2035,10 @@ impl edit::DiagramNode {
             .collect();
         Ok(g)
     }
+}
+
+pub(crate) fn might_be_specialist(k: &str) -> bool {
+    matches!(k.as_bytes().first(), Some(b'm' | b'a' | b'b' | b'e' | b'p'))
 }
 
 pub(crate) fn plain(raw: &str) -> bool {
@@ -1181,7 +2086,11 @@ pub fn key(raw: &str) -> &str {
 }
 pub fn unknown(raw: &str) -> Option<&str> {
     let k = key(raw);
-    if matches!(k, "mxgraph.bpmn.task2" | "mxgraph.bpmn.data2") {
+    if matches!(k, "mxgraph.bpmn.task2" | "mxgraph.bpmn.data2")
+        || enterprise::is_known(k)
+        || floorplan::is_known(k)
+        || engineering::is_known(k)
+    {
         return None;
     }
     // `text` and `group` are draw.io's names for boxes without an outline.
@@ -1203,6 +2112,12 @@ pub fn entry(raw: &str) -> Option<&'static Entry> {
         "mxgraph.bpmn.task2" => return LIBRARY.iter().find(|e| e.key == "mxgraph.bpmn.task"),
         "mxgraph.bpmn.data2" => return LIBRARY.iter().find(|e| e.key == "bpmnObject"),
         _ => {}
+    }
+    if let Some(arch_key) = enterprise::resolve_archimate_entry(raw) {
+        return LIBRARY.iter().find(|e| e.key == arch_key);
+    }
+    if let Some(eng_key) = engineering::resolve_entry(raw) {
+        return LIBRARY.iter().find(|e| e.key == eng_key);
     }
     if let Some(role) = crate::formats::drawio::said(raw, "rosoomArchitecture")
         && let Some(spec) = crate::panel::architecture(role)
@@ -1352,10 +2267,20 @@ fn band(b: Box2, horizontal: bool, [first, last]: [f32; 2]) -> Option<crate::Pat
 }
 pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
     let k = key(raw);
-    if k.starts_with("bpmn")
-        && let Some(style) = bpmn::style(k)
-    {
-        return geometry(&style, b);
+    if might_be_specialist(k) {
+        if k.starts_with("bpmn")
+            && let Some(style) = bpmn::style(k)
+        {
+            return geometry(&style, b);
+        }
+        if let Some(style) = enterprise::archimate_style(k) {
+            return geometry(&style, b);
+        }
+        if !k.starts_with("mxgraph.")
+            && let Some(style) = engineering::style(k)
+        {
+            return geometry(&style, b);
+        }
     }
     if let Some(spec) = crate::panel::architecture(raw) {
         return geometry(&spec.style(raw), b);
@@ -1688,8 +2613,12 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
             stroke: Some(Stroke::default()),
         });
     }
-    if k.starts_with("mxgraph.bpmn.") {
-        bpmn::draw(raw, k, b, &mut g)?;
+    if might_be_specialist(k) {
+        if k.starts_with("mxgraph.bpmn.") {
+            bpmn::draw(raw, k, b, &mut g)?;
+        } else if !enterprise::draw(raw, k, b, &mut g)? && !floorplan::draw(raw, k, b, &mut g)? {
+            engineering::draw(raw, k, b, &mut g)?;
+        }
     }
     if g.sites.is_empty() {
         for (x, y, degrees) in [
@@ -1854,6 +2783,8 @@ pub fn adjustments(style: &str, b: Box2) -> impl Iterator<Item = Adjustment> + '
             ("mxgraph.arrows2.twoWayArrow", "dx") => ("Head length", "طول الرأس", 0.5, w / 2.),
             ("mxgraph.arrows2.arrow", "dx") => ("Head length", "طول الرأس", 40., w),
             ("mxgraph.arrows2.arrow", "dy") => ("Shaft inset", "تضييق الساق", 0.6, 1.),
+            (_, "wallThickness") => ("Wall thickness", "سُمك الجدار", 10., w.min(h) * 0.45),
+            (_, "xSize") => ("Header width", "عرض العنوان", w * 0.44, w * 0.85),
             (_, "dx" | "dx1") => ("Head length", "طول الرأس", 0.5, w),
             (_, "dy" | "dy1") => ("Shaft inset", "تضييق الساق", 0.5, 1.),
             _ => return None,
@@ -1883,6 +2814,8 @@ pub fn adjustments(style: &str, b: Box2) -> impl Iterator<Item = Adjustment> + '
                 (_, "notch" | "notch1") => (t / w, 0.5),
                 (_, "feather") => (0., t / 2.),
                 (_, "dy" | "dy1") => (0.45, t / 2.),
+                (_, "wallThickness") => (t / w.max(1.), 0.5),
+                (_, "xSize") => (t / w.max(1.), 0.12),
                 (_, "dx2" | "notch2") => (1. - t / w, 0.),
                 _ => (1. - t / w, 0.2),
             };
@@ -1911,8 +2844,33 @@ pub fn adjustments(style: &str, b: Box2) -> impl Iterator<Item = Adjustment> + '
         })
     })
 }
+pub fn style_choices(raw: &str, edge: bool, rtl: bool) -> Vec<(String, String)> {
+    if edge {
+        let mut rows = bpmn::choices(raw, true, rtl);
+        rows.extend(enterprise::edge_choices(raw, rtl));
+        return rows;
+    }
+    let rows = bpmn::choices(raw, false, rtl);
+    if !rows.is_empty() {
+        return rows;
+    }
+    let rows = enterprise::node_choices(raw, rtl);
+    if !rows.is_empty() {
+        return rows;
+    }
+    let rows = floorplan::node_choices(raw, rtl);
+    if !rows.is_empty() {
+        return rows;
+    }
+    engineering::node_choices(raw, rtl)
+}
+
 pub fn handles(style: &str) -> &'static [&'static str] {
     match key(style) {
+        "mxgraph.floorplan.wallCorner" | "mxgraph.floorplan.wallU" | "mxgraph.floorplan.room" => {
+            &["wallThickness"]
+        }
+        "mxgraph.sysml.package" => &["xSize"],
         "singleArrow" | "doubleArrow" => &["arrowSize", "arrowWidth"],
         "mxgraph.arrows2.arrow" => &["dx", "dy", "notch"],
         "mxgraph.arrows2.stylisedArrow" => &["dx", "dy", "notch", "feather"],

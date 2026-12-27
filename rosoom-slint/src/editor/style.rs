@@ -485,10 +485,15 @@ impl Editor {
                 let cell = self.style_source().context("nothing with a style")?;
                 let text = self.active().style_text(cell).context("no text")?;
                 ui.set_diagram_mode(false);
-                let choices = rosoom_core::shapes::bpmn::choices(
+                let choices = rosoom_core::shapes::style_choices(
                     &text,
                     matches!(cell, Cell::Line(_)),
                     ui.get_rtl(),
+                );
+                tracing::debug!(
+                    edge = matches!(cell, Cell::Line(_)),
+                    choices = choices.len(),
+                    "opened style editor"
                 );
                 ui.set_bpmn_labels(model(
                     choices.iter().map(|(label, _)| label.as_str().into()),
