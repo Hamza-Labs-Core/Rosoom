@@ -12,6 +12,12 @@ The shapes are in groups, such as **General**, **Arrows**, **Basic**, **Flowchar
 
 With the keyboard, use <kbd>↑</kbd> and <kbd>↓</kbd> in the search field and press <kbd>Enter</kbd> to add the result. The six shapes you used most recently are listed first under **Recent**. When nothing matches, choose **Clear search**. To go back, press <kbd>Esc</kbd> or choose **Close library**.
 
+## Change shape
+
+Select one or more shapes and press <kbd>Shift+F7</kbd> or choose **Change shape** from the command palette. Search in English or Arabic, for example **Diamond** or **معين**. Use <kbd>↑</kbd> and <kbd>↓</kbd> to browse results or <kbd>Tab</kbd> to focus a tile. Press <kbd>Enter</kbd> to apply or <kbd>Esc</kbd> to cancel.
+
+The shapes keep their size, position, text, colours, links and data. Connectors stay attached and follow the new outline. Locked objects, groups, tables and connectors are skipped. Press <kbd>Ctrl+Z</kbd> once to undo the entire change.
+
 ## Draw a server rack
 
 1. In **All shapes**, search for **Rack**. Choose **Rack 8U (123)** for numbers on the left or **Rack 8U (١٢٣)** for Arabic digits on the right. Unit 1 is at the bottom.

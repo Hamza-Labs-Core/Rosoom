@@ -737,3 +737,63 @@ fn dragging_a_relation_leaves_only_a_connector() {
     assert_eq!(page.edges.len(), 1);
     assert!(page.edges[0].stroke.end_arrow);
 }
+
+#[test]
+fn change_shape_searches_both_languages_and_announces_without_inserting() {
+    for rtl in [false, true] {
+        let hand = Hand::new(rtl);
+        let ui = &hand.0;
+        ui.invoke_place_shape("rectangle".into(), false, 0., 0.);
+        hand.wait();
+        ui.invoke_change_picker();
+        hand.wait();
+        hand.key(Key::Escape);
+        hand.wait();
+        assert!(!ui.get_cloud_open());
+        ui.invoke_change_picker();
+        hand.wait();
+        let search = if rtl {
+            "البحث عن شكل بديل"
+        } else {
+            "Search replacement shapes"
+        };
+        let field = ElementHandle::find_by_accessible_label(ui, search)
+            .find(|e| e.size().width > 0.)
+            .unwrap();
+        let query = if rtl { "Diamond" } else { "معين" };
+        ui.set_shape_query(query.into());
+        ui.invoke_search_shapes(query.into());
+        hand.wait();
+        hand.key(Key::DownArrow);
+        let name = if rtl { "معين" } else { "Diamond" };
+        assert_eq!(field.accessible_description().as_deref(), Some(name));
+        // key advances the mock clock by two seconds. Read the live message
+        // before its four-second timer clears it.
+        hand.key(Key::Return);
+        assert_eq!(ui.get_error(), "");
+        assert!(!ui.get_cloud_open());
+        assert_eq!(
+            ui.get_route_status(),
+            if rtl {
+                "تم تغيير الشكل"
+            } else {
+                "Shape changed"
+            }
+        );
+        assert!(
+            ElementHandle::find_by_accessible_label(ui, ui.get_route_status().as_str())
+                .next()
+                .is_some()
+        );
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_secs(5));
+        assert_eq!(ui.get_route_status(), "");
+        let page = hand.page();
+        assert_eq!(page.nodes.len(), 1);
+        assert_eq!(page.nodes[0].kind, rosoom_core::edit::NodeKind::Diamond);
+        ui.invoke_command(Command::Undo);
+        assert_eq!(
+            hand.page().nodes[0].kind,
+            rosoom_core::edit::NodeKind::Rectangle
+        );
+    }
+}
