@@ -935,7 +935,17 @@ fn page_xml(
         } else if node.source_style.is_empty() {
             style.push_str(node.kind.drawio_style())
         } else {
-            style.push_str(&node.source_style)
+            let key = crate::shapes::key(&node.source_style);
+            if crate::network::builtin(key) {
+                let portable = crate::network::stencil(key)?;
+                style.push_str(
+                    &node
+                        .source_style
+                        .replacen(&format!("shape={key};"), &portable, 1),
+                );
+            } else {
+                style.push_str(&node.source_style)
+            }
         }
         if node.headline && !node.source_style.contains("fontStyle=") {
             style.push_str("fontStyle=1;");

@@ -294,6 +294,14 @@ pub fn reopen(id: &str, dir: &Path) -> Result<Library> {
     Ok(candidate.library)
 }
 #[test]
+fn each_download_has_terms() {
+    for source in SOURCES {
+        assert!(source.terms.starts_with("https://"), "{}", source.id);
+        assert!(!source.sentence.trim().is_empty(), "{}", source.id);
+    }
+}
+
+#[test]
 fn gated_source_and_cancel() {
     assert!(prepare("azure", Action::AgreeAndDownload, |_| true).is_err());
     assert!(read(&b"abc"[..], |_| false).is_err());

@@ -1476,6 +1476,35 @@ fn template_picker_preserves_unsaved_changes_until_confirmed() {
 }
 
 #[test]
+fn network_keyboard_library() {
+    use slint::platform::{Key, WindowEvent};
+    let ui = window();
+    speak(true);
+    ui.window().set_size(slint::LogicalSize::new(1440., 900.));
+    press(&ui, "كل الأشكال");
+    press(&ui, "البحث في الأشكال");
+    keys(&ui, "firewall");
+    assert_eq!(
+        ui.get_shape_tiles().row_data(0).unwrap().key.as_str(),
+        "netFirewall"
+    );
+    send(
+        &ui,
+        WindowEvent::KeyPressed {
+            text: Key::Return.into(),
+        },
+    );
+    send(
+        &ui,
+        WindowEvent::KeyReleased {
+            text: Key::Return.into(),
+        },
+    );
+    assert_eq!(ui.get_selection().resource_type.as_str(), "جدار حماية");
+    assert!(ui.get_selection_text().contains("جدار حماية"));
+}
+
+#[test]
 fn shape_library_search_insert_drop_and_recent() {
     use slint::{
         LogicalPosition, LogicalSize,

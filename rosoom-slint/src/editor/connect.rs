@@ -1389,8 +1389,16 @@ impl Editor {
                 self.cursor.fixed = locked.first().copied().into_iter().collect();
             }
         } else {
+            let (sx, sy) = if let [id] = self.cursor.nodes.as_slice()
+                && self.active().rack_unit(*id).is_some()
+                && let Some(n) = self.shape(*id)
+            {
+                (n.bounds.w, n.bounds.h)
+            } else {
+                (step, step)
+            };
             self.session
-                .move_selection(self.page, &self.cursor.nodes, dx * step, dy * step)?;
+                .move_selection(self.page, &self.cursor.nodes, dx * sx, dy * sy)?;
         }
         Ok(true)
     }
@@ -1406,11 +1414,21 @@ impl Editor {
                     (false, description) => format!("{label}. \u{2068}{description}\u{2069}"),
                 };
                 if let Some(role) = rosoom_core::shapes::entry(&n.source_style).filter(|e| {
-                    e.group == "Chen" || (e.group == "UML" && e.key != "partialRectangle")
+                    matches!(e.group, "Chen" | "Network")
+                        || e.key == "cloud"
+                        || (e.group == "UML" && e.key != "partialRectangle")
                 }) {
                     let kind = if rtl { role.ar } else { role.en };
+                    let mut kind = kind.to_owned();
+                    if let Some(unit) = self.active().rack_unit(id) {
+                        if rtl {
+                            kind.push_str(&format!("، الوحدة {unit}"));
+                        } else {
+                            kind.push_str(&format!(", unit {unit}"));
+                        }
+                    }
                     return if label.is_empty() {
-                        kind.to_owned()
+                        kind
                     } else {
                         format!("{kind} «\u{2068}{label}\u{2069}»")
                     };

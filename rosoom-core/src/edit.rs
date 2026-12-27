@@ -1501,6 +1501,11 @@ impl DiagramSession {
             .style()
             .ok_or_else(|| anyhow::anyhow!("install the set first"))?;
         let style = crate::shapes::retain(&style)?;
+        let bounds = self
+            .pages
+            .get(page)
+            .context("missing page")?
+            .rack_drop(&style, layer, None, bounds)?;
         let id = self.insert_node(page, layer, NodeKind::Rectangle, bounds, label)?;
         let node = self.pages[page].nodes.last_mut().unwrap();
         if matches!(
@@ -2182,6 +2187,10 @@ impl DiagramSession {
         let mut next = self.pages[page_idx].nodes[pos].bounds;
         next.x += dx;
         next.y += dy;
+        validate_box(next)?;
+        let page = &self.pages[page_idx];
+        let node = &page.nodes[pos];
+        let next = page.rack_drop(&node.source_style, node.layer, Some(node_id), next)?;
         validate_box(next)?;
         let mut movement = self.pages[page_idx].movement(pos, next)?;
         let bytes = movement.swap(&mut self.pages[page_idx]);
@@ -2881,6 +2890,50 @@ impl DiagramPage {
     pub(crate) fn cells(&self) -> usize {
         let labels: usize = self.edges.iter().map(|e| e.labels.len()).sum();
         self.nodes.len() + self.edges.len() + labels
+    }
+
+    fn rack_drop(&self, style: &str, layer: usize, id: Option<u64>, b: Box2) -> Result<Box2> {
+        use crate::network::{builtin, rack};
+        let k = crate::shapes::key(style);
+        if rack(k) || !(builtin(k) || k == "mxgraph.networks.server") {
+            return Ok(b);
+        }
+        let Some(parent) = self.container(b, layer) else {
+            return Ok(b);
+        };
+        let Some(frame) = self.nodes.iter().find(|n| {
+            n.id == parent && rack(crate::shapes::key(&n.source_style)) && n.rotation_deg == 0.
+        }) else {
+            return Ok(b);
+        };
+        let f = frame.bounds;
+        let h = f.h / 8.;
+        let x = if crate::shapes::key(&frame.source_style) == "netRackAr" {
+            f.x
+        } else {
+            f.x + 0.12 * f.w
+        };
+        let mut slots: [Option<Box2>; 8] =
+            std::array::from_fn(|i| Some(Box2::new(x, f.y + i as f32 * h, f.w * 0.88, h)));
+        for n in self
+            .nodes
+            .iter()
+            .filter(|n| n.group_id == Some(parent) && Some(n.id) != id)
+        {
+            for slot in &mut slots {
+                if slot.is_some_and(|s| {
+                    n.bounds.y < s.y + h - h * 0.001 && n.bounds.y + n.bounds.h > s.y + h * 0.001
+                }) {
+                    *slot = None;
+                }
+            }
+        }
+        let distance = |s: Box2| (s.center().1 - b.center().1).abs();
+        slots
+            .into_iter()
+            .flatten()
+            .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
+            .context("rack is full")
     }
 
     fn container(&self, b: Box2, layer: usize) -> Option<u64> {
