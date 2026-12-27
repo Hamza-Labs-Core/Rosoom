@@ -580,6 +580,19 @@ impl DiagramSession {
         if n.frame.is_some() {
             return self.fold_frame(page, id, fold);
         }
+        // The plus sign on a mind map opens the same branch as Space.
+        if !fold
+            && let Some((_, port)) = p
+                .edges
+                .iter()
+                .filter(|e| e.state.hidden)
+                .filter_map(|e| e.from_node)
+                .find(|(source, _)| *source == id)
+            && self.idea_info(page, id).is_ok()
+        {
+            self.mind(page, id, Mind::FoldBranch, port == Port::West)?;
+            return Ok(());
+        }
         let old = n.bounds;
         let (w, h) = match n.state.fold.and_then(|f| f.other) {
             Some(size) => size,
