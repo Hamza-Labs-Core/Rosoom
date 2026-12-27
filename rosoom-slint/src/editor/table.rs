@@ -2,7 +2,7 @@
 //! Tables by hand: which part a click picks, the keys inside a table, writing
 //! in a cell, and the commands for rows.
 use super::*;
-use rosoom_core::edit::{TablePart, TableText, new_table_size};
+use rosoom_core::edit::{TableEdit, TablePart, TableText, new_table_size};
 
 impl Editor {
     fn part(&self, id: u64) -> Option<TablePart> {
@@ -48,6 +48,16 @@ impl Editor {
         let Some((id, _)) = self.chosen_part() else {
             return Ok(false);
         };
+        if self.in_cell()
+            && let [n] = copied.nodes.as_slice()
+            && copied.edges.is_empty()
+            && n.kind == NodeKind::TextBox
+            && n.label.contains(['\t', '\n'])
+        {
+            self.session
+                .edit_table(self.page, id, TableEdit::Paste(&n.label), self.rtl)?;
+            return Ok(true);
+        }
         let made = self.session.paste_in_table(self.page, id, copied)?;
         if let Some(id) = made {
             self.cursor = Cursor {
@@ -222,6 +232,7 @@ impl Editor {
             return Ok(Some(true));
         }
         let page = self.active();
+        let rtl = page.table_rtl(part.table, rtl);
         let step = |list: &[u64], by: isize| {
             let at = list.iter().position(|v| *v == id)?;
             list.get(at.checked_add_signed(by)?).copied()
@@ -266,17 +277,23 @@ impl Editor {
             }
             (Nav::Up | Nav::Down, Some(row), Some(_)) => {
                 let rows = page.table_rows(part.table);
-                let column = page.table_cells(row).iter().position(|v| *v == id);
+                let x = self.shape(id).context("cell")?.bounds.center().0;
                 let by = if key == Nav::Down { 1 } else { -1 };
                 let other = rows
                     .iter()
                     .position(|v| *v == row)
                     .and_then(|at| rows.get(at.checked_add_signed(by)?));
                 other
-                    .zip(column)
-                    .and_then(|(row, i)| {
+                    .and_then(|row| {
                         let cells = page.table_cells(*row);
-                        cells.get(i).or(cells.last()).copied()
+                        cells
+                            .iter()
+                            .copied()
+                            .find(|&cell| {
+                                self.shape(cell)
+                                    .is_some_and(|n| x < n.bounds.x + n.bounds.w)
+                            })
+                            .or_else(|| cells.last().copied())
                     })
                     .or(Some(id))
             }
@@ -305,6 +322,31 @@ impl Editor {
         let Some(out) = out else { return false };
         self.cursor.nodes = vec![out];
         true
+    }
+
+    pub(super) fn grid_command(&mut self, cmd: Command) -> Result<()> {
+        let (id, _) = self.chosen_part().context("select a cell")?;
+        let fill = match self.shape(id).and_then(|n| n.fill) {
+            Some([207, 240, 250, 255]) => Some([254, 235, 179, 255]),
+            Some([254, 235, 179, 255]) => Some([206, 244, 214, 255]),
+            Some([206, 244, 214, 255]) => None,
+            _ => Some([207, 240, 250, 255]),
+        };
+        let op = match cmd {
+            Command::ColumnAdd => TableEdit::AddColumn,
+            Command::ColumnRemove => TableEdit::RemoveColumn,
+            Command::ColumnLeft => TableEdit::MoveLeft,
+            Command::ColumnRight => TableEdit::MoveRight,
+            Command::CellMerge => TableEdit::MergeNext,
+            Command::CellSplit => TableEdit::Split,
+            Command::RowHeader => TableEdit::Header,
+            Command::RowFill => TableEdit::RowFill(fill),
+            Command::ColumnFill => TableEdit::ColumnFill(fill),
+            _ => unreachable!(),
+        };
+        let chosen = self.session.edit_table(self.page, id, op, self.rtl)?;
+        self.cursor.nodes = vec![chosen];
+        Ok(())
     }
 
     pub(super) fn row_command(&mut self, cmd: Command) -> Result<()> {
@@ -453,10 +495,25 @@ impl Editor {
             });
         }
         let mut cells = page.table_cells(row);
-        if rtl {
+        if page.table_rtl(part.table, rtl) {
             cells.reverse();
         }
         let column = cells.iter().position(|v| *v == id)? + 1;
+        let mut text = text;
+        if self.shape(row)?.source_style.contains("rosoomHeader=1;") {
+            text.push_str(if rtl {
+                "، صف العناوين"
+            } else {
+                ", header row"
+            });
+        }
+        if self.shape(id)?.source_style.contains("rosoomSplit=") {
+            text.push_str(if rtl {
+                "، خلية مدمجة"
+            } else {
+                ", merged cell"
+            });
+        }
         Some(if rtl {
             format!("الصف {at}، العمود {column}{text}")
         } else {

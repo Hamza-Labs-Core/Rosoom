@@ -862,3 +862,91 @@ fn an_entity_line_leaves_its_tables_sideways() {
         assert!(saved.contains("mxPoint"), "{saved}");
     }
 }
+
+#[test]
+fn column_edits_preserve_identity_widths_and_colours() {
+    use rosoom_core::edit::TableEdit::*;
+    let (mut s, t) = with_table(false);
+    let p = &s.pages()[0];
+    let rows = p.table_rows(t);
+    let id = p.table_cells(rows[0])[0];
+    let added = s.edit_table(0, id, AddColumn, false).unwrap();
+    assert_eq!(texts(&s.pages()[0], t)[0], ["PK", "", "id", "integer"]);
+    s.edit_table(0, added, MoveRight, false).unwrap();
+    assert_eq!(texts(&s.pages()[0], t)[1], ["", "name", "", "text"]);
+    s.edit_table(0, added, MoveLeft, false).unwrap();
+    s.edit_table(0, added, RemoveColumn, false).unwrap();
+    s.edit_table(0, id, Header, false).unwrap();
+    let blue = Some([207, 240, 250, 255]);
+    let green = Some([206, 244, 214, 255]);
+    s.edit_table(0, id, RowFill(blue), false).unwrap();
+    s.edit_table(0, id, ColumnFill(green), false).unwrap();
+    let again = reopened(&s);
+    let p = &again.pages()[0];
+    let t = table_of(p);
+    check_stack(p, t);
+    for (i, row) in p.table_rows(t).into_iter().enumerate() {
+        let cells = p.table_cells(row);
+        assert_eq!(node(p, cells[0]).fill, green);
+        if i == 0 {
+            assert_eq!(node(p, cells[1]).fill, blue);
+            assert!(node(p, row).source_style.contains("rosoomHeader=1"));
+        }
+        assert_eq!(texts(p, t)[i], ROWS[i]);
+    }
+}
+
+#[test]
+fn merge_and_split_survive_drawio_in_both_directions() {
+    use rosoom_core::edit::TableEdit::*;
+    for rtl in [false, true] {
+        let (mut s, t) = with_table(rtl);
+        let p = &s.pages()[0];
+        let id = p.table_cells(p.table_rows(t)[0])[if rtl { 2 } else { 0 }];
+        s.edit_table(0, id, MergeNext, !rtl).unwrap();
+        assert_eq!(node(&s.pages()[0], id).label, "PK id");
+        assert_eq!(node(&s.pages()[0], id).bounds.w, 164.);
+        assert!(s.edit_table(0, id, RemoveColumn, rtl).is_err());
+        assert!(write_svg(&s, 0).unwrap().contains("<svg"));
+        let mut again = reopened(&s);
+        let p = &again.pages()[0];
+        let t = table_of(p);
+        check_stack(p, t);
+        assert_eq!(p.table_rtl(t, !rtl), rtl);
+        let merged = p.table_cells(p.table_rows(t)[0])[usize::from(rtl)];
+        again.edit_table(0, merged, Split, !rtl).unwrap();
+        check_stack(&again.pages()[0], t);
+        assert!((node(&again.pages()[0], merged).bounds.w - 44.).abs() < 0.01);
+        assert!(s.undo());
+        assert_eq!(node(&s.pages()[0], id).label, "PK");
+    }
+}
+
+#[test]
+fn spreadsheet_expands_at_the_last_cell_as_one_edit() {
+    use rosoom_core::edit::TableEdit::Paste;
+    for rtl in [false, true] {
+        let (mut s, t) = with_table(rtl);
+        let p = &s.pages()[0];
+        let before = texts(p, t);
+        let id = p.table_cells(p.table_rows(t)[2])[if rtl { 0 } else { 2 }];
+        s.edit_table(0, id, Paste("بلد\tعدد\r\nمصر\t3\r\n"), !rtl)
+            .unwrap();
+        let again = reopened(&s);
+        let p = &again.pages()[0];
+        let table = table_of(p);
+        check_stack(p, table);
+        let words = texts(p, table);
+        assert_eq!(words.len(), 4);
+        assert_eq!(
+            words[3],
+            if rtl {
+                ["3", "مصر", "", ""]
+            } else {
+                ["", "", "مصر", "3"]
+            }
+        );
+        assert!(s.undo());
+        assert_eq!(texts(&s.pages()[0], t), before);
+    }
+}

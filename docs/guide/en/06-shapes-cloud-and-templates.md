@@ -69,6 +69,13 @@ To add one, choose **All shapes**, search for **Table** and click it or drag it 
 - When you remove a row, the lines connected to it are removed too. Undo brings them back.
 - Drag a handle of the table to resize it with its rows and columns. With a row selected, drag its handle to change its height.
 
+Select a cell to work with its column. Enter **W** for the column width or **H** for the row height in Properties. The screen reader announces the row and column, including whether the cell is merged or in a header.
+
+- **Add column** (<kbd>Alt+1</kbd>) inserts after the current column in reading order. **Remove column** (<kbd>Alt+2</kbd>) keeps at least one column. Move the column left or right with <kbd>Alt+3</kbd> or <kbd>Alt+4</kbd>.
+- **Merge with next** (<kbd>Alt+5</kbd>) joins two adjacent cells in the same row and keeps both texts together. **Split cell** (<kbd>Alt+6</kbd>) restores the width proportions and leaves the combined text in the first cell. Use Undo to recover the separate texts.
+- **Header row** (<kbd>Alt+7</kbd>) toggles bold headings. Repeat **Row colour** (<kbd>Alt+8</kbd>) or **Column colour** (<kbd>Alt+9</kbd>) to cycle through blue, yellow, green and no fill.
+- Split merged cells before changing columns or pasting a range. Copy a spreadsheet range, select the first destination cell and press <kbd>Ctrl+V</kbd>. Tabs separate columns and new lines start rows. The table grows as needed. In a new Arabic table, paste and <kbd>Tab</kbd> run from right to left, even after you switch the interface language.
+
 To connect two tables from row to row, choose the **Connect** tool and drag from a row to a row of the other table. The line moves with its row. For the usual ends, such as **Exactly one** and **Zero or more**, see [Draw and connect](03-draw-and-connect.md).
 
 With the keyboard, press <kbd>Enter</kbd> to go into a selected table and into its row. The arrow keys move between cells. The other keys are under [Keyboard shortcuts](09-keyboard-shortcuts.md#in-a-table).

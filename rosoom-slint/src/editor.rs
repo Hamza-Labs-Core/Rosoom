@@ -1527,6 +1527,8 @@ impl Editor {
             UmlFlow => return self.apply_uml(rosoom_core::edit::UmlLine::Flow),
             UmlLink => return self.apply_uml(rosoom_core::edit::UmlLine::Link),
             UmlContainment => return self.apply_uml(rosoom_core::edit::UmlLine::Containment),
+            ColumnAdd | ColumnRemove | ColumnLeft | ColumnRight | CellMerge | CellSplit
+            | RowHeader | RowFill | ColumnFill => return self.grid_command(cmd),
             RowAdd | RowRemove | RowUp | RowDown | RowSort => return self.row_command(cmd),
             Front | Forward | Backward | Back => {
                 let order = match cmd {

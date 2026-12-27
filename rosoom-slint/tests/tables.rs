@@ -654,3 +654,28 @@ fn enter_and_escape_walk_grouped_tables_and_lists() {
         }
     }
 }
+
+#[test]
+fn cell_buttons_and_keyboard_keep_the_spoken_selection() {
+    let hand = Hand::new(false);
+    hand.key(Key::Return);
+    hand.key(Key::Return);
+    let alt: SharedString = Key::Alt.into();
+    hand.0
+        .window()
+        .dispatch_event(WindowEvent::KeyPressed { text: alt.clone() });
+    hand.key("1");
+    hand.0
+        .window()
+        .dispatch_event(WindowEvent::KeyReleased { text: alt });
+    assert_eq!(hand.rows()[0], "PK||id|integer");
+    assert_eq!(hand.said(), "Row 1, column 2, empty");
+    hand.button("Remove column");
+    hand.button("Merge with next");
+    assert!(hand.said().contains("merged cell"));
+    hand.button("Split cell");
+    hand.button("Header row");
+    assert!(hand.said().contains("header row"));
+    hand.key(Key::Tab);
+    assert!(hand.said().contains("column 3"));
+}
