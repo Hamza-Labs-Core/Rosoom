@@ -45,7 +45,7 @@ fn heads(points: &[(f32, f32)], stroke: &Stroke, out: &mut Vec<sk::Rect>) -> Opt
 
 /// How far a connector reaches from its line.
 fn shaft_reach(s: &Stroke) -> f32 {
-    s.width * s.miter.clamp(2., 32.) / 2. + s.jump.map_or(0., |j| j.size) + 2.
+    2. * s.body_width() + s.width * s.miter.clamp(2., 32.) / 2. + s.jump.map_or(0., |j| j.size) + 2.
 }
 
 fn grown(r: sk::Rect, by: f32) -> Option<sk::Rect> {

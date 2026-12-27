@@ -639,3 +639,156 @@ fn a_route_goes_along_with_both_of_its_shapes() {
         );
     }
 }
+
+#[test]
+fn connector_profiles_and_crossings_survive_drawio() {
+    use rosoom_core::{LineShape, edit::Restyle};
+    let (mut s, _, id) = pair(RouteKind::Straight);
+    for (shape, name) in [
+        (LineShape::Link, "link"),
+        (LineShape::FlexArrow, "flexArrow"),
+    ] {
+        for (kind, key) in [
+            (JumpKind::Arc, "arc"),
+            (JumpKind::Gap, "gap"),
+            (JumpKind::Sharp, "sharp"),
+            (JumpKind::Line, "line"),
+        ] {
+            s.restyle(
+                0,
+                &[id],
+                &[
+                    Restyle::LineShape(shape),
+                    Restyle::LineWidth(16.),
+                    Restyle::JumpKind(Some(kind)),
+                    Restyle::JumpSize(11.),
+                    Restyle::Spacing {
+                        start: true,
+                        distance: 7.5,
+                    },
+                    Restyle::Spacing {
+                        start: false,
+                        distance: 13.,
+                    },
+                    Restyle::Width(3.),
+                    Restyle::FixedDash(false),
+                    Restyle::Pattern(vec![1., 2., 4., 2.]),
+                ],
+            )
+            .unwrap();
+            let xml = write_drawio(&s).unwrap();
+            assert!(xml.contains(&format!("shape={name};width=16;")));
+            assert!(xml.contains(&format!("jumpStyle={key};jumpSize=11;")));
+            for token in [
+                "sourcePerimeterSpacing=7.5;",
+                "targetPerimeterSpacing=13;",
+                "fixDash=0;dashPattern=1 2 4 2;",
+            ] {
+                assert!(xml.contains(token), "{token} in {xml}");
+            }
+            let reopened = reopen(&s);
+            let line = &reopened.pages()[0].edges[0].stroke;
+            assert_eq!(line.jump, Some(Jump { kind, size: 11. }));
+            assert_eq!((line.line_shape, line.line_width), (shape, Some(16.)));
+            assert_eq!((line.start_space, line.end_space), (7.5, 13.));
+            assert_eq!(line.dash, [3., 6., 12., 6.]);
+            assert!(!line.fixed_dash);
+        }
+    }
+    s.restyle(
+        0,
+        &[id],
+        &[
+            Restyle::LineShape(LineShape::Connector),
+            Restyle::JumpKind(None),
+            Restyle::Width(2.),
+        ],
+    )
+    .unwrap();
+    assert_eq!(reopen(&s).pages()[0].edges[0].stroke.dash, [2., 4., 8., 4.]);
+    s.restyle(0, &[id], &[Restyle::FixedDash(true), Restyle::Width(4.)])
+        .unwrap();
+    let file = write_drawio(&s).unwrap();
+    assert!(file.contains("fixDash=1;dashPattern=2 4 8 4;"));
+    assert!(!file.contains("shape=flexArrow") && !file.contains("jumpStyle="));
+    for change in [
+        Restyle::JumpSize(f32::NAN),
+        Restyle::LineWidth(0.),
+        Restyle::Spacing {
+            start: false,
+            distance: -1.,
+        },
+        Restyle::Pattern(vec![0.]),
+    ] {
+        assert!(s.restyle(0, &[id], &[Restyle::Width(1.), change]).is_err());
+        assert_eq!(write_drawio(&s).unwrap(), file);
+    }
+}
+
+#[test]
+fn drawio_marker_names_fills_and_sizes_are_independent() {
+    use rosoom_core::edit::Restyle;
+    for marker in [
+        "classic",
+        "classicThin",
+        "block",
+        "blockThin",
+        "open",
+        "openThin",
+        "oval",
+        "diamond",
+        "diamondThin",
+        "cross",
+        "async",
+        "openAsync",
+        "ERone",
+        "ERmandOne",
+        "ERmany",
+        "ERoneToMany",
+        "ERzeroToOne",
+        "ERzeroToMany",
+        "dash",
+        "box",
+        "circle",
+        "circlePlus",
+        "baseDash",
+        "doubleBlock",
+        "halfCircle",
+    ] {
+        let xml = format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" parent="1" edge="1" style="startArrow={marker};endArrow={marker};startSpacing=4;endSpacing=9;endFill=0;"><mxGeometry relative="1" as="geometry"><mxPoint x="10" y="20" as="sourcePoint"/><mxPoint x="200" y="20" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel>"#
+        );
+        let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let id = s.pages()[0].edges[0].id;
+        s.restyle(
+            0,
+            &[id],
+            &[
+                Restyle::HeadFill {
+                    start: true,
+                    filled: false,
+                },
+                Restyle::HeadFill {
+                    start: false,
+                    filled: true,
+                },
+                Restyle::HeadSize {
+                    start: true,
+                    size: Some(8.),
+                },
+                Restyle::HeadSize {
+                    start: false,
+                    size: Some(14.),
+                },
+            ],
+        )
+        .unwrap();
+        let file = write_drawio(&s).unwrap();
+        assert!(file.contains(&format!("startArrow={marker};endArrow={marker};")));
+        let again = reopen(&s);
+        let line = &again.pages()[0].edges[0].stroke;
+        assert!(!line.start_fill && line.end_fill);
+        assert_eq!((line.start_size, line.end_size), (Some(8.), Some(14.)));
+        assert_eq!((line.start_space, line.end_space), (4., 9.));
+    }
+}

@@ -39,7 +39,7 @@ export enum BookAction { load, search, previous, next, create, rename, earlier, 
 export enum Gesture { down, drag, up, cancel, hover, leave, double }
 export enum Idea { toggle, paste, copy, child, sibling, parent, first, previous, next, earlier, later, fold, colour }
 export enum Nav { left, right, up, down, next, previous, accept, later, earlier }
-export enum Field { outline, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink, opacity, start-size, end-size, font, text-size, text-align, text-anchor }
+export enum Field { outline, start-space, end-space, line-width, jump-size, pattern, start-fill, end-fill, fixed-dash, line-shape, jump-kind, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink, opacity, start-size, end-size, font, text-size, text-align, text-anchor }
 export struct HeadTile { name:string, art:image }
 export struct RasterTile { left:int, top:int, art:image }
 /// A square of the page while something is dragged: a part of a picture.
@@ -66,6 +66,7 @@ export struct Selection {
     // 0 straight, 1 right-angled, 2 curved.
     route:int, rounded:bool, jumps:bool, bent:bool,
     // The number of selected connectors. What differs between them is blank or -1.
+    start-space:string, end-space:string, line-width:string, jump-size:string, pattern:string, start-fill:bool, end-fill:bool, fixed-dash:bool, line-shape:int, jump-kind:int,
     lines:int, mixed-weight:bool, opacity:string, start-size:string, end-size:string, start-art:image, end-art:image,
     // 0 whole, 1 dashed, 2 dotted, 3 long dashes, 4 dash and dot.
     dash:int,
@@ -200,22 +201,42 @@ component Inspector inherits Rectangle {
         else if field == Field.opacity { opacity-entry.correct(); }
         else if field == Field.start-size { start-size-entry.correct(); }
         else if field == Field.end-size { end-size-entry.correct(); }
+        else if field == Field.pattern { pattern-entry.correct(); }
+        else if field == Field.jump-size { jump-size-entry.correct(); }
+        else if field == Field.line-width { line-width-entry.correct(); }
+        else if field == Field.end-space { end-space-entry.correct(); }
+        else if field == Field.start-space { start-space-entry.correct(); }
         else if field == Field.subtitle { subtitle-entry.take-focus(); }
         else { label-entry.take-focus(); }
     }
     out property <bool> has-composition: label-entry.has-composition || subtitle-entry.has-composition
         || (!root.item.edge && (x-entry.has-composition || y-entry.has-composition || w-entry.has-composition || h-entry.has-composition || rot-entry.has-composition))
         || outline-entry.has-composition || radius-entry.has-composition || (!root.item.text-box && weight-entry.has-composition)
-        || opacity-entry.has-composition || start-size-entry.has-composition || end-size-entry.has-composition || size-entry.has-composition;
+        || opacity-entry.has-composition || start-size-entry.has-composition || end-size-entry.has-composition ||
+        pattern-entry.has-composition ||
+        jump-size-entry.has-composition ||
+        line-width-entry.has-composition ||
+        end-space-entry.has-composition ||
+        start-space-entry.has-composition || size-entry.has-composition;
     out property <bool> has-inline-focus: label-entry.input-has-focus || subtitle-entry.input-has-focus
         || (!root.item.edge && (x-entry.input-has-focus || y-entry.input-has-focus || w-entry.input-has-focus || h-entry.input-has-focus || rot-entry.input-has-focus))
         || outline-entry.input-has-focus || radius-entry.input-has-focus || (!root.item.text-box && weight-entry.input-has-focus)
-        || opacity-entry.input-has-focus || start-size-entry.input-has-focus || end-size-entry.input-has-focus || size-entry.input-has-focus;
+        || opacity-entry.input-has-focus || start-size-entry.input-has-focus || end-size-entry.input-has-focus ||
+        pattern-entry.input-has-focus ||
+        jump-size-entry.input-has-focus ||
+        line-width-entry.input-has-focus ||
+        end-space-entry.input-has-focus ||
+        start-space-entry.input-has-focus || size-entry.input-has-focus;
     /// The field with the keys, or `label`, which never waits.
     out property <Field> focused-field: outline-entry.input-has-focus ? Field.outline : radius-entry.input-has-focus ? Field.radius
         : x-entry.input-has-focus ? Field.x : y-entry.input-has-focus ? Field.y : w-entry.input-has-focus ? Field.width : h-entry.input-has-focus ? Field.height
         : rot-entry.input-has-focus ? Field.rotation : size-entry.input-has-focus ? Field.text-size : weight-entry.input-has-focus ? Field.weight
         : opacity-entry.input-has-focus ? Field.opacity : start-size-entry.input-has-focus ? Field.start-size : end-size-entry.input-has-focus ? Field.end-size
+        : pattern-entry.input-has-focus ? Field.pattern
+        : jump-size-entry.input-has-focus ? Field.jump-size
+        : line-width-entry.input-has-focus ? Field.line-width
+        : end-space-entry.input-has-focus ? Field.end-space
+        : start-space-entry.input-has-focus ? Field.start-space
         : Field.label;
     /// A measure as it is worth reading: 12.35, not 12.345679.
     pure function short(v: float) -> float { return round(v * 100) / 100; }
@@ -227,13 +248,23 @@ component Inspector inherits Rectangle {
         h-entry.clear-input-focus();
         rot-entry.clear-input-focus();
         outline-entry.clear-input-focus();radius-entry.clear-input-focus();weight-entry.clear-input-focus();
-        opacity-entry.clear-input-focus();start-size-entry.clear-input-focus();end-size-entry.clear-input-focus();size-entry.clear-input-focus();
+        opacity-entry.clear-input-focus();start-size-entry.clear-input-focus();end-size-entry.clear-input-focus();
+        pattern-entry.clear-input-focus();
+        jump-size-entry.clear-input-focus();
+        line-width-entry.clear-input-focus();
+        end-space-entry.clear-input-focus();
+        start-space-entry.clear-input-focus();size-entry.clear-input-focus();
     }
     public function flush-composition() -> bool {
         if !outline-entry.flush-ime() || !subtitle-entry.flush-ime() || !radius-entry.flush-ime() || !label-entry.flush-ime() { return false; }
         if root.item.letters && !size-entry.flush-ime() { return false; }
         if root.item.edge {
-            if !opacity-entry.flush-ime() || !start-size-entry.flush-ime() || !end-size-entry.flush-ime() { return false; }
+            if !opacity-entry.flush-ime() || !start-size-entry.flush-ime() || !end-size-entry.flush-ime()
+                || !pattern-entry.flush-ime()
+                || !jump-size-entry.flush-ime()
+                || !line-width-entry.flush-ime()
+                || !end-space-entry.flush-ime()
+                || !start-space-entry.flush-ime() { return false; }
         }
         if !root.item.edge {
             if !x-entry.flush-ime() { return false; }
@@ -583,16 +614,51 @@ component Inspector inherits Rectangle {
                     Caption { x: Tokens.rtl ? 28px : 0px; width: parent.width - 28px; height: parent.height; vertical-alignment: center; text: Tokens.rtl ? "رؤوس الأسهم" : "Arrowheads"; accessible-role: none; }
                     IconButton { x: Tokens.rtl ? 0px : parent.width - 28px; size: 28px; icon: DiagramIcons.reverse; text: Tokens.rtl ? "عكس الاتجاه" : "Reverse"; enabled: !root.frozen; clicked => { root.command(Command.reverse); } }
                 }
-                HorizontalLayout {
-                    spacing: 8px;
-                    // Start on the left, as the pictures show the line.
-                    HeadButton { width: 94px; enabled: !root.frozen; art: root.item.start-art; checked: root.heads-open == 1;
+                Rectangle {
+                    height: 32px;
+                    HeadButton { x: Tokens.rtl ? parent.width - self.width : 0px; width: 94px; enabled: !root.frozen; art: root.item.start-art; checked: root.heads-open == 1;
                         text: Tokens.rtl ? "رأس سهم البداية" : "Start arrowhead"; clicked => { if !root.frozen { root.command(Command.start-arrow); } } }
-                    HeadButton { width: 94px; enabled: !root.frozen; art: root.item.end-art; checked: root.heads-open == 2;
+                    HeadButton { x: Tokens.rtl ? 0px : parent.width - self.width; width: 94px; enabled: !root.frozen; art: root.item.end-art; checked: root.heads-open == 2;
                         text: Tokens.rtl ? "رأس سهم النهاية" : "End arrowhead"; clicked => { if !root.frozen { root.command(Command.end-arrow); } } }
                 }
                 start-size-entry := Entry { label: Tokens.rtl ? "حجم رأس البداية" : "Start size"; value: root.item.start-size; enabled: root.item.edge && !root.frozen; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.start-size,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                 end-size-entry := Entry { label: Tokens.rtl ? "حجم رأس النهاية" : "End size"; value: root.item.end-size; enabled: root.item.edge && !root.frozen; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.end-size,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                CheckBox {
+                    text: Tokens.rtl ? "تعبئة البداية" : "Fill start"; checked: root.item.start-fill;
+                    enabled: root.item.edge && !root.frozen;
+                    toggled => { root.edit(Field.start-fill, self.checked ? "1" : "0"); }
+                }
+                CheckBox {
+                    text: Tokens.rtl ? "تعبئة النهاية" : "Fill end"; checked: root.item.end-fill;
+                    enabled: root.item.edge && !root.frozen;
+                    toggled => { root.edit(Field.end-fill, self.checked ? "1" : "0"); }
+                }
+                start-space-entry := Entry { label: Tokens.rtl ? "مسافة البداية" : "Start gap"; value: root.item.start-space; enabled: root.item.edge && !root.frozen; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.start-space,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                end-space-entry := Entry { label: Tokens.rtl ? "مسافة النهاية" : "End gap"; value: root.item.end-space; enabled: root.item.edge && !root.frozen; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.end-space,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                Caption { text: Tokens.rtl ? "نوع الخط" : "Line type"; accessible-role: none; }
+                ComboBox {
+                    accessible-role: combobox;
+                    accessible-label: Tokens.rtl ? "نوع الخط" : "Line type";
+                    model: Tokens.rtl ? ["مفرد", "مزدوج", "سهم عريض"] : ["Single", "Double", "Wide arrow"];
+                    current-index: root.item.line-shape; enabled: root.item.edge && !root.frozen;
+                    selected(value) => { root.edit(Field.line-shape, self.current-index); }
+                }
+                line-width-entry := Entry { label: Tokens.rtl ? "عرض الخط" : "Body width"; value: root.item.line-width; enabled: root.item.edge && !root.frozen; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.line-width,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                Caption { text: Tokens.rtl ? "قفزة الخط" : "Line jump"; accessible-role: none; }
+                ComboBox {
+                    accessible-role: combobox;
+                    accessible-label: Tokens.rtl ? "قفزة الخط" : "Line jump";
+                    model: Tokens.rtl ? ["بلا", "قوس", "فجوة", "زاوية", "خط"] : ["None", "Arc", "Gap", "Sharp", "Line"];
+                    current-index: root.item.jump-kind; enabled: root.item.edge && !root.frozen;
+                    selected(value) => { root.edit(Field.jump-kind, self.current-index); }
+                }
+                jump-size-entry := Entry { label: Tokens.rtl ? "حجم القفزة" : "Jump size"; value: root.item.jump-size; enabled: root.item.edge && !root.frozen; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.jump-size,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                pattern-entry := Entry { label: Tokens.rtl ? "نمط الشرط" : "Dash pattern"; value: root.item.pattern; enabled: root.item.edge && !root.frozen; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.pattern,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                CheckBox {
+                    text: Tokens.rtl ? "أطوال ثابتة للشرط" : "Fixed dash lengths"; checked: root.item.fixed-dash;
+                    enabled: root.item.edge && !root.frozen;
+                    toggled => { root.edit(Field.fixed-dash, self.checked ? "1" : "0"); }
+                }
                 }
             }
             Rule {}

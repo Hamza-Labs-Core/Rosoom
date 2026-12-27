@@ -1761,10 +1761,10 @@ fn model(
         };
         stroke.start_inset = vertex_inset("source", "exitX", "exitY");
         stroke.end_inset = vertex_inset("target", "entryX", "entryY");
-        if field(c, "source").is_none() {
+        if field(c, "source").is_none() || st.contains_key("exitX") {
             stroke.start_space = 0.;
         }
-        if field(c, "target").is_none() {
+        if field(c, "target").is_none() || st.contains_key("entryX") {
             stroke.end_space = 0.;
         }
 
@@ -2224,7 +2224,7 @@ fn edge_stroke(st: &Style) -> Stroke {
                     .filter_map(|t| num(t).ok())
                     .filter(|v| *v > 0.0 && v.is_finite())
                     .take(16)
-                    .map(|v| (v * scale).clamp(0.5, 128.0))
+                    .map(|v| v.clamp(0.1, 8192.) * scale)
                     .collect()
             })
             .unwrap_or_default();
@@ -2242,6 +2242,16 @@ fn edge_stroke(st: &Style) -> Stroke {
     };
     let mut stroke = Stroke {
         width,
+        line_shape: match st.get("shape").copied() {
+            Some("link") => crate::LineShape::Link,
+            Some("flexArrow") => crate::LineShape::FlexArrow,
+            _ => crate::LineShape::Connector,
+        },
+        line_width: st
+            .get("width")
+            .and_then(|v| num(v).ok())
+            .map(|v| v.clamp(1., 512.)),
+        fixed_dash: st.get("fixDash").map_or(dash.is_empty(), |v| *v == "1"),
         color: edge_color,
         dash,
         start_arrow: st.get("startArrow").is_some_and(|v| *v != "none"),
@@ -2258,17 +2268,15 @@ fn edge_stroke(st: &Style) -> Stroke {
             .map(|v| v.clamp(1.0, 64.0)),
         ..Default::default()
     };
-    // Only where the line finds its own place on the border.
-    let space = |key: &str, fixed: &str| {
-        let of = |k: &str| st.get(k).and_then(|v| num(v).ok()).unwrap_or(0.);
-        if st.contains_key(fixed) {
-            0.
-        } else {
-            (of("perimeterSpacing") + of(key)).clamp(0., 1000.)
-        }
+    // Keep distances even when a fixed port temporarily overrides them.
+    let space = |key: &str, alias: &str| {
+        let of = |k: &str| st.get(k).and_then(|v| num(v).ok());
+        (of("perimeterSpacing").unwrap_or_default()
+            + of(key).or_else(|| of(alias)).unwrap_or_default())
+        .clamp(0., 1000.)
     };
-    stroke.start_space = space("sourcePerimeterSpacing", "exitX");
-    stroke.end_space = space("targetPerimeterSpacing", "entryX");
+    stroke.start_space = space("sourcePerimeterSpacing", "startSpacing");
+    stroke.end_space = space("targetPerimeterSpacing", "endSpacing");
     let arrow = |k| match st.get(k).copied() {
         Some("open") => Arrow::Open,
         Some("openThin") => Arrow::OpenThin,
@@ -2341,7 +2349,7 @@ pub(crate) fn dash_style(dash: &[f32]) -> String {
 /// The parts of a connector's style that the writer has no other place for.
 /// A new way of the connector would not get along with `noEdgeStyle`.
 fn spare_style(raw: &str) -> Option<std::sync::Arc<str>> {
-    const READ: [&str; 43] = [
+    const READ: [&str; 49] = [
         "edgeStyle",
         "noEdgeStyle",
         "elbow",
@@ -2372,6 +2380,12 @@ fn spare_style(raw: &str) -> Option<std::sync::Arc<str>> {
         "jettySize",
         "sourceJettySize",
         "targetJettySize",
+        "width",
+        "startSpacing",
+        "endSpacing",
+        "sourcePerimeterSpacing",
+        "targetPerimeterSpacing",
+        "perimeterSpacing",
         "jumpStyle",
         "jumpSize",
         "startArrow",
@@ -2390,6 +2404,7 @@ fn spare_style(raw: &str) -> Option<std::sync::Arc<str>> {
         return None;
     }
     let spare = |part: &&str| match part.split_once('=') {
+        Some(("shape", "link" | "flexArrow" | "connector")) => false,
         Some(("labelBackgroundColor", v)) => v != "none",
         Some((k, _)) => {
             !READ.contains(&k)

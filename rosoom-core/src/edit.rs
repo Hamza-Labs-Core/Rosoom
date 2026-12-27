@@ -2823,7 +2823,7 @@ impl DiagramSession {
             edge.label_color = Some(color);
         }
         edge.stroke.color = color;
-        edge.stroke.width = width;
+        edge.restyle(&Restyle::Width(width))?;
         (edge.stroke.start_arrow, edge.stroke.end_arrow) = arrows;
         Ok(())
     }

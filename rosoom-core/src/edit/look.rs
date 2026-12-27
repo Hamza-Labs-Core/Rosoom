@@ -13,6 +13,21 @@ pub enum Restyle {
     Width(f32),
     /// Lengths of lines and gaps. Empty for a whole line.
     Dash(Vec<f32>),
+    /// Values in draw.io units, evaluated separately for each selected line.
+    Pattern(Vec<f32>),
+    FixedDash(bool),
+    LineShape(crate::LineShape),
+    LineWidth(f32),
+    Spacing {
+        start: bool,
+        distance: f32,
+    },
+    HeadFill {
+        start: bool,
+        filled: bool,
+    },
+    JumpSize(f32),
+    JumpKind(Option<crate::JumpKind>),
     /// The kind of an arrowhead and whether it is filled, or none.
     Head {
         start: bool,
@@ -80,14 +95,59 @@ impl DiagramEdge {
             }
             Restyle::Width(width) => {
                 ensure!((0.0..=64.).contains(width), "invalid width");
+                if !self.stroke.fixed_dash {
+                    let factor = (*width).max(1.) / self.stroke.width.max(1.);
+                    for length in &mut self.stroke.dash {
+                        *length *= factor;
+                    }
+                }
                 self.stroke.width = *width;
             }
-            Restyle::Dash(dash) => {
+            Restyle::Dash(dash) | Restyle::Pattern(dash) => {
                 ensure!(
                     dash.len() <= 16 && dash.iter().all(|v| (0.1..=128.).contains(v)),
                     "invalid dash"
                 );
                 self.stroke.dash = dash.clone();
+                if matches!(change, Restyle::Pattern(_)) && !self.stroke.fixed_dash {
+                    for v in &mut self.stroke.dash {
+                        *v *= self.stroke.width.max(1.);
+                    }
+                }
+            }
+            Restyle::FixedDash(fixed) => self.stroke.fixed_dash = *fixed,
+            Restyle::LineShape(shape) => self.stroke.line_shape = *shape,
+            Restyle::LineWidth(width) => {
+                ensure!((1.0..=512.).contains(width), "invalid line width");
+                self.stroke.line_width = Some(*width);
+            }
+            Restyle::Spacing { start, distance } => {
+                ensure!((0.0..=1000.).contains(distance), "invalid spacing");
+                if *start {
+                    self.stroke.start_space = *distance;
+                } else {
+                    self.stroke.end_space = *distance;
+                }
+            }
+            Restyle::HeadFill { start, filled } => {
+                if *start {
+                    self.stroke.start_fill = *filled;
+                } else {
+                    self.stroke.end_fill = *filled;
+                }
+            }
+            Restyle::JumpKind(kind) => {
+                self.stroke.jump = kind.map(|kind| Jump {
+                    kind,
+                    size: self.stroke.jump.map_or(Jump::SIZE, |j| j.size),
+                })
+            }
+            Restyle::JumpSize(size) => {
+                ensure!((2.0..=64.).contains(size), "invalid jump size");
+                self.stroke.jump = Some(Jump {
+                    kind: self.stroke.jump.map_or(crate::JumpKind::Arc, |j| j.kind),
+                    size: *size,
+                });
             }
             Restyle::Head { start, kind } => {
                 let (kind, filled) = kind.map_or((None, true), |(k, f)| (Some(k), f));
@@ -115,7 +175,13 @@ impl DiagramEdge {
             }
             Restyle::Route(kind) => self.set_kind(*kind),
             Restyle::Rounded(rounded) => self.rounded = Some(*rounded),
-            Restyle::Jump(jump) => self.stroke.jump = *jump,
+            Restyle::Jump(jump) => {
+                ensure!(
+                    jump.is_none_or(|j| (2.0..=64.).contains(&j.size)),
+                    "invalid jump size"
+                );
+                self.stroke.jump = *jump;
+            }
             Restyle::Straighten => {
                 self.find_own_way();
             }

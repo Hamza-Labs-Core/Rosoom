@@ -233,7 +233,7 @@ fn drawio_head(kind: Arrow, filled: bool, size: f32, w: f32) -> Option<(f32, f32
 
 /// `drawio_head` for one end of a line, unless Rosoom draws its own head there.
 fn drawio_end(stroke: &Stroke, start: bool) -> Option<(f32, f32, f32)> {
-    if stroke.sleek {
+    if stroke.sleek || stroke.line_shape == crate::LineShape::FlexArrow {
         return None;
     }
     let (kind, filled, size) = if start {
@@ -256,6 +256,12 @@ pub(crate) fn head_size(stroke: &Stroke, start: bool) -> (f32, f32) {
     } else {
         (stroke.end_kind, stroke.end_size)
     };
+    if stroke.line_shape == crate::LineShape::FlexArrow {
+        return (
+            size.unwrap_or(6.) * 3. + stroke.width,
+            stroke.body_width() + 20.,
+        );
+    }
     match drawio_end(stroke, start) {
         // The path of a diamond is 1.3 times as long as its length.
         Some((long, wide, _)) if matches!(kind, Arrow::Diamond | Arrow::DiamondThin) => {
@@ -273,6 +279,9 @@ fn line_end(stroke: &Stroke, start: bool, length: f32, line: f32) -> f32 {
     } else {
         (stroke.end_kind, stroke.end_fill)
     };
+    if stroke.line_shape == crate::LineShape::FlexArrow {
+        return length;
+    }
     let back = drawio_end(stroke, start).map_or(0., |(.., back)| back);
     if back > 0. && matches!(kind, Arrow::Open | Arrow::OpenThin) {
         return back * 2.;
@@ -2562,7 +2571,125 @@ pub fn build_connector_detailed(
     build_geometry(points, stroke, clip, false, detail.clamp(1, 4))
 }
 
+/// Offset the drawn shaft, including its shortened ends, label breaks and jumps.
+/// At each bend intersect the two offset lines, limiting the miter at a reversal.
+fn profile_paths(path: &Path, width: f32, wide: bool, out: &mut Vec<Path>) {
+    use usvg::tiny_skia_path::PathSegment;
+    let mut points = Vec::<(f32, f32)>::new();
+    let emit = |points: &mut Vec<(f32, f32)>, out: &mut Vec<Path>| {
+        points.dedup_by(|a, b| (a.0 - b.0).hypot(a.1 - b.1) < 0.0001);
+        if points.len() < 2 {
+            points.clear();
+            return;
+        }
+        let normal = |a: (f32, f32), b: (f32, f32)| {
+            let (x, y) = (b.0 - a.0, b.1 - a.1);
+            let len = x.hypot(y);
+            (-y / len, x / len)
+        };
+        let mut offsets = Vec::with_capacity(points.len());
+        let mut prev = normal(points[0], points[1]);
+        for (i, &p) in points.iter().enumerate() {
+            let next = points.get(i + 1).map_or(prev, |&q| normal(p, q));
+            let factor = width * 0.5 / (1. + prev.0 * next.0 + prev.1 * next.1).max(0.125);
+            offsets.push(((prev.0 + next.0) * factor, (prev.1 + next.1) * factor));
+            prev = next;
+        }
+        let mut pb = PathBuilder::new();
+        for side in [1., -1.] {
+            for i in 0..points.len() {
+                let j = if side > 0. { i } else { points.len() - 1 - i };
+                let (x, y) = (
+                    points[j].0 + side * offsets[j].0,
+                    points[j].1 + side * offsets[j].1,
+                );
+                if i == 0 && (!wide || side > 0.) {
+                    pb.move_to(x, y);
+                } else {
+                    pb.line_to(x, y);
+                }
+            }
+        }
+        if wide {
+            pb.close();
+        }
+        out.extend(pb.finish());
+        points.clear();
+    };
+    for segment in path.segments() {
+        match segment {
+            PathSegment::MoveTo(p) => {
+                emit(&mut points, out);
+                points.push((p.x, p.y));
+            }
+            PathSegment::LineTo(p) => points.push((p.x, p.y)),
+            PathSegment::QuadTo(c, p) => {
+                let Some(&(x, y)) = points.last() else {
+                    continue;
+                };
+                for i in 1..=12 {
+                    let t = i as f32 / 12.;
+                    let u = 1. - t;
+                    points.push((
+                        u * u * x + 2. * u * t * c.x + t * t * p.x,
+                        u * u * y + 2. * u * t * c.y + t * t * p.y,
+                    ));
+                }
+            }
+            PathSegment::CubicTo(a, b, p) => {
+                let Some(&(x, y)) = points.last() else {
+                    continue;
+                };
+                for i in 1..=32 {
+                    let t = i as f32 / 32.;
+                    let u = 1. - t;
+                    let coord = |x: f32, a: f32, b: f32, p: f32| {
+                        u * u * u * x + 3. * u * u * t * a + 3. * u * t * t * b + t * t * t * p
+                    };
+                    points.push((coord(x, a.x, b.x, p.x), coord(y, a.y, b.y, p.y)));
+                }
+            }
+            PathSegment::Close => emit(&mut points, out),
+        }
+    }
+    emit(&mut points, out);
+}
+
 pub(crate) fn build_geometry(
+    points: &[(f32, f32)],
+    stroke: &Stroke,
+    clip: Option<Box2>,
+    native_dash: bool,
+    detail: usize,
+) -> Result<BuiltConnector> {
+    use crate::LineShape;
+    if stroke.line_shape == LineShape::Connector {
+        return centerline(points, stroke, clip, native_dash, detail);
+    }
+    let wide = stroke.line_shape == LineShape::FlexArrow;
+    let mut line = stroke.clone();
+    if wide {
+        line.start_kind = Arrow::Block;
+        line.end_kind = Arrow::Block;
+    } else {
+        line.start_arrow = false;
+        line.end_arrow = false;
+    }
+    let mut built = centerline(points, &line, clip, false, detail)?;
+    let mut paths = Vec::new();
+    for path in &built.shaft_paths {
+        profile_paths(path, stroke.body_width(), wide, &mut paths);
+    }
+    if wide {
+        built.head_fills.extend(paths);
+        built.shaft_paths.clear();
+    } else {
+        built.shaft_paths = paths;
+    }
+    Ok(built)
+}
+
+fn centerline(
     points: &[(f32, f32)],
     stroke: &Stroke,
     clip: Option<Box2>,

@@ -74,7 +74,14 @@ const SHAPE_KEYS: [&str; 10] = [
 ];
 
 /// The same of a connector.
-const LINE_KEYS: [&str; 20] = [
+const LINE_KEYS: [&str; 27] = [
+    "shape",
+    "width",
+    "startSpacing",
+    "endSpacing",
+    "sourcePerimeterSpacing",
+    "targetPerimeterSpacing",
+    "perimeterSpacing",
     "rounded",
     "strokeWidth",
     "fontSize",
@@ -612,6 +619,11 @@ impl DiagramEdge {
         (to.start_fill, to.end_fill) = (from.start_fill, from.end_fill);
         (to.start_size, to.end_size) = (from.start_size, from.end_size);
         to.jump = from.jump;
+        to.line_shape = from.line_shape;
+        to.line_width = from.line_width;
+        to.fixed_dash = from.fixed_dash;
+        to.start_space = from.start_space;
+        to.end_space = from.end_space;
         if !self.curved {
             self.rounded = e.rounded.or(self.rounded);
         }
