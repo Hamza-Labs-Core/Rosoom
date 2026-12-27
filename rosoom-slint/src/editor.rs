@@ -44,6 +44,7 @@ mod guides;
 mod label;
 mod lane;
 mod letters;
+mod links;
 mod live;
 mod look;
 mod mind;
@@ -1189,6 +1190,8 @@ impl Editor {
         ui.set_unshown(en.into());
         ui.set_unshown_ar(ar.into());
         ui.set_page_own_look(self.has_own_look(target));
+        ui.set_focus_hint(Default::default());
+        ui.set_focus_link(Default::default());
         ui.set_page(target as i32);
         paper::show(ui, &Default::default());
         ui.set_doc_width(size.0.max(1.));
@@ -1545,6 +1548,27 @@ impl Editor {
                     connecting: cmd == Connect,
                     ..Default::default()
                 }
+            }
+            CreateSubpage => {
+                let next = self.session.pages().len() + 1;
+                let name = if self.rtl {
+                    format!("صفحة فرعية {next}")
+                } else {
+                    format!("Sub-page {next}")
+                };
+                let back = if self.rtl {
+                    "العودة إلى الصفحة الأم"
+                } else {
+                    "Back to parent page"
+                };
+                self.page = self.session.create_subpage(
+                    page,
+                    &self.cursor.nodes,
+                    &self.chosen(),
+                    &name,
+                    back,
+                )?;
+                self.cursor = Cursor::default();
             }
             AddPage => {
                 let p = self.active();
@@ -2643,38 +2667,6 @@ fn bring_forward(ui: &EditorWindow) {
     });
 }
 
-/// Links of a viewed drawing. A click shows the whole address and asks; only
-/// the answer opens it, in the browser. Rosoom itself fetches nothing.
-fn wire_links(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
-    let state = state.clone();
-    ui.on_link_at(move |x, y| {
-        // The pointer shape asks too, sometimes while the page is being drawn.
-        let Ok(s) = state.try_borrow() else {
-            return Default::default();
-        };
-        s.view
-            .as_ref()
-            .and_then(|pages| pages.get(s.page)?.page.hit(x, y))
-            .and_then(web_link)
-            .unwrap_or_default()
-            .into()
-    });
-    let weak = ui.as_weak();
-    ui.on_open_link(move |url| {
-        let opened = web_link(&url).is_some_and(|url| webbrowser::open(url).is_ok());
-        if !opened && let Some(w) = weak.upgrade() {
-            w.set_error(
-                if w.get_rtl() {
-                    "تعذّر فتح الرابط في المتصفح."
-                } else {
-                    "Could not open the link in your browser."
-                }
-                .into(),
-            );
-        }
-    });
-}
-
 fn editor_internal(
     input: Option<&Path>,
     custom_updater: Option<CustomUpdater>,
@@ -3424,7 +3416,7 @@ fn editor_internal(
     org::wire(&ui, &state, &installing);
     picture::wire(&ui, &state, &installing);
     unsaved::wire(&ui, &state);
-    wire_links(&ui, &state);
+    links::wire(&ui, &state);
     let shared_catalog = catalog.clone();
     wire_print(&ui, &state, &installing);
     libraries::wire(&ui, &state, &installing);
