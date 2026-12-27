@@ -151,7 +151,7 @@ impl DiagramPage {
         // Every move asks for this, and on most pages nothing is hidden.
         let (mut nodes, mut folded, mut roots) = (HashSet::new(), HashSet::new(), Vec::new());
         for n in &self.nodes {
-            let own = n.state.hidden;
+            let own = n.state.hidden || self.filtered(n.tags());
             if own || self.layers[n.layer].hidden {
                 nodes.insert(n.id);
             }
@@ -163,6 +163,14 @@ impl DiagramPage {
             }
         }
         nodes.extend(self.below(roots));
+        if !self.hidden_tags.is_empty() {
+            nodes.extend(
+                self.edges
+                    .iter()
+                    .filter(|e| self.filtered(e.tags()))
+                    .map(|e| e.id),
+            );
+        }
         let mut folded_in = HashMap::new();
         if !folded.is_empty() {
             let index: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n)).collect();
@@ -176,7 +184,11 @@ impl DiagramPage {
                         }
                         break;
                     }
-                    if n.state.hidden || n.frame == Some(true) || self.layers[n.layer].hidden {
+                    if n.state.hidden
+                        || self.filtered(n.tags())
+                        || n.frame == Some(true)
+                        || self.layers[n.layer].hidden
+                    {
                         break;
                     }
                     next = n.group_id.and_then(|id| index.get(&id));
@@ -192,7 +204,7 @@ impl DiagramPage {
 
     /// Whether `hidden` has this shape, without looking at all the others.
     pub fn is_hidden(&self, node: &DiagramNode) -> bool {
-        if node.state.hidden || self.layers[node.layer].hidden {
+        if node.state.hidden || self.filtered(node.tags()) || self.layers[node.layer].hidden {
             return true;
         }
         let mut next = node.group_id;
@@ -200,7 +212,11 @@ impl DiagramPage {
             let Some(around) = next.and_then(|id| self.nodes.iter().find(|n| n.id == id)) else {
                 return false;
             };
-            if around.state.hidden || around.state.folded() || around.frame == Some(true) {
+            if around.state.hidden
+                || self.filtered(around.tags())
+                || around.state.folded()
+                || around.frame == Some(true)
+            {
                 return true;
             }
             next = around.group_id;
@@ -806,6 +822,7 @@ impl DiagramEdge {
     /// shape that is not seen?
     pub(crate) fn hidden(&self, hidden: &Hidden) -> bool {
         if self.state.hidden
+            || hidden.contains(&self.id)
             || self
                 .group_id
                 .is_some_and(|id| hidden.folded.contains(&id) || hidden.contains(&id))

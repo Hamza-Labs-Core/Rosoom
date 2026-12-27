@@ -588,3 +588,19 @@ fn link_and_hint_are_editable_and_announced_in_both_languages() {
         assert_eq!(ui.get_focus_link(), "");
     }
 }
+
+#[test]
+fn tag_field_and_assignment_in_both_languages() {
+    for rtl in [false, true] {
+        let hand = Hand::new(rtl);
+        hand.click(RED);
+        hand.0.invoke_show_tags();
+        hand.draw();
+        assert!(hand.has_field(if rtl { "اسم الوسم" } else { "Tag name" }));
+        hand.write("فريق");
+        hand.key(Key::Return);
+        hand.key(Key::Escape);
+        assert!(!hand.0.get_asking());
+        assert_eq!(hand.saved().pages()[0].nodes[0].tags(), "فريق");
+    }
+}

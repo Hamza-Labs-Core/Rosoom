@@ -25,6 +25,14 @@ pub use picture::{
     LONGEST_SIDE, picture, picture_encoded, picture_png, picture_region, png_with_diagram,
 };
 pub use text::LocalText;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn interactive_html(
+    session: &rosoom_core::edit::DiagramSession,
+    rtl: bool,
+) -> anyhow::Result<String> {
+    rosoom_core::write::interactive_html(session, &LocalText, rtl)
+}
 pub use words::page_words;
 const PIXELS: u64 = 8_388_608;
 fn rgba([r, g, b, a]: Color) -> sk::Color {
