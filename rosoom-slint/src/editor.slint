@@ -5490,9 +5490,9 @@ export component EditorWindow inherits Window {
                                 border-color:zoom-field.has-focus ? Tokens.focus : Tokens.border-control;
                                 zoom-field := TextField {
                                     x:6px; width:parent.width - 12px; color:Tokens.ink; vertical-alignment:center;
-                                    text <=> root.picture-scale;
+                                    text:root.picture-scale;
                                     accessible-label:root.rtl ? "المقياس بالنسبة المئوية" : "Scale percent";
-                                    edited => {root.picture-size = 0;}
+                                    edited => {root.picture-scale = self.text; root.picture-size = 0;}
                                 }
                             }
                             Text { text:root.rtl ? "الهامش بالبكسل" : "Border px"; color:Tokens.ink; vertical-alignment:center; }
@@ -5501,7 +5501,8 @@ export component EditorWindow inherits Window {
                                 border-color:pad-field.has-focus ? Tokens.focus : Tokens.border-control;
                                 pad-field := TextField {
                                     x:6px; width:parent.width - 12px; color:Tokens.ink; vertical-alignment:center;
-                                    text <=> root.picture-border;
+                                    text:root.picture-border;
+                                    edited => {root.picture-border = self.text;}
                                     accessible-label:root.rtl ? "الهامش بالبكسل" : "Border in pixels";
                                 }
                             }

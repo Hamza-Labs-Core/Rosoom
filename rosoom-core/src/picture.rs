@@ -520,7 +520,9 @@ pub fn encode_picture(pixels: &[u8], (w, h): (u32, u32), webp: bool) -> anyhow::
         )?;
     } else {
         let rgb: Vec<u8> = pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|c| [c[0], c[1], c[2]])
             .collect();
         JpegEncoder::new_with_quality(&mut bytes, 92).write_image(
