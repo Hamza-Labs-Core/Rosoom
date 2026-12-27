@@ -1171,3 +1171,32 @@ fn text_diagram_keyboard_and_accessible_actions() {
     ui.invoke_command(Command::Undo);
     assert_eq!(ui.get_pages().row_count(), 1);
 }
+
+#[test]
+fn insert_table_with_keyboard_and_undo() {
+    let ui = start(None);
+    ctrl(&ui, "k");
+    for c in "csv".chars() {
+        keys(&ui, &[c.to_string().into()]);
+    }
+    keys(&ui, &[Key::Return.into()]);
+    assert!(ui.get_style_open() && ui.get_input_mode());
+    assert!(!shown(&ui, "Insert").is_empty());
+    ui.set_input_table(true);
+    ui.set_style_text("id,label,parent\n1,Root,\n2,Child,1".into());
+    wait();
+    assert!(!shown(&ui, "2 nodes · 1 edge").is_empty());
+    keys(&ui, &[Key::Control.into(), Key::Return.into()]);
+    finish_painting(&ui);
+    assert_eq!(ui.get_pages().row_count(), 2);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_pages().row_count(), 1);
+    ui.invoke_command(Command::Redo);
+    assert_eq!(ui.get_pages().row_count(), 2);
+    speak(true);
+    ui.invoke_open_input();
+    wait();
+    assert!(!shown(&ui, "إدراج").is_empty());
+    keys(&ui, &[Key::Escape.into()]);
+    assert!(!ui.get_style_open());
+}

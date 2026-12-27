@@ -210,3 +210,13 @@ For a Mermaid flowchart, try `flowchart LR; A[Order] -->|pay| B[Receipt]`. Basic
 Generation works offline. Rosoom reads a subset of each language, executes no SQL and loads no includes. Use up to 12 KiB of source, 128 declared shapes and 256 links. Remove secrets before sharing. The draw.io file contains the original text, including comments.
 
 The first generation adds a page. Save as `.drawio`, reopen that page and run **Diagram from text** again to edit the source. **Regenerate** replaces all shapes and manual edits on that page. Moving shapes leaves the text unchanged. Undo and redo restore the page and source together. To keep both versions, run the command from a page without source.
+
+## Insert from Text or Table
+
+Choose **Insert from Text or Table…** above **Arrange**, or press <kbd>Ctrl+K</kbd>, type **CSV** and press <kbd>Enter</kbd>. Use <kbd>Tab</kbd> to move between the format, direction, example, source and buttons. **Example** replaces the field. Processing stays on your device.
+
+In **Mermaid**, try `flowchart RL; A[Order] -->|pay| B[(Ledger)]`. Use TD or TB for downward flow, BT for upward flow, LR for rightward flow and RL for leftward flow. Put a group of new shapes between `subgraph Sales` and `end`. Groups cannot nest. Basic class diagrams and sequence messages work too. Try `sequenceDiagram; actor A; participant B; A->>B: Hello; Note over B: Wait; B-->>A: OK`. Branch and loop headings appear as notes on the lifeline.
+
+For **CSV or table**, paste columns separated by commas, tabs or Markdown pipes. Start with `id,label,manager`, then put `1,Director,` and `2,Designer,1` on separate lines. Each ID must be unique. Leave the root manager blank. For links, use `from,to,label` and rows like `Sales,Shipping,Order`. Arabic headers also work. Quote CSV cells containing commas. Keep each record on one line.
+
+Automatic layout follows vertical flowchart directions and reads Arabic labels for horizontal flow. Choose a horizontal direction to override it. Check the counts or reported line before pressing <kbd>Ctrl+Enter</kbd> to insert a new editable page. <kbd>Escape</kbd> cancels. <kbd>Ctrl+Z</kbd> removes the page and <kbd>Ctrl+Y</kbd> restores it. Save the native shapes as `.drawio` or export to `.vsdx`. Keep your input separately. The limit is 12 KiB, 128 shapes including groups and notes, and 256 links.
