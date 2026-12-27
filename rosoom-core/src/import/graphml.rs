@@ -7,7 +7,7 @@ use super::{
     DashKind, EdgeStyle, ImportSource, ImportedDiagram, PageBuilder, RawEdge, RawShape,
     UnsupportedTracker, build_session, parse_color,
 };
-use crate::{Arrow, INK, edit::NodeKind};
+use crate::{Arrow, edit::NodeKind};
 use anyhow::{Result, ensure};
 use roxmltree::Node;
 use std::collections::HashMap;
@@ -456,7 +456,6 @@ fn apply_yed_node(
     {
         *explicit_label = Some(String::new());
     }
-    let _ = INK;
 }
 
 fn parse_edge(

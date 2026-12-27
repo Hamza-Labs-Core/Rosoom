@@ -748,12 +748,6 @@ impl Origin {
         self.0.is_some()
     }
 
-    pub(crate) fn diagram_id(&self) -> Option<&str> {
-        self.1
-            .as_deref()
-            .or_else(|| self.0.as_ref()?.diagram_id.as_deref())
-    }
-
     /// Map internal session node/edge IDs back to their original source XML cell IDs.
     pub(crate) fn source_ids(&self) -> (HashMap<u64, String>, HashMap<u64, String>) {
         let mut nodes = HashMap::new();
