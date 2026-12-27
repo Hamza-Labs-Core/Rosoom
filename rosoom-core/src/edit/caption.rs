@@ -401,6 +401,7 @@ impl DiagramEdge {
     }
 
     /// The connector's own label with its place on the line at `at`.
+    #[cfg(test)]
     pub(crate) fn own_box(&self, at: Point) -> TextBox {
         self.own_box_with_math(at, false)
     }

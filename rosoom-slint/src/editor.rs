@@ -1510,6 +1510,14 @@ impl Editor {
             ui.set_dirty(self.session.is_dirty());
             ui.set_can_undo(self.session.can_undo());
             ui.set_can_redo(self.session.can_redo());
+        } else if cmd == Command::ToggleMath {
+            let msg = match (self.session.page_math(self.page), ui.get_rtl()) {
+                (true, false) => "Mathematical typesetting enabled",
+                (true, true) => "تم تفعيل تنضيد المعادلات الرياضية",
+                (false, false) => "Mathematical typesetting turned off",
+                (false, true) => "تم إيقاف تنضيد المعادلات الرياضية",
+            };
+            ui.set_route_status(msg.into());
         }
         outcome
     }
@@ -1700,13 +1708,6 @@ impl Editor {
                 let next = !self.session.page_math(page);
                 self.session.set_page_math(page, next)?;
                 self.spelling.invalidate_wave();
-                let msg = match (next, ui.get_rtl()) {
-                    (true, false) => "Mathematical typesetting enabled",
-                    (true, true) => "تم تفعيل تنضيد المعادلات الرياضية",
-                    (false, false) => "Mathematical typesetting turned off",
-                    (false, true) => "تم إيقاف تنضيد المعادلات الرياضية",
-                };
-                ui.set_route_status(msg.into());
                 tracing::info!(page, math = next, "toggled mathematical typesetting");
             }
             _ => {

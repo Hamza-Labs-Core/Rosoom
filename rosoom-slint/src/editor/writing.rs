@@ -11,8 +11,8 @@ use std::ops::Range;
 /// The label that is being written on its shape.
 #[derive(Clone)]
 pub(super) struct Writing {
-    id: u64,
-    picked: Range<usize>,
+    pub(super) id: u64,
+    pub(super) picked: Range<usize>,
     /// The diagram after the last letter. Letters in a row are one step to undo.
     typed: Option<u64>,
     /// The label as the text field has it. None before it is open.

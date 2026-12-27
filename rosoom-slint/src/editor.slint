@@ -2034,7 +2034,7 @@ export component EditorWindow inherits Window {
     public function filter-templates(group:int) {
         root.template-group = group;
         root.template-index = 0;
-        grid.viewport-y = 0px;
+        grid.content-y = 0px;
         root.search-templates(search.text,group);
     }
     public function open-templates() {
@@ -3424,7 +3424,7 @@ export component EditorWindow inherits Window {
                     if e.text == Key.Tab || e.text == Key.DownArrow || e.text == Key.UpArrow || (search.text == "" && (e.text == Key.LeftArrow || e.text == Key.RightArrow)) {
                         if root.template-cards.length > 0 {
                             root.template-index = clamp(root.template-index + (e.text == Key.DownArrow ? root.columns : e.text == Key.UpArrow ? -root.columns : e.text == Key.Tab ? (e.modifiers.shift ? -1 : 1) : (e.text == Key.RightArrow) != root.rtl ? 1 : -1),0,root.template-cards.length - 1);
-                            grid.viewport-y = min(0px,max(grid.height - grid.viewport-height,-floor(root.template-index / root.columns)*grid.step));
+                            grid.content-y = min(0px,max(grid.height - grid.content-height,-floor(root.template-index / root.columns)*grid.step));
                         }
                         return accept;
                     }
@@ -5330,8 +5330,8 @@ export component EditorWindow inherits Window {
                     x:parent.width * 0.04; y:124px; width:parent.width * 0.92; height:parent.height - self.y - 32px;
                     property <length> tile: (self.width - (root.columns - 1)*22px)/root.columns;
                     property <length> step:self.tile * 0.59 + 46px;
-                    viewport-width:self.width;
-                    viewport-height:max(self.height,ceil(root.template-cards.length / root.columns)*self.step);
+                    content-width:self.width;
+                    content-height:max(self.height,ceil(root.template-cards.length / root.columns)*self.step);
                     for card[i] in root.template-cards: Rectangle {
                         accessible-role:AccessibleRole.button;
                         accessible-label:card.title;

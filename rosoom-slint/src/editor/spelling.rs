@@ -504,7 +504,7 @@ impl Editor {
         let lists = &mut self.spelling.lists;
         let clean_set = &mut self.spelling.clean_labels.1;
 
-        let mut shown: Option<rosoom_core::edit::DiagramPage> = None;
+        let mut shown: Option<std::borrow::Cow<'_, rosoom_core::edit::DiagramPage>> = None;
         let mut edge_rows: Option<EdgeRowsMap> = None;
         let mut path = String::new();
         let mut count = 0usize;
