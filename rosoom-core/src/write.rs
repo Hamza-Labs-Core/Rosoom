@@ -459,6 +459,17 @@ fn svg_view(
         out.push_str(&format!(r#"<rect id="page-background" x="{}" y="{}" width="{}" height="{}" fill="{hex}" fill-opacity="{a}"/>"#,view.x,view.y,view.w,view.h));
     }
     let mut logos = std::collections::HashMap::new();
+    if let Some(pic) = &page.paper.image {
+        let b = page.paper.area;
+        match &pic.content {
+            crate::embedded::Content::Raster { original, mime, .. } => {
+                use base64::{Engine, engine::general_purpose::STANDARD};
+                out.push_str(&format!(r#"<image x="{}" y="{}" width="{}" height="{}" preserveAspectRatio="none" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="data:{mime};base64,{}"/>"#,b.x,b.y,b.w,b.h,STANDARD.encode(original)));
+            }
+            crate::embedded::Content::Svg(tree) => svg_logo(&mut out, &mut logos, tree, b)?,
+            _ => {}
+        }
+    }
     let hidden = page.hidden();
     let mut table_lines = page.table_lines(&hidden);
     for node in page.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
@@ -844,11 +855,58 @@ pub(crate) fn canonical_page(
     p_idx: usize,
     saving: bool,
 ) -> Result<String> {
+    page_xml(page, p_idx, saving, false)
+}
+
+fn page_xml(
+    page: &crate::edit::DiagramPage,
+    p_idx: usize,
+    saving: bool,
+    plain_recovery: bool,
+) -> Result<String> {
     let mut out = String::new();
     out.push_str(&format!("  <diagram id=\"page-{}\" name=\"", p_idx + 1));
     escape_xml_attr(&page.name, &mut out);
-    out.push_str("\">\n    <mxGraphModel");
+    out.push_str("\">\n    <mxGraphModel page=\"1\" pageScale=\"1\"");
     optional_attr("background", page.background.as_deref(), &mut out);
+    let p = &page.paper;
+    // Plain recovery is read by Rosoom, which supplies its own default.
+    // Normal draw.io files need explicit spacing for other editors.
+    if !plain_recovery || p.grid != crate::edit::Paper::default().grid {
+        optional_attr("gridSize", Some(&p.grid.to_string()), &mut out);
+    }
+    optional_attr("gridColor", p.grid_color.as_deref(), &mut out);
+    optional_attr("backgroundImage", p.source.as_deref(), &mut out);
+    optional_attr("rosoomUnit", Some(p.unit.symbol()), &mut out);
+    optional_attr("rosoomMargin", Some(&p.margin.to_string()), &mut out);
+    optional_attr(
+        "rosoomRuler",
+        Some(if p.ruler { "1" } else { "0" }),
+        &mut out,
+    );
+    optional_attr(
+        "rosoomRight",
+        Some(if p.right { "1" } else { "0" }),
+        &mut out,
+    );
+    for (name, values) in [
+        ("rosoomVertical", &p.vertical),
+        ("rosoomHorizontal", &p.horizontal),
+    ] {
+        if !values.is_empty() {
+            optional_attr(
+                name,
+                Some(
+                    &values
+                        .iter()
+                        .map(f32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
+                &mut out,
+            );
+        }
+    }
     out.push_str(&format!(
         " pageWidth=\"{}\" pageHeight=\"{}\">\n      <root>\n",
         page.width, page.height
@@ -1606,7 +1664,7 @@ pub(crate) fn write_wide(session: &DiagramSession, keep: bool) -> Result<(String
     around.open(session.pages().len(), vars, &mut out)?;
     for (index, page) in session.pages().iter().enumerate() {
         around.between(index, &mut out);
-        let mut generated = canonical_page(page, index, true)?;
+        let mut generated = page_xml(page, index, true, !keep)?;
         let mut diagram = String::new();
         if !keep || page.origin.write(&generated, &mut diagram).is_err() {
             if page.origin.is_some() {
@@ -1614,7 +1672,7 @@ pub(crate) fn write_wide(session: &DiagramSession, keep: bool) -> Result<(String
                 // Written once more, now that the file has nothing of it.
                 let mut page = page.clone();
                 page.origin = Default::default();
-                generated = canonical_page(&page, index, true)?;
+                generated = page_xml(&page, index, true, true)?;
             }
             diagram = generated;
         }

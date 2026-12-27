@@ -205,6 +205,7 @@ impl DiagramPage {
         let mut p = self.clone();
         // Standalone fragments have no original XML overlay to restore pictures or HTML.
         p.origin = Default::default();
+        p.paper = Default::default();
         p.data = None;
         p.nodes.retain(|n| keep.contains(&n.id));
         ensure!(

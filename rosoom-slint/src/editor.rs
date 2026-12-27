@@ -48,6 +48,7 @@ mod live;
 mod look;
 mod mind;
 mod org;
+mod paper;
 mod picture;
 #[path = "print.rs"]
 pub mod print;
@@ -979,6 +980,7 @@ impl Editor {
         ui.set_page(self.page as i32);
         ui.set_nodes(page.nodes.len() as i32);
         ui.set_edges(page.edges.len() as i32);
+        paper::show(ui, &page.paper);
         ui.set_doc_width(page.width);
         ui.set_doc_height(page.height);
         ui.set_can_undo(self.session.can_undo());
@@ -1179,6 +1181,7 @@ impl Editor {
         ui.set_unshown_ar(ar.into());
         ui.set_page_own_look(self.has_own_look(target));
         ui.set_page(target as i32);
+        paper::show(ui, &Default::default());
         ui.set_doc_width(size.0.max(1.));
         ui.set_doc_height(size.1.max(1.));
         ui.set_layer(0);
@@ -3063,6 +3066,25 @@ fn editor_internal(
                     w.set_can_undo(true);
                 }
             }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let guard = installing.clone();
+        ui.on_paper_action(move |action| {
+            let Some(w) = weak.upgrade() else {
+                return false;
+            };
+            if is_frozen(&guard, &w) || (action != 1 && !w.get_paper_open()) {
+                return false;
+            }
+            let ok = state.borrow_mut().paper_action(&w, action).is_ok();
+            if !ok {
+                tracing::debug!(action, "page setup rejected");
+            }
+            w.set_paper_error(!ok);
+            ok
         });
     }
     {

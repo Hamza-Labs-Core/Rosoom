@@ -176,6 +176,23 @@ mod tests {
     const FILE: &str = r#"<mxfile host="x" keep="me"><diagram id="d" name="One"><mxGraphModel grid="1"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" value="First" style="html=0;" vertex="1" parent="1"><mxGeometry x="10" y="10" width="90" height="40" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
 
     #[test]
+    fn plain_recovery_keeps_custom_grid_settings_without_the_source_flag() {
+        let xml = FILE.replace(
+            r#"grid="1""#,
+            r##"grid="1" gridSize="12" gridColor="#123456""##,
+        );
+        let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let (plain, found) = readable(&session, false).unwrap();
+        assert!(plain.unshown && found == 1);
+        let text = std::str::from_utf8(&plain.bytes).unwrap();
+        assert!(!text.contains(" grid="));
+        let again = open(&plain.bytes).unwrap();
+        let paper = &again.pages()[0].paper;
+        assert_eq!(paper.grid, 12.);
+        assert_eq!(paper.grid_color.as_deref(), Some("#123456"));
+    }
+
+    #[test]
     fn a_diagram_can_be_written_without_the_file_it_is_from() {
         let session = DiagramSession::from_drawio(FILE.as_bytes()).unwrap();
         let (whole, found) = readable(&session, true).unwrap();

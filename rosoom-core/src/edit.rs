@@ -875,6 +875,7 @@ impl Layer {
 pub struct DiagramPage {
     pub(crate) origin: crate::preserve::Origin,
     pub background: Option<String>,
+    pub paper: Paper,
     pub name: String,
     pub width: f32,
     pub height: f32,
@@ -970,6 +971,7 @@ impl DiagramSession {
             pages: vec![DiagramPage {
                 origin: Default::default(),
                 background: None,
+                paper: Default::default(),
                 name: "Page 1".to_string(),
                 width,
                 height,
@@ -1131,6 +1133,7 @@ impl DiagramSession {
             DiagramPage {
                 origin: Default::default(),
                 background: None,
+                paper: Default::default(),
                 name: p.name.clone(),
                 width: p.width,
                 height: p.height,
@@ -1321,6 +1324,7 @@ impl DiagramSession {
         self.pages.push(DiagramPage {
             origin: Default::default(),
             background: None,
+            paper: Default::default(),
             name: clean.to_string(),
             width,
             height,
@@ -3261,6 +3265,7 @@ impl DiagramPage {
         let mut page = Page::new(&dp.name, dp.width, dp.height);
         // 1. Render shapes & labels in z-order.
         page.background = dp.background_color();
+        dp.paper.paint(&mut page.items);
         let hidden = dp.hidden();
         let mut table_lines = dp.table_lines(&hidden);
         for node in dp.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
@@ -4143,6 +4148,8 @@ fn approx_pages_bytes(pages: &[DiagramPage]) -> usize {
         .iter()
         .map(|p| {
             128 + p.layers.len() * 64
+                + (p.paper.vertical.len() + p.paper.horizontal.len()) * 4
+                + p.paper.source.as_deref().map_or(0, str::len)
                 + p.name.len()
                 + p.background.as_ref().map_or(0, String::len)
                 + p.layers.iter().map(|l| l.name.len()).sum::<usize>()
@@ -4666,6 +4673,8 @@ mod next;
 mod org;
 mod orth;
 mod outline;
+mod paper;
+pub use paper::{Paper, Unit};
 mod photo;
 mod route;
 mod selection;
