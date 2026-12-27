@@ -2272,6 +2272,10 @@ fn selection_menu_exposes_named_actions_in_both_languages() {
 fn connector_controls_have_translated_names_and_edit_the_selected_line() {
     use i_slint_backend_testing::ElementHandle;
     let h = Hand::joined(Command::RouteStraight);
+    // Resize after the drag so the lower inspector fields are inside the
+    // Flickable viewport when the testing backend walks the accessible tree.
+    h.0.window().set_size(LogicalSize::new(1360., 2400.));
+    assert!(h.0.get_inspector_shown());
     for rtl in [false, true] {
         h.0.set_rtl(rtl);
         for (en, ar) in [
@@ -2285,10 +2289,9 @@ fn connector_controls_have_translated_names_and_edit_the_selected_line() {
         ] {
             let name = if rtl { ar } else { en };
             assert!(
-                ElementHandle::find_by_accessible_label(&h.0, name)
-                    .next()
-                    .is_some(),
-                "{name}"
+                ElementHandle::find_by_accessible_label(&h.0, name).any(|e| e.size().width > 0.
+                    && e.accessible_role() != Some(i_slint_backend_testing::AccessibleRole::None)),
+                "missing connector control {name} (rtl={rtl})"
             );
         }
     }

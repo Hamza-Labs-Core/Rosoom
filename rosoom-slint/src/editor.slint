@@ -635,16 +635,18 @@ component Inspector inherits Rectangle {
                 }
                 start-space-entry := Entry { label: Tokens.rtl ? "مسافة البداية" : "Start gap"; value: root.item.start-space; enabled: root.item.edge && !root.frozen; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.start-space,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                 end-space-entry := Entry { label: Tokens.rtl ? "مسافة النهاية" : "End gap"; value: root.item.end-space; enabled: root.item.edge && !root.frozen; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.end-space,v); } } commit => { return !root.frozen ? root.commit() : false; } }
-                Caption { text: Tokens.rtl ? "نوع الخط" : "Line type"; }
+                Caption { text: Tokens.rtl ? "نوع الخط" : "Line type"; accessible-role: none; }
                 ComboBox {
+                    accessible-role: combobox;
                     accessible-label: Tokens.rtl ? "نوع الخط" : "Line type";
                     model: Tokens.rtl ? ["مفرد", "مزدوج", "سهم عريض"] : ["Single", "Double", "Wide arrow"];
                     current-index: root.item.line-shape; enabled: root.item.edge && !root.frozen;
                     selected(value) => { root.edit(Field.line-shape, self.current-index); }
                 }
                 line-width-entry := Entry { label: Tokens.rtl ? "عرض الخط" : "Body width"; value: root.item.line-width; enabled: root.item.edge && !root.frozen; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.line-width,v); } } commit => { return !root.frozen ? root.commit() : false; } }
-                Caption { text: Tokens.rtl ? "قفزة الخط" : "Line jump"; }
+                Caption { text: Tokens.rtl ? "قفزة الخط" : "Line jump"; accessible-role: none; }
                 ComboBox {
+                    accessible-role: combobox;
                     accessible-label: Tokens.rtl ? "قفزة الخط" : "Line jump";
                     model: Tokens.rtl ? ["بلا", "قوس", "فجوة", "زاوية", "خط"] : ["None", "Arc", "Gap", "Sharp", "Line"];
                     current-index: root.item.jump-kind; enabled: root.item.edge && !root.frozen;
