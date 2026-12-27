@@ -187,6 +187,37 @@ impl Hand {
 }
 
 #[test]
+fn descriptions_use_one_field_per_shape_and_page() {
+    for rtl in [false, true] {
+        let hand = Hand::new(rtl);
+        hand.click(RED);
+        hand.open("m");
+        let button = if rtl { "الوصف" } else { "Description" };
+        hand.press(button);
+        assert!(hand.has_field(button));
+        hand.write("خادم");
+        hand.press(button);
+        assert_eq!(
+            hand.rows()
+                .iter()
+                .filter(|(k, _)| k == "description")
+                .count(),
+            1
+        );
+        hand.press(if rtl { "الصفحة" } else { "Page" });
+        hand.press(button);
+        hand.write("Network");
+        hand.apply();
+        let saved = hand.saved();
+        assert_eq!(saved.pages()[0].description(), "Network");
+        assert_eq!(saved.pages()[0].nodes[0].description(), "خادم");
+        assert!(hand.picture().contains("<desc>خادم</desc>"));
+        hand.with(&[Key::Control], "z");
+        assert!(hand.saved().pages()[0].description().is_empty());
+    }
+}
+
+#[test]
 fn data_is_changed_added_and_removed_with_the_keys() {
     let hand = Hand::new(false);
     let old = pairs(&[("owner", "Sara"), ("note", "two\nlines")]);
@@ -382,8 +413,8 @@ fn the_keys_stay_in_the_window_with_nothing_selected() {
     hand.open("m");
     // The page and the file have data, but there is no shape.
     assert_eq!((hand.0.get_data_kind(), hand.0.get_data_tab()), (0, 1));
-    // Cancel, Apply, then round to the page and the file.
-    for _ in 0..4 {
+    // Description, Cancel, Apply, then round to the page and the file.
+    for _ in 0..5 {
         hand.key(Key::Tab);
     }
     hand.key(" ");

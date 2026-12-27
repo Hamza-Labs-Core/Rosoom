@@ -9,6 +9,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>F7</kbd> | Show or hide the overview map |
 | <kbd>Alt+Arrow</kbd> | Pan with the map open |
 | <kbd>F9</kbd> | Search the shape outline in an editable diagram |
+| <kbd>Shift+F9</kbd> | Read diagram and check accessibility in an editable drawing |
 | <kbd>F11</kbd> | Toggle full screen. Esc exits |
 | <kbd>Page Up</kbd> / <kbd>Page Down</kbd> | Previous or next page in full screen |
 | <kbd>Ctrl+K</kbd> | Open the command field |

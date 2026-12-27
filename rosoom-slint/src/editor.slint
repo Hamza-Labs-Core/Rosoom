@@ -1158,8 +1158,11 @@ export component EditorWindow inherits Window {
     in-out property <bool> outline-open;
     private property <string> outline-query;
     private property <string> outline-title: root.rtl ? "مخطط الأشكال" : "Shape outline";
-    function show-outline() {
+    in-out property <bool> reader-open;
+    private property <string> reader-title: root.rtl ? "قراءة الرسم وفحص إمكانية الوصول" : "Read diagram and check accessibility";
+    function show-outline(reader:bool) {
         if root.view-only || root.update-installing { return; }
+        root.reader-open = reader;
         root.outline-open = true;
         root.outline-query = "";
         root.find("");
@@ -1222,6 +1225,7 @@ export component EditorWindow inherits Window {
     /// Where a text begins: 1 at the right, -1 at the left, 0 when it has no letters.
     pure callback data-side(string) -> int;
     callback data-add(int);
+    callback description-row(int) -> int;
     callback data-remove(int,int);
     callback apply-data() -> bool;
     pure function data-rtl(text:string) -> bool {
@@ -2203,6 +2207,7 @@ export component EditorWindow inherits Window {
         { id: 96, ar: "نسخ البيانات", en: "Copy data", keys: "" },
         { id: 97, ar: "لصق البيانات", en: "Paste data", keys: "" },
         { id: 108, ar: "رسم من نص SQL أو PlantUML أو Mermaid", en: "Diagram from text · SQL, PlantUML, Mermaid", keys: "" },
+        { id: 142, ar: "قراءة الرسم وفحص إمكانية الوصول", en: "Read diagram and check accessibility", keys: "Shift+F9" },
         { id: 99, ar: "التعليقات", en: "Comments", keys: "F8" },
         { id: 98, ar: root.view-only ? "بحث في نصوص الرسم" : "بحث في التسميات والبيانات", en: root.view-only ? "Find text" : "Find in labels and data", keys: "Ctrl+F" },
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
@@ -2343,6 +2348,7 @@ export component EditorWindow inherits Window {
             root.finish-composing();
             if root.settle-fields() { root.open-source(); }
         }
+        else if id == 142 { root.show-outline(true); }
         else if id == 99 { root.command(Command.comments); }
         else if id == 98 { root.command(Command.find); }
         else if id >= 50 && id <= 55 {
@@ -2763,7 +2769,7 @@ export component EditorWindow inherits Window {
                                 if !e.repeat { root.toggle-map(); }
                                 return accept;
                             }
-                            if e.text == Key.F9 && !root.view-only { root.show-outline(); return accept; }
+                            if e.text == Key.F9 && !root.view-only { root.show-outline(e.modifiers.shift); return accept; }
                             if root.full-screen && e.text == Key.PageDown { root.turn-page(1); return accept; }
                             if root.full-screen && e.text == Key.PageUp { root.turn-page(-1); return accept; }
                             if root.map-open && e.modifiers.alt {
@@ -3858,7 +3864,7 @@ export component EditorWindow inherits Window {
                             IconButton { size:28px; icon:NavIcons.thumbnails; checked:root.map-open; shortcut:"F7";
                                 text:root.rtl ? "خريطة عامة" : "Overview map"; clicked => { root.toggle-map(); } }
                             if !root.view-only: IconButton { size:28px; icon:DiagramIcons.find; shortcut:"F9";
-                                text:root.outline-title; clicked => { root.show-outline(); } }
+                                text:root.outline-title; clicked => { root.show-outline(false); } }
                             if root.full-screen: Tool { width:32px; height:28px; label:root.rtl ? "→" : "←"; hint:root.rtl ? "الصفحة السابقة" : "Previous page"; tip:self.hint;
                                 enabled:root.page > 0; clicked => { root.turn-page(-1); } }
                             if root.full-screen: Tool { width:32px; height:28px; label:root.rtl ? "←" : "→"; hint:root.rtl ? "الصفحة التالية" : "Next page"; tip:self.hint;
@@ -4260,8 +4266,8 @@ export component EditorWindow inherits Window {
                                     }
                                     for entry[i] in root.data-rows: Rectangle {
                                         property <bool> wanted: root.data-go == i;
-                                        init => { if root.data-go == i { name.take-focus(); root.data-go = -1; } }
-                                        changed wanted => { if self.wanted { name.take-focus(); root.data-go = -1; } }
+                                        init => { if root.data-go == i { if entry.name == "description" { value.take-focus(); } else { name.take-focus(); } root.data-go = -1; } }
+                                        changed wanted => { if self.wanted { if entry.name == "description" { value.take-focus(); } else { name.take-focus(); } root.data-go = -1; } }
                                         height:max(name.needed,value.needed);
                                         name := DataField {
                                             x:root.rtl ? parent.width - self.width : 0px; width:(parent.width - 44px) * 0.36; height:parent.height;
@@ -4274,7 +4280,7 @@ export component EditorWindow inherits Window {
                                         value := DataField {
                                             x:root.rtl ? 36px : parent.width - 36px - self.width; width:(parent.width - 44px) * 0.64; height:parent.height;
                                             read-only:root.data-frozen;
-                                            name:(root.rtl ? "القيمة " : "Value ") + (entry.name == "" ? (i + 1) : entry.name);
+                                            name:entry.name == "description" ? (root.rtl ? "الوصف" : "Description") : (root.rtl ? "القيمة " : "Value ") + (entry.name == "" ? (i + 1) : entry.name);
                                             value:entry.value; rtl:root.data-rtl(entry.value);
                                             edited(text) => { entry.value = text; }
                                             entered => { if i + 1 < root.data-rows.length { root.data-go = i + 1; } else { root.add-data(); } }
@@ -4301,6 +4307,12 @@ export component EditorWindow inherits Window {
                                 text:root.rtl ? "إضافة بيان" : "Add entry";
                                 enabled:!root.data-frozen;
                                 clicked => { root.add-data(); } }
+                            if root.data-tab != 2: Tool {
+                                ghost:true; x:root.rtl ? parent.width - self.width - 36px : 36px;
+                                label:root.rtl ? "الوصف" : "Description";
+                                enabled:!root.data-frozen;
+                                clicked => { root.data-go = root.description-row(root.data-tab); }
+                            }
                             Tool { ghost:true; x:root.rtl ? apply-data-button.width + 8px : apply-data-button.x - self.width - 8px;
                                 label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-data();} }
                             apply-data-button := Tool { primary:true; x:root.rtl ? 0px : parent.width - self.width; enabled:!root.update-installing;
@@ -4317,16 +4329,16 @@ export component EditorWindow inherits Window {
                     width:min(460px,parent.width - 24px); x:(parent.width - self.width)/2; y:titlebar.height + 8px;
                     height:52px + find-list.height + (root.found-count == "" ? 0px : 32px);
                     background:Tokens.popover; border-radius:10px; border-width:1px; border-color:Tokens.border-control;
-                    accessible-role:groupbox; accessible-label:root.outline-open ? root.outline-title : root.rtl ? "بحث" : "Find";
+                    accessible-role:groupbox; accessible-label:root.outline-open && root.reader-open ? root.reader-title : root.outline-open ? root.outline-title : root.rtl ? "بحث" : "Find";
                     TouchArea {}
                     Rectangle {
                         x:8px; y:8px; width:parent.width - 16px; height:36px;
                         background:Look.field; border-color:find-field.has-focus ? Tokens.focus : Look.field-border; border-radius:7px; border-width:1px;
                         Icon { x:root.rtl ? parent.width - 26px : 10px; y:10px; width:16px; height:16px; icon:DiagramIcons.find; color:Tokens.ink-secondary; }
                         if find-field.text == "": Text { x:root.rtl ? 12px : 36px; width:parent.width - 48px; height:100%; color:Tokens.ink-secondary; font-size:13px; vertical-alignment:center; horizontal-alignment:root.rtl ? right : left; accessible-role:none;
-                            text:root.outline-open ? (root.rtl ? "ابحث حسب الصفحة أو الطبقة أو الحاوية أو الشكل" : "Search by page, layer, container or shape") : root.rtl ? (root.view-only ? "ابحث في نصوص الرسم" : "ابحث في التسميات والبيانات") : (root.view-only ? "Search the text" : "Search labels and data"); }
+                            text:root.outline-open && root.reader-open ? root.reader-title : root.outline-open ? (root.rtl ? "ابحث حسب الصفحة أو الطبقة أو الحاوية أو الشكل" : "Search by page, layer, container or shape") : root.rtl ? (root.view-only ? "ابحث في نصوص الرسم" : "ابحث في التسميات والبيانات") : (root.view-only ? "Search the text" : "Search labels and data"); }
                         find-field := TextField { x:root.rtl ? 12px : 36px; width:parent.width - 48px; height:parent.height; single-line:true; font-size:13px; color:Tokens.ink; vertical-alignment:center; horizontal-alignment:root.rtl ? right : left;
-                            text:root.outline-open ? root.outline-query : root.find-query; accessible-label:root.outline-open ? (root.rtl ? "ابحث حسب الصفحة أو الطبقة أو الحاوية أو الشكل" : "Search by page, layer, container or shape") : root.rtl ? (root.view-only ? "ابحث في نصوص الرسم" : "ابحث في التسميات والبيانات") : (root.view-only ? "Search the text" : "Search labels and data");
+                            text:root.outline-open ? root.outline-query : root.find-query; accessible-label:root.outline-open && root.reader-open ? root.reader-title : root.outline-open ? (root.rtl ? "ابحث حسب الصفحة أو الطبقة أو الحاوية أو الشكل" : "Search by page, layer, container or shape") : root.rtl ? (root.view-only ? "ابحث في نصوص الرسم" : "ابحث في التسميات والبيانات") : (root.view-only ? "Search the text" : "Search labels and data");
                             edited => { if root.outline-open { root.outline-query = self.text; } else { root.find-query = self.text; } root.find(self.text); find-list.content-y = 0px; } }
                     }
                     find-list := Flickable {

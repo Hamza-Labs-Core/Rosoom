@@ -424,6 +424,14 @@ fn svg_sections(
     Ok(())
 }
 
+fn svg_description(out: &mut String, description: &str) {
+    if !description.is_empty() {
+        out.push_str("<desc>");
+        escape_xml_text(description, out);
+        out.push_str("</desc>");
+    }
+}
+
 fn svg_view(
     page: &crate::edit::DiagramPage,
     view: Box2,
@@ -445,6 +453,7 @@ fn svg_view(
     ));
 
     let page = &options.prepare(page);
+    svg_description(&mut out, page.description());
     if let Some(color) = options.background(page) {
         let (hex, a) = hex_rgba(color);
         out.push_str(&format!(r#"<rect id="page-background" x="{}" y="{}" width="{}" height="{}" fill="{hex}" fill-opacity="{a}"/>"#,view.x,view.y,view.w,view.h));
@@ -471,6 +480,7 @@ fn svg_view(
             escape_xml_text(&node.label, &mut out);
             out.push_str("</title>");
         }
+        svg_description(&mut out, node.description());
         let mut caption = node.caption_bounds();
         if let Some(tree) = node.logo()? {
             svg_logo(&mut out, &mut logos, &tree, b)?;
@@ -637,9 +647,20 @@ fn svg_view(
         }
     }
 
+    let descriptions: std::collections::HashMap<_, _> = page
+        .edges
+        .iter()
+        .filter(|e| !e.description().is_empty())
+        .map(|e| (e.id, e.description()))
+        .collect();
     for conn in crate::edit::resolve_page_connectors(page) {
         if conn.points.len() < 2 {
             continue;
+        }
+        let description = conn.edge.and_then(|id| descriptions.get(&id));
+        if let Some(text) = description {
+            out.push_str("<g>");
+            svg_description(&mut out, text);
         }
         let (sh, sa) = hex_rgba(conn.stroke.color);
         if conn.stroke.width > 0. {
@@ -651,6 +672,9 @@ fn svg_view(
             escape_xml_text(&lbl.text, &mut out);
             out.push_str("</title>");
             svg_label(&mut out, &lbl, caption.angle)?;
+            out.push_str("</g>");
+        }
+        if description.is_some() {
             out.push_str("</g>");
         }
     }
@@ -1767,6 +1791,44 @@ mod tests {
         assert_eq!(fs::read(&file).unwrap(), b"whole");
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn descriptions_round_trip_and_escape() -> anyhow::Result<()> {
+        use crate::edit::{CellData, DataChange};
+        let mut s = DiagramSession::new_blank(400., 300.)?;
+        let id = s.add_node(
+            0,
+            NodeKind::Ellipse,
+            Box2::new(20., 20., 100., 60.),
+            "Start",
+        )?;
+        let data = |v: &str| CellData {
+            entries: vec![
+                ("description".into(), v.into()),
+                ("private".into(), "never export".into()),
+            ],
+            ..Default::default()
+        };
+        s.set_data(
+            0,
+            DataChange {
+                cell: Some((id, data("بداية <flow> & end"))),
+                page: Some(data("Overview")),
+                file: None,
+            },
+        )?;
+        let reopened = DiagramSession::from_drawio(write_drawio(&s)?.as_bytes())?;
+        let svg = write_svg(&reopened, 0)?;
+        assert!(!svg.contains("never export"));
+        let doc = roxmltree::Document::parse(&svg)?;
+        let desc: Vec<_> = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("desc"))
+            .map(|n| n.text().unwrap())
+            .collect();
+        assert_eq!(desc, ["Overview", "بداية <flow> & end"]);
+        Ok(())
     }
 
     #[test]
