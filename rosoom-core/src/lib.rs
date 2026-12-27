@@ -10,6 +10,7 @@ mod formats;
 pub mod hatch;
 pub mod label;
 pub mod layout;
+pub mod libraries;
 #[cfg(not(target_arch = "wasm32"))]
 mod new_name;
 pub mod panel;

@@ -98,6 +98,12 @@ impl Photo {
         Self::pack(picture, photo, profile)
     }
 
+    /// Keep a whole staff list small enough to embed in a diagram.
+    pub(crate) fn portrait(&self) -> Result<Self> {
+        let image = image::load_from_memory(&self.bytes)?;
+        Self::pack(image.thumbnail(96, 96), false, None)
+    }
+
     /// A picture from the clipboard: straight RGBA.
     pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self> {
         ensure!(

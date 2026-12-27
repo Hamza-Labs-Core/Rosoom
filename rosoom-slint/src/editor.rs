@@ -31,6 +31,7 @@ mod clipboard;
 #[path = "cloud_window.rs"]
 mod cloud_window;
 mod ink;
+mod libraries;
 pub(crate) use cloud_window::kept;
 mod comments;
 mod connect;
@@ -46,6 +47,7 @@ mod letters;
 mod live;
 mod look;
 mod mind;
+mod org;
 mod picture;
 #[path = "print.rs"]
 pub mod print;
@@ -3332,11 +3334,13 @@ fn editor_internal(
         });
     }
     wire_open(&ui, &state, &installing, &catalog, &update_handle);
+    org::wire(&ui, &state, &installing);
     picture::wire(&ui, &state, &installing);
     unsaved::wire(&ui, &state);
     wire_links(&ui, &state);
     let shared_catalog = catalog.clone();
     wire_print(&ui, &state, &installing);
+    libraries::wire(&ui, &state, &installing);
     let carry_catalog = catalog.clone();
     bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
         ensure!(

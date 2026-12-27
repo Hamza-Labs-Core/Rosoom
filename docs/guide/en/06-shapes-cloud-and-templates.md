@@ -20,6 +20,16 @@ With the keyboard, use <kbd>↑</kbd> and <kbd>↓</kbd> in the search field and
 - Search for **Data flow** to connect an external entity, a process and a store. Use **Threat model** to mark trust boundaries and threats. Under **Integration patterns**, follow a message through a queue, router and translator.
 - Arabic templates wrap descriptions and align them to the right. Save as **.drawio** to keep the editable shapes, connectors and data.
 
+## My libraries and scratch pad
+
+1. Select shapes on the canvas. Choose **All shapes**, then **My libraries**, or press <kbd>Ctrl+K</kbd> and run **My libraries and scratch pad**.
+2. The first library is the **Scratch pad**. Type an optional shape name and drag the selection into the pane, or choose **Drop here or add selection**. The original stays on the canvas.
+3. Type a title in **Search saved shapes**. Use <kbd>↑</kbd> and <kbd>↓</kbd> to hear each result and its position. Press <kbd>Enter</kbd> to insert a copy. Use <kbd>Tab</kbd> to reach the other controls.
+
+Enter a library name and choose **Create**. Use **Previous library** and **Next library** to switch. Enter a new name and choose **Rename**, change the order with **Move earlier** or **Move later**, or choose **Delete** and confirm. The scratch pad stays first. **Remove shape** removes only the current entry.
+
+Rosoom keeps libraries locally. Choose **Save a copy** to share the current library as a draw.io library file. In draw.io, choose **File** then **Open Library from** and **Device**. In Rosoom, **Open file** imports a copy of an XML or mxlibrary file. Changes stay separate from the shared file.
+
 ## Make a three-step poster
 
 - In **All shapes**, search for **Step ribbon** under **Infographics**. Add one and type the first step. Press **Ctrl+D** twice, move the copies into a row and edit their labels.
