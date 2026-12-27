@@ -491,6 +491,19 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
             dialog = dialog.set_directory(folder);
         }
         w.set_picking(true);
+        if w.get_paper_open() {
+            let file = dialog.pick_file();
+            w.set_picking(false);
+            if let Some(file) = file
+                && w.get_paper_open()
+                && !is_frozen(&frozen, &w)
+            {
+                let mut draft = w.get_paper_draft();
+                draft.path = file.to_string_lossy().as_ref().into();
+                w.set_paper_draft(draft);
+            }
+            return;
+        }
         let picked = dialog.pick_files();
         w.set_picking(false);
         // The answer may come after an update asked its question or took over.

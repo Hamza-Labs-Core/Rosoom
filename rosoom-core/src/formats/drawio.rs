@@ -1266,6 +1266,7 @@ fn model(
             .any(|id| hidden.contains(id))
     });
     p.background = field(m, "background").and_then(color);
+    crate::edit::Paper::read(m, images).paint(&mut p.items);
     let edge_ids: std::collections::HashSet<_> = cells
         .clone()
         .filter(|n| field(*n, "edge") == Some("1"))
@@ -2445,6 +2446,7 @@ fn editable_groups(
         let mut page = DiagramPage {
             origin: Default::default(),
             background: field(m, "background").map(str::to_owned),
+            paper: crate::edit::Paper::read(m, &mut images),
             name: name.to_owned(),
             width: val(m, "pageWidth", 850.)?,
             height: val(m, "pageHeight", 1100.)?,

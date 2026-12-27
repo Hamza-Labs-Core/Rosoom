@@ -980,6 +980,7 @@ impl DiagramPage {
         let small = DiagramPage {
             origin: Default::default(),
             background: None,
+            paper: Default::default(),
             name: String::new(),
             width: self.width,
             height: self.height,

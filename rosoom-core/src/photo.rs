@@ -174,6 +174,10 @@ impl Photo {
     }
 
     /// draw.io's style for a picture in the file.
+    pub(crate) fn uri(&self) -> String {
+        format!("data:{};base64,{}", self.mime, STANDARD.encode(&self.bytes))
+    }
+
     fn style(&self) -> String {
         format!(
             "shape=image;verticalLabelPosition=bottom;verticalAlign=top;aspect=fixed;imageAspect=0;image=data:{},{};",

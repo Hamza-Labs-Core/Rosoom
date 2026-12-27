@@ -10,7 +10,7 @@ import {
     MaktabSettings, SettingsWindow, PageView, PageSample,
     MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit, Tooltip, SettingsSwitch, CaretKeys, Field as TextField,
 } from "@maktab-kit/kit.slint";
-import { AboutSlint, Button, Palette, Slider, TextEdit } from "std-widgets.slint";
+import { AboutSlint, Button, CheckBox, Palette, Slider, TextEdit } from "std-widgets.slint";
 import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, DataField, Preset, DragSource, DragStep, HeadButton, PickButton, BrushButton, TextOps, ListEdit, Part } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
@@ -989,6 +989,35 @@ component ShapeShelf inherits Rectangle {
     }
 }
 
+export struct PaperDraft {
+    w:string, h:string, margin:string, spacing:string, unit:string,
+    background:string, grid-color:string, vertical:string, horizontal:string,
+    path:string, existing:bool, ruler:bool, right:bool,
+}
+
+component PaperEntry inherits Rectangle {
+    in property <string> label;
+    in property <bool> rtl;
+    in property <string> value;
+    callback edited(string);
+    height:58px;
+    public function take-focus() { entry.focus(); }
+    Text {
+        height:22px; color:Tokens.ink-body; font-size:12px;
+        text:root.label; horizontal-alignment:root.rtl ? right : left;
+    }
+    Rectangle {
+        y:23px; height:32px; border-radius:5px; background:Look.field;
+        border-width:1px; border-color:entry.has-focus ? Tokens.focus : Tokens.border-control;
+        entry := TextField {
+            x:8px; width:parent.width - 16px; height:parent.height; single-line:true;
+            text:root.value; accessible-label:root.label; color:Tokens.ink; font-size:13px;
+            vertical-alignment:center; horizontal-alignment:root.rtl ? right : left;
+            edited => {root.edited(self.text);}
+        }
+    }
+}
+
 export component EditorWindow inherits Window {
     title: "رسوم · Rosoom";
     icon: @image-url("../../assets/logo.png");
@@ -1558,7 +1587,38 @@ export component EditorWindow inherits Window {
     callback install-update();
     callback dismiss-update();
     callback refresh-language();
-    out property <float> grid-spacing: 20;
+    in property <float> grid-spacing: 20;
+    in property <color> grid-ink;
+    in property <float> sheet-margin;
+    in property <[float]> vertical-lines;
+    in property <[float]> horizontal-lines;
+    in property <bool> ruler-visible;
+    in property <bool> ruler-right;
+    in property <float> ruler-scale: 1;
+    in property <string> ruler-unit;
+    private property <float> ruler-stride: max(1,ceil(50 / max(0.0001,root.ruler-scale * root.scale)));
+    private property <length> ruler-step: max(1px,root.ruler-stride * root.ruler-scale * root.scale * 1px);
+    private property <float> first-horizontal: max(0,floor((root.ruler-right ? sheet.x + sheet.width - stage.width : -sheet.x) / root.ruler-step));
+    private property <float> first-vertical: max(0,floor(-sheet.y / root.ruler-step));
+    in-out property <PaperDraft> paper-draft;
+    in-out property <bool> paper-error;
+    out property <bool> paper-open;
+    // 0 apply, 1 load, 2 A4, 3 A3, 4 Letter, 5 units, 6 swap, 7 fit.
+    callback paper-action(int) -> bool;
+    public function open-paper() {
+        if root.view-only || !root.takes-files() || root.update-installing || !root.flush-composition() { return; }
+        keys.focus();
+        if root.paper-action(1) { root.paper-open=true; root.dialog-open=true; }
+    }
+    public function close-paper() {
+        root.paper-open=false;
+        root.dialog-open=false;
+        root.paper-draft.path="";
+        root.focus-editor();
+    }
+    function apply-paper(fit-page:bool) {
+        if root.paper-action(fit-page ? 7 : 0) { root.close-paper(); root.fit(); }
+    }
     callback stage-edit(Field,string);
     callback flush() -> bool;
     /// Open the print window over the drawing.
@@ -2065,6 +2125,7 @@ export component EditorWindow inherits Window {
     changed rtl => { root.refresh-language(); if recovered.open { root.tell-offer(); } if root.cloud-open {root.show-library(root.library-open);} }
     changed dialog-open => {
         if !self.dialog-open {
+            root.paper-open = false;
             root.dialog-composing = false;
             // Its field had the keyboard.
             root.focus-editor();
@@ -2215,6 +2276,7 @@ export component EditorWindow inherits Window {
         { id: 33, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
         { id: 36, ar: "الحجم الفعلي", en: "Actual size", keys: "Ctrl+0" },
         { id: 37, ar: "ترتيب الأشكال", en: "Arrange", keys: "" },
+        { id: 150, ar: "إعداد الصفحة والمسطرة", en: "Page setup and ruler", keys: "" },
         { id: 38, ar: "ألوان المخطط", en: "Diagram theme", keys: "" },
         { id: 35, ar: "تبديل المحاذاة الذكية", en: "Toggle smart guides", keys: "" },
         { id: 41, ar: "نسخ", en: "Copy", keys: "Ctrl+C" },
@@ -2362,6 +2424,7 @@ export component EditorWindow inherits Window {
         else if id == 35 { root.guides = !root.guides; }
         else if id == 36 { root.actual-size(); }
         else if id == 37 { root.open-design(false); }
+        else if id == 150 { root.open-paper(); }
         else if id == 38 { root.open-design(true); }
         else if id == 39 { root.open-about(); }
         else if id == 40 { root.open-document(); }
@@ -2486,6 +2549,11 @@ export component EditorWindow inherits Window {
                 // The question about unsaved changes takes every key itself, and so does the
                 // offer of unsaved work.
                 if root.update-installing || PrintState.open || root.confirm-close || recovered.open {
+                    return reject;
+                }
+                if root.paper-open {
+                    if e.text == Key.Escape {root.close-paper();return accept;}
+                    if e.text == Key.Return && e.modifiers.control {root.apply-paper(false);return accept;}
                     return reject;
                 }
                 if root.style-open {
@@ -3241,9 +3309,44 @@ export component EditorWindow inherits Window {
                                 }
                                 if root.grid && !root.view-only: Rectangle {
                                     property <length> step: root.grid-spacing * root.scale * 1px;
-                                    for i in min(2500,ceil(self.width/self.step)): Rectangle { x: i * parent.step; width: 1px; background: root.page-dark && !root.page-own-look ? #ffffff14 : #0000000d; }
-                                    for i in min(2500,ceil(self.height/self.step)): Rectangle { y: i * parent.step; height: 1px; background: root.page-dark && !root.page-own-look ? #ffffff14 : #0000000d; }
+                                    for i in min(2500,ceil(self.width/self.step)): Rectangle { x: i * parent.step; width: 1px; background: root.grid-ink != transparent ? root.grid-ink : root.page-dark && !root.page-own-look ? #ffffff14 : #0000000d; }
+                                    for i in min(2500,ceil(self.height/self.step)): Rectangle { y: i * parent.step; height: 1px; background: root.grid-ink != transparent ? root.grid-ink : root.page-dark && !root.page-own-look ? #ffffff14 : #0000000d; }
                                 }
+                                if root.sheet-margin > 0 && !root.view-only: Rectangle {
+                                    x:root.sheet-margin * root.scale * 1px; y:self.x;
+                                    width:max(0px,parent.width - 2 * self.x); height:max(0px,parent.height - 2 * self.y);
+                                    border-color:Tokens.accent.with-alpha(55%); border-width:1px;
+                                }
+                                for v in root.vertical-lines: Rectangle {
+                                    x:(root.ruler-right ? root.doc-width - v : v) * root.scale * 1px;
+                                    width:1px; background:#009acb;
+                                }
+                                for h in root.horizontal-lines: Rectangle {
+                                    y:h * root.scale * 1px; height:1px; background:#009acb;
+                                }
+                            }
+                            if root.ruler-visible && !root.view-only: Rectangle {
+                                x:sheet.x; y:sheet.y; width:sheet.width; height:sheet.height;
+                                Rectangle {
+                                    y:max(-22px,-sheet.y); height:21px; background:Tokens.panel; clip:true;
+                                    for i in ceil(stage.width / root.ruler-step) + 2: Rectangle {
+                                        x:root.ruler-right ? parent.width - 1px - (i + root.first-horizontal) * root.ruler-step : (i + root.first-horizontal) * root.ruler-step;
+                                        y:14px; height:7px; width:1px; background:Tokens.ink-secondary;
+                                        Text { x:root.ruler-right ? -49px : 3px; y:-14px; width:46px; height:16px;
+                                            horizontal-alignment:root.ruler-right ? right : left;
+                                            text:round((i + root.first-horizontal) * root.ruler-stride); font-size:10px; color:Tokens.ink; }
+                                    }
+                                }
+                                Rectangle {
+                                    x:root.ruler-right ? min(parent.width + 1px,stage.width - sheet.x - 35px) : max(-36px,-sheet.x); width:35px; background:Tokens.panel; clip:true;
+                                    for j in ceil(stage.height / root.ruler-step) + 2: Rectangle {
+                                        y:(j + root.first-vertical) * root.ruler-step; x:root.ruler-right ? 0px : 28px; width:7px; height:1px; background:Tokens.ink-secondary;
+                                        Text { x:root.ruler-right ? 0px : -28px; y:2px; width:35px; height:15px;
+                                            horizontal-alignment:center; text:round((j + root.first-vertical) * root.ruler-stride); font-size:10px; color:Tokens.ink; }
+                                    }
+                                }
+                                Text { x:root.ruler-right ? min(parent.width,stage.width - sheet.x - 36px) : max(-36px,-sheet.x); y:max(-22px,-sheet.y); width:36px; height:21px;
+                                    horizontal-alignment:center; text:root.ruler-unit; color:Tokens.ink; }
                             }
                             if root.landing.w > 0: Rectangle {
                                 x:sheet.x + root.landing.left * root.scale * 1px;
@@ -4503,7 +4606,105 @@ export component EditorWindow inherits Window {
                     }
                 }
             }
-            if root.dialog-open: Rectangle {
+            if root.paper-open: Rectangle {
+                accessible-role:groupbox;
+                accessible-label:root.rtl ? "إعداد الصفحة والمسطرة" : "Page setup and ruler";
+                background:Tokens.scrim;
+                TouchArea {}
+                Rectangle {
+                    width:650px; height:494px; x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+                    background:Tokens.popover; border-radius:10px; border-color:Tokens.border-control; border-width:1px;
+                    init => { paper-width.take-focus(); }
+                    Text {
+                        x:22px; y:14px; width:606px; height:26px; color:Tokens.ink;
+                        font-size:17px; font-weight:600; horizontal-alignment:root.rtl ? right : left;
+                        text:root.rtl ? "إعداد الصفحة والمسطرة" : "Page setup and ruler";
+                    }
+                    HorizontalLayout {
+                        x:22px; y:49px; width:606px; height:30px; spacing:8px;
+                        Tool { ghost:true; label:"A3"; clicked => {root.paper-action(3);} }
+                        Tool { ghost:true; label:"A4"; clicked => {root.paper-action(2);} }
+                        Tool { ghost:true; label:"Letter"; clicked => {root.paper-action(4);} }
+                        Tool { ghost:true; label:root.rtl ? "تبديل الاتجاه" : "Swap orientation"; clicked => {root.paper-action(6);} }
+                        Tool { ghost:true; label:(root.rtl ? "الوحدة " : "Units ") + root.paper-draft.unit; clicked => {root.paper-action(5);} }
+                    }
+                    paper-width := PaperEntry {
+                        x:root.rtl ? 438px : 22px; y:88px; width:190px; rtl:root.rtl;
+                        label:root.rtl ? "العرض" : "Width"; value:root.paper-draft.w;
+                        edited(v) => {root.paper-draft.w=v;}
+                    }
+                    PaperEntry {
+                        x:root.rtl ? 230px : 230px; y:88px; width:190px; rtl:root.rtl;
+                        label:root.rtl ? "الارتفاع" : "Height"; value:root.paper-draft.h;
+                        edited(v) => {root.paper-draft.h=v;}
+                    }
+                    PaperEntry {
+                        x:root.rtl ? 22px : 438px; y:88px; width:190px; rtl:root.rtl;
+                        label:root.rtl ? "الهامش لكل الجوانب" : "Margin on all sides"; value:root.paper-draft.margin;
+                        edited(v) => {root.paper-draft.margin=v;}
+                    }
+                    PaperEntry {
+                        x:root.rtl ? 438px : 22px; y:150px; width:190px; rtl:root.rtl;
+                        label:root.rtl ? "تباعد الشبكة" : "Grid spacing"; value:root.paper-draft.spacing;
+                        edited(v) => {root.paper-draft.spacing=v;}
+                    }
+                    PaperEntry {
+                        x:root.rtl ? 230px : 230px; y:150px; width:190px; rtl:root.rtl;
+                        label:root.rtl ? "لون الصفحة #RRGGBB" : "Page colour #RRGGBB"; value:root.paper-draft.background;
+                        edited(v) => {root.paper-draft.background=v;}
+                    }
+                    PaperEntry {
+                        x:root.rtl ? 22px : 438px; y:150px; width:190px; rtl:root.rtl;
+                        label:root.rtl ? "لون الشبكة #RRGGBB" : "Grid colour #RRGGBB"; value:root.paper-draft.grid-color;
+                        edited(v) => {root.paper-draft.grid-color=v;}
+                    }
+                    PaperEntry {
+                        x:root.rtl ? 334px : 22px; y:212px; width:294px; rtl:root.rtl;
+                        label:root.rtl ? "أدلة رأسية (١٠، ٢٠)" : "Vertical guides (10, 20)"; value:root.paper-draft.vertical;
+                        edited(v) => {root.paper-draft.vertical=v;}
+                    }
+                    PaperEntry {
+                        x:root.rtl ? 22px : 334px; y:212px; width:294px; rtl:root.rtl;
+                        label:root.rtl ? "أدلة أفقية (١٠، ٢٠)" : "Horizontal guides (10, 20)"; value:root.paper-draft.horizontal;
+                        edited(v) => {root.paper-draft.horizontal=v;}
+                    }
+                    PaperEntry {
+                        x:root.rtl ? 310px : 22px; y:274px; width:318px; rtl:root.rtl;
+                        label:root.rtl ? "صورة الخلفية · مسار ملف محلي" : "Background picture · local file path"; value:root.paper-draft.path;
+                        edited(v) => {root.paper-draft.path=v;}
+                    }
+                    Tool {
+                        x:root.rtl ? 202px : 348px; y:297px; width:100px; ghost:true;
+                        label:root.rtl ? "استعراض" : "Browse"; clicked => {root.pick-picture();}
+                    }
+                    Tool {
+                        x:root.rtl ? 22px : 466px; y:297px; width:162px; ghost:true;
+                        enabled:root.paper-draft.existing || root.paper-draft.path != "";
+                        label:root.rtl ? "إزالة الصورة" : "Remove picture";
+                        clicked => {root.paper-draft.existing=false;root.paper-draft.path="";}
+                    }
+                    CheckBox { x:root.rtl ? 360px : 22px; y:344px; width:268px;
+                        text:root.rtl ? "عرض المسطرة" : "Show ruler"; checked:root.paper-draft.ruler;
+                        toggled => {root.paper-draft.ruler=self.checked;} }
+                    CheckBox { x:root.rtl ? 22px : 320px; y:344px; width:308px;
+                        text:root.rtl ? "بدء القياس من اليمين" : "Measure from the right"; checked:root.paper-draft.right;
+                        toggled => {root.paper-draft.right=self.checked;} }
+                    Text {
+                        x:22px; y:378px; width:606px; height:52px; color:Tokens.ink; wrap:word-wrap;
+                        horizontal-alignment:root.rtl ? right : left;
+                        accessible-role:text; accessible-label:self.text; accessible-live-region:AccessibleLiveness.assertive;
+                        text:root.paper-error ? (root.rtl ? "تحقق من الأبعاد والهوامش والألوان ومسار الصورة." : "Check dimensions, margins, colours, guides and the picture path.")
+                            : (root.rtl ? "افصل الأدلة بفواصل. اترك اللون فارغًا لاستعادة اللون التلقائي." : "Separate guides with commas. Clear a colour to restore the default.");
+                    }
+                    Tool { x:root.rtl ? 428px : 22px; y:442px; width:200px; ghost:true;
+                        label:root.rtl ? "ملاءمة الصفحة للرسم" : "Fit page to drawing"; clicked => {root.apply-paper(true);} }
+                    Tool { x:root.rtl ? 134px : 416px; y:442px; width:100px; ghost:true;
+                        label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-paper();} }
+                    Tool { x:root.rtl ? 22px : 528px; y:442px; width:100px; primary:true;
+                        label:root.rtl ? "تطبيق" : "Apply"; clicked => {root.apply-paper(false);} }
+                }
+            }
+            if root.dialog-open && !root.paper-open: Rectangle {
                 background: Tokens.scrim;
                 TouchArea {}
                 Rectangle {

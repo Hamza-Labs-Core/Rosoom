@@ -777,10 +777,32 @@ impl Source {
                 .find(|n| n.has_tag_name("mxGraphModel"))
                 .unwrap()
         }
-        for k in ["pageWidth", "pageHeight", "background"] {
+        for k in [
+            "pageWidth",
+            "pageHeight",
+            "background",
+            "gridSize",
+            "gridColor",
+            "rosoomMargin",
+            "rosoomUnit",
+            "rosoomVertical",
+            "rosoomHorizontal",
+            "rosoomRuler",
+            "rosoomRight",
+            "backgroundImage",
+        ] {
             if model(&before).attribute(k) != model(current).attribute(k) {
                 attribute(&mut changes, root, k, model(current).attribute(k));
             }
+        }
+        // An explicit paper resize replaces an imported infinite canvas or
+        // scaled sheet. Leave these preferences alone on unrelated edits.
+        if ["pageWidth", "pageHeight"]
+            .iter()
+            .any(|&key| model(&before).attribute(key) != model(current).attribute(key))
+        {
+            attribute(&mut changes, root, "page", Some("1"));
+            attribute(&mut changes, root, "pageScale", Some("1"));
         }
         let old = cell_map(&before);
         let new = cell_map(current);

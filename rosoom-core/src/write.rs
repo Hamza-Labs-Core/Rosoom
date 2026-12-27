@@ -459,6 +459,17 @@ fn svg_view(
         out.push_str(&format!(r#"<rect id="page-background" x="{}" y="{}" width="{}" height="{}" fill="{hex}" fill-opacity="{a}"/>"#,view.x,view.y,view.w,view.h));
     }
     let mut logos = std::collections::HashMap::new();
+    if let Some(pic) = &page.paper.image {
+        let b = page.paper.area;
+        match &pic.content {
+            crate::embedded::Content::Raster { original, mime, .. } => {
+                use base64::{Engine, engine::general_purpose::STANDARD};
+                out.push_str(&format!(r#"<image x="{}" y="{}" width="{}" height="{}" preserveAspectRatio="none" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="data:{mime};base64,{}"/>"#,b.x,b.y,b.w,b.h,STANDARD.encode(original)));
+            }
+            crate::embedded::Content::Svg(tree) => svg_logo(&mut out, &mut logos, tree, b)?,
+            _ => {}
+        }
+    }
     let hidden = page.hidden();
     let mut table_lines = page.table_lines(&hidden);
     for node in page.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
@@ -847,8 +858,42 @@ pub(crate) fn canonical_page(
     let mut out = String::new();
     out.push_str(&format!("  <diagram id=\"page-{}\" name=\"", p_idx + 1));
     escape_xml_attr(&page.name, &mut out);
-    out.push_str("\">\n    <mxGraphModel");
+    out.push_str("\">\n    <mxGraphModel page=\"1\" pageScale=\"1\"");
     optional_attr("background", page.background.as_deref(), &mut out);
+    let p = &page.paper;
+    optional_attr("gridSize", Some(&p.grid.to_string()), &mut out);
+    optional_attr("gridColor", p.grid_color.as_deref(), &mut out);
+    optional_attr("backgroundImage", p.source.as_deref(), &mut out);
+    optional_attr("rosoomUnit", Some(p.unit.symbol()), &mut out);
+    optional_attr("rosoomMargin", Some(&p.margin.to_string()), &mut out);
+    optional_attr(
+        "rosoomRuler",
+        Some(if p.ruler { "1" } else { "0" }),
+        &mut out,
+    );
+    optional_attr(
+        "rosoomRight",
+        Some(if p.right { "1" } else { "0" }),
+        &mut out,
+    );
+    for (name, values) in [
+        ("rosoomVertical", &p.vertical),
+        ("rosoomHorizontal", &p.horizontal),
+    ] {
+        if !values.is_empty() {
+            optional_attr(
+                name,
+                Some(
+                    &values
+                        .iter()
+                        .map(f32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
+                &mut out,
+            );
+        }
+    }
     out.push_str(&format!(
         " pageWidth=\"{}\" pageHeight=\"{}\">\n      <root>\n",
         page.width, page.height

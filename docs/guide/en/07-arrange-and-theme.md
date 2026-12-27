@@ -29,3 +29,16 @@ One undo takes the whole change back.
 Logos and pictures keep their own colors.
 
 One undo takes the whole change back.
+
+## Page setup and ruler
+
+Press <kbd>Ctrl+K</kbd> and choose **Page setup and ruler**. The changes apply to the current page.
+
+1. For a landscape A3 sheet, choose **A3**, then **Swap orientation**. You can also choose A4 or Letter, or enter your own width and height.
+2. Choose **Units** to cycle through millimetres, centimetres, inches and points. The measurements change units together. Set **Margin on all sides** to show the same inset on each edge.
+3. Set **Grid spacing** and enter a grid or page colour such as `#E0F2FE`. Clear the colour for the default. Press <kbd>G</kbd> on the canvas to show the grid and snap to it.
+4. Select **Show ruler**. With **Measure from the right**, zero and vertical guides start at the right edge. Horizontal guides start at the top. Enter positions such as `10, 25, 50` in either guide field. Clear the field to remove those guides.
+5. Choose **Browse** to embed a local picture behind the drawing at the page size. Use **Remove picture** to clear it. The original path is not saved.
+6. Use <kbd>Tab</kbd> to move between controls. Choose **Apply** or press <kbd>Ctrl+Enter</kbd>. Press <kbd>Esc</kbd> to cancel.
+
+**Fit page to drawing** applies the settings and moves the drawing to fit the visible content and margin. Undo restores the previous sheet and drawing together. Rulers, guides and margin lines stay out of exports. Save as `.drawio` to keep the settings. Rosoom stores its guide positions, margin and ruler preferences as extra page attributes.

@@ -381,6 +381,11 @@ impl PictureOptions {
 impl DiagramPage {
     /// World-space viewport shared by image, vector and print exports.
     pub fn picture_bounds(&self) -> crate::Box2 {
+        self.drawing_bounds(16.)
+            .unwrap_or_else(|| crate::Box2::new(0., 0., self.width, self.height))
+    }
+
+    pub(crate) fn drawing_bounds(&self, gutter: f32) -> Option<crate::Box2> {
         use crate::{
             Box2,
             edit::{resolve_page_connectors, rotate_point},
@@ -485,14 +490,14 @@ impl DiagramPage {
             }
         }
         if !left.is_finite() {
-            return Box2::new(0., 0., self.width, self.height);
+            return None;
         }
-        Box2::new(
-            left - 16.,
-            top - 16.,
-            right - left + 32.,
-            bottom - top + 32.,
-        )
+        Some(Box2::new(
+            left - gutter,
+            top - gutter,
+            right - left + 2. * gutter,
+            bottom - top + 2. * gutter,
+        ))
     }
 }
 #[cfg(test)]
