@@ -636,6 +636,9 @@ impl DiagramSession {
         // Laying out the lanes keeps the order of the shapes.
         updated.nodes[at].state.fold = state.map(|f| Fold { folded: fold, ..f });
         updated.settle(&[id]);
+        if !fold {
+            updated.restore_routes(p);
+        }
         self.checkpoint();
         self.pages[page] = updated;
         Ok(())
