@@ -526,3 +526,49 @@ fn reader_announces_steps_checks_and_connections_in_both_directions() {
         assert!(!ui.get_dirty());
     }
 }
+
+#[test]
+fn replace_shortcut_and_accessible_navigation_in_both_scripts() {
+    for rtl in [false, true] {
+        let hand = Hand::new(rtl);
+        let ui = &hand.0;
+        let hits = hand.find(if rtl { "ا" } else { "h" }, "er");
+        assert!(ui.get_replace_mode());
+        assert_eq!(hits.len(), 3);
+        hand.button(if rtl { "السابق" } else { "Previous" })
+            .invoke_accessible_default_action();
+        assert_eq!(ui.get_page(), 1);
+        assert_eq!(ui.get_found_row(), 2);
+        assert!(ui.get_selection().node);
+        hand.key(Key::F3);
+        assert_eq!(ui.get_page(), 0);
+        ui.set_replacement("X".into());
+        hand.button(if rtl {
+            "استبدال الكل"
+        } else {
+            "Replace all"
+        })
+        .invoke_accessible_default_action();
+        assert_eq!(ui.get_found().row_count(), 0);
+        hand.key(Key::Escape);
+        ui.invoke_command(Command::Undo);
+        assert_eq!(hand.find("f", "Printer").len(), 1);
+        hand.key(Key::Escape);
+    }
+}
+#[test]
+fn page_commands_follow_the_selected_page() {
+    let hand = Hand::new(false);
+    let ui = &hand.0;
+    ui.set_page_draft("Archive".into());
+    ui.invoke_command(Command::RenamePage);
+    ui.invoke_command(Command::CopyPage);
+    assert_eq!(ui.get_page(), 1);
+    ui.invoke_command(Command::PageDown);
+    assert_eq!(ui.get_page(), 2);
+    assert_eq!(ui.get_pages().row_data(2).unwrap(), "Archive (copy)");
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_page(), 1);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_pages().row_count(), 2);
+}
