@@ -2,7 +2,7 @@
 
 ## New from a template
 
-1. Press <kbd>Ctrl+N</kbd>, or choose **File** > **New from template**.
+1. Press <kbd>Ctrl+N</kbd>, or choose **File** > **New from template**. You can also press <kbd>Ctrl+K</kbd> and search for **New from template**. As you move through the cards, a screen reader announces the template name and position.
 2. Type to search in English or Arabic. Or choose a group: **All**, **Business**, **Technology** or **Planning**.
 3. Each card shows a preview. Choose a card to open it, or move to it with the arrow keys and press <kbd>Enter</kbd>.
 

@@ -97,3 +97,219 @@ impl DiagramSession {
         found
     }
 }
+
+#[derive(Clone, Copy, Default)]
+pub struct LabelQuery {
+    pub page: Option<usize>,
+    pub match_case: bool,
+    pub whole_word: bool,
+    pub exact_marks: bool,
+}
+
+#[derive(Debug)]
+pub struct LabelHit {
+    pub page: usize,
+    pub id: u64,
+    pub preview: std::sync::Arc<str>,
+}
+
+#[derive(Default)]
+pub struct ReplaceReport {
+    pub changed: usize,
+    pub skipped: usize,
+    pub simplified: usize,
+}
+
+fn mark(c: char) -> bool {
+    matches!(c,'\u{0610}'..='\u{061a}'|'\u{064b}'..='\u{065f}'|'\u{0670}'|'\u{06d6}'..='\u{06dc}'|'\u{06df}'..='\u{06e4}'|'\u{06e7}'..='\u{06e8}'|'\u{06ea}'..='\u{06ed}')
+}
+
+impl LabelQuery {
+    // Map boundaries back to original UTF-8, including trailing vowel marks.
+    // Interior bytes of case expansions are never valid edit boundaries.
+    fn fold(self, text: &str) -> (String, Vec<usize>) {
+        let mut out = String::new();
+        let mut offsets = Vec::new();
+        for (i, c) in text.char_indices() {
+            if !self.exact_marks && mark(c) {
+                continue;
+            }
+            offsets.resize(out.len(), usize::MAX);
+            offsets.push(i);
+            if self.match_case {
+                out.push(c)
+            } else {
+                out.extend(c.to_lowercase())
+            }
+        }
+        offsets.resize(out.len(), usize::MAX);
+        offsets.push(text.len());
+        (out, offsets)
+    }
+
+    fn ranges(self, text: &str, needle: &str) -> Vec<std::ops::Range<usize>> {
+        let (flat, map) = self.fold(text);
+        let word = |c: char| c.is_alphanumeric() || c == '_' || mark(c);
+        flat.match_indices(needle)
+            .filter_map(|(i, _)| {
+                let end = i + needle.len();
+                if map[i] == usize::MAX
+                    || map[end] == usize::MAX
+                    || self.whole_word
+                        && (flat[..i].chars().next_back().is_some_and(word)
+                            || flat[end..].chars().next().is_some_and(word))
+                {
+                    return None;
+                }
+                Some(map[i]..map[end])
+            })
+            .collect()
+    }
+}
+
+impl DiagramSession {
+    pub fn label_hits(&self, query: &str, options: LabelQuery) -> Vec<LabelHit> {
+        let mut hits = Vec::new();
+        let needle = options.fold(query).0;
+        if needle.is_empty() {
+            return hits;
+        }
+        for (page, p) in self.pages.iter().enumerate() {
+            if options.page.is_some_and(|i| i != page) {
+                continue;
+            }
+            let mut collect = |id, text: &str| {
+                let ranges = options.ranges(text, &needle);
+                if !ranges.is_empty() {
+                    let preview: std::sync::Arc<str> =
+                        text.chars().take(200).collect::<String>().into();
+                    hits.extend(ranges.into_iter().map(|_| LabelHit {
+                        page,
+                        id,
+                        preview: preview.clone(),
+                    }));
+                }
+            };
+            for n in &p.nodes {
+                collect(n.id, &n.label);
+            }
+            for e in &p.edges {
+                collect(e.id, &e.label);
+                for l in &e.labels {
+                    collect(l.id, &l.text);
+                }
+            }
+        }
+        hits
+    }
+
+    /// The ordinal uses the same page, cell and occurrence order as label_hits.
+    /// Stage all writes before taking a single document checkpoint.
+    pub fn replace_labels(
+        &mut self,
+        query: &str,
+        replacement: &str,
+        options: LabelQuery,
+        only: Option<usize>,
+    ) -> Result<ReplaceReport> {
+        let mut report = ReplaceReport::default();
+        let needle = options.fold(query).0;
+        if needle.is_empty() {
+            return Ok(report);
+        }
+        let mut ordinal = 0;
+        let mut pages = self.pages.clone();
+        let mut total =
+            session_text_bytes(&pages) + caption_bytes(pages.iter().flat_map(|p| &p.edges));
+        let mut rewrite = |text: &str, html: Option<&str>, locked: bool| -> Result<LabelEdit> {
+            let ranges = options.ranges(text, &needle);
+            let start = ordinal;
+            ordinal += ranges.len();
+            let selected = match only {
+                Some(i) if (start..ordinal).contains(&i) => &ranges[i - start..=i - start],
+                Some(_) => return Ok(LabelEdit::Same),
+                None => ranges.as_slice(),
+            };
+            if locked || selected.is_empty() {
+                report.skipped += selected.len();
+                return Ok(LabelEdit::Same);
+            }
+            let removed: usize = selected.iter().map(|r| r.len()).sum();
+            let len = (text.len() - removed)
+                .saturating_add(replacement.len().saturating_mul(selected.len()));
+            ensure!(
+                len <= MAX_LABEL_BYTES && total - text.len() + len <= MAX_SESSION_TEXT_BYTES,
+                "text limit"
+            );
+            let mut new = String::with_capacity(len);
+            let mut last = 0;
+            for r in selected {
+                new.push_str(&text[last..r.start]);
+                new.push_str(replacement);
+                last = r.end;
+            }
+            new.push_str(&text[last..]);
+            let Ok(edit) = prepare_label(html, text, new) else {
+                report.skipped += selected.len();
+                return Ok(LabelEdit::Same);
+            };
+            if !matches!(edit, LabelEdit::Same) {
+                total = total - text.len() + len;
+                report.changed += selected.len();
+                report.simplified += usize::from(matches!(edit, LabelEdit::Rich(_, true)));
+            }
+            Ok(edit)
+        };
+        for (index, p) in pages.iter_mut().enumerate() {
+            if options.page.is_some_and(|i| i != index) {
+                continue;
+            }
+            for n in &mut p.nodes {
+                let edit = rewrite(
+                    &n.label,
+                    n.html_label.as_deref(),
+                    n.locked || p.layers[n.layer].locked,
+                )?;
+                n.html_edited |= !matches!(edit, LabelEdit::Same);
+                update_label(
+                    &mut n.label,
+                    &mut n.html_label,
+                    &mut n.runs,
+                    &mut n.lost_formatting,
+                    edit,
+                );
+            }
+            for e in &mut p.edges {
+                let locked = e.locked || p.layers[e.layer].locked;
+                let edit = rewrite(&e.label, e.html_label.as_deref(), locked)?;
+                update_label(
+                    &mut e.label,
+                    &mut e.html_label,
+                    &mut e.runs,
+                    &mut e.lost_formatting,
+                    edit,
+                );
+                for l in &mut e.labels {
+                    let edit = rewrite(&l.text, l.html.as_deref(), locked)?;
+                    update_label(
+                        &mut l.text,
+                        &mut l.html,
+                        &mut l.runs,
+                        &mut l.lost_formatting,
+                        edit,
+                    );
+                }
+            }
+        }
+        if report.changed > 0 {
+            ensure!(
+                approx_pages_bytes(&pages).max(approx_pages_bytes(&self.pages))
+                    <= MAX_HISTORY_BYTES,
+                "undo budget"
+            );
+            self.checkpoint();
+            self.pages = pages;
+        }
+        Ok(report)
+    }
+}

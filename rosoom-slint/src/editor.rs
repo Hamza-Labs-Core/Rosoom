@@ -1386,6 +1386,7 @@ impl Editor {
                 Layout::MindMap,
                 Layout::Compact,
                 Layout::Connectors,
+                Layout::Layered,
             ]
             .get(index as usize)
             .copied()
@@ -1394,6 +1395,7 @@ impl Editor {
                 direction: match ui.get_layout_direction() {
                     0 => Direction::LeftToRight,
                     1 => Direction::RightToLeft,
+                    3 => Direction::Up,
                     _ => Direction::Down,
                 },
                 spacing: ui.get_layout_spacing() as f32,
@@ -1540,6 +1542,7 @@ impl Editor {
         self.cursor.drag = None;
         match cmd {
             Undo | Redo => {
+                let active_id = self.active().diagram_id().map(str::to_owned);
                 let count = self.session.pages().len();
                 let lane = self.chosen_lane().filter(|(_, part)| part.lane.is_some());
                 let empty = lane.is_some_and(|(id, _)| self.empty_inner_pool(id));
@@ -1548,7 +1551,14 @@ impl Editor {
                 } else {
                     self.session.redo();
                 }
-                self.page = self.page.min(self.session.pages().len() - 1);
+                self.page = active_id
+                    .and_then(|id| {
+                        self.session
+                            .pages()
+                            .iter()
+                            .position(|p| p.diagram_id() == Some(id.as_str()))
+                    })
+                    .unwrap_or_else(|| self.page.min(self.session.pages().len() - 1));
                 self.cursor.link = None;
                 self.cursor.offer = None;
                 self.cursor.bend = None;
@@ -2384,7 +2394,8 @@ const EDIT_LOCKED: i32 = 102;
 /// The entries of the command field that do something for a view-only drawing:
 /// the pages panel, zoom, the search, appearance, language, updates, About and Open.
 fn view_command(id: i32, pages: usize) -> bool {
-    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48 | 98..=99 | 200) || (id == 24 && pages > 1)
+    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48 | 98..=99 | 200..=201)
+        || (id == 24 && pages > 1)
 }
 
 fn page_error(rtl: bool) -> &'static str {

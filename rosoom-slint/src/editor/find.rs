@@ -306,6 +306,45 @@ impl Editor {
         ui.set_find_open(true);
     }
 
+    fn options(&self, ui: &EditorWindow) -> rosoom_core::edit::LabelQuery {
+        rosoom_core::edit::LabelQuery {
+            page: ui.get_current_only().then_some(self.page),
+            match_case: ui.get_match_case(),
+            exact_marks: ui.get_exact_marks(),
+            whole_word: ui.get_whole_word(),
+        }
+    }
+
+    pub(super) fn replace_found(&mut self, ui: &EditorWindow, all: bool) -> Result<()> {
+        ensure!(
+            ui.get_replace_mode() && ui.get_find_open() && !ui.get_outline_open(),
+            "search closed"
+        );
+        let options = self.options(ui);
+        let selected = ui.get_found_row() as usize;
+        let result = self.session.replace_labels(
+            &ui.get_find_query(),
+            &ui.get_replacement(),
+            options,
+            (!all).then_some(selected),
+        )?;
+        self.show_found(ui, &ui.get_find_query());
+        let len = ui.get_found().row_count();
+        if !all && len > 0 {
+            ui.set_found_row(((selected + usize::from(result.changed == 0)) % len) as i32);
+        }
+        let (n, k, l) = (result.changed, result.skipped, result.simplified);
+        ui.set_found_count(
+            if ui.get_rtl() {
+                format!("استُبدل {n}، تُخطّي {k}، بُسّط تنسيق {l}")
+            } else {
+                format!("Replaced {n} · Skipped {k} · Formatting simplified {l}")
+            }
+            .into(),
+        );
+        Ok(())
+    }
+
     pub(super) fn show_found(&self, ui: &EditorWindow, query: &str) {
         let rtl = ui.get_rtl();
         if ui.get_outline_open() && self.view.is_none() {
@@ -335,6 +374,38 @@ impl Editor {
             tracing::debug!(filtered = !query.trim().is_empty(), "shape outline");
             ui.set_found_count(count.into());
             ui.set_found(model(rows.into_iter()));
+            ui.set_found_row(0);
+            return;
+        }
+        if ui.get_replace_mode() && self.view.is_none() {
+            let hits = self.session.label_hits(query, self.options(ui));
+            let n = hits.len();
+            ui.set_found_count(
+                if n == 0 {
+                    count(query, 0, rtl)
+                } else if rtl {
+                    format!("النتائج: {n}")
+                } else {
+                    format!("Matches: {n}")
+                }
+                .into(),
+            );
+            // Occurrences in a single label share their strings, even for
+            // a one-letter query in a very long label.
+            let mut previous = None;
+            let mut cached = FoundRow::default();
+            ui.set_found(model(hits.into_iter().map(|hit| {
+                if previous != Some((hit.page, hit.id)) {
+                    previous = Some((hit.page, hit.id));
+                    cached = FoundRow {
+                        key: format!("{} {}", hit.page, hit.id).into(),
+                        title: line(&hit.preview).into(),
+                        page: line(&self.session.pages()[hit.page].name).into(),
+                        detail: Default::default(),
+                    };
+                }
+                cached.clone()
+            })));
             ui.set_found_row(0);
             return;
         }
@@ -425,6 +496,14 @@ impl Editor {
         };
         let size = (page.width, page.height);
         self.show_place(ui, index, cursor, size, bounds)?;
+        if ui.get_find_open()
+            && !ui.get_outline_open()
+            && let Some(bounds) = bounds
+        {
+            let (x, y) = bounds.center();
+            let scale = ui.get_scale();
+            ui.invoke_pan_view((size.0 / 2. - x) * scale, (size.1 / 2. - y) * scale);
+        }
         if on_locked_layer {
             let text = if ui.get_rtl() {
                 "هذا على طبقة مقفلة. ألغِ قفل الطبقة لتحدده."
