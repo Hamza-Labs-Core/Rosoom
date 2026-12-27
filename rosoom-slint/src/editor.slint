@@ -1375,6 +1375,70 @@ component PaperEntry inherits Rectangle {
     }
 }
 
+component TagsDialog inherits Rectangle {
+    in property <bool> rtl;
+    in property <[DataRow]> tag-rows;
+    in property <bool> tag-selection;
+    callback tag-action(int,string);
+    callback close-tags();
+    background:Tokens.scrim;
+    TouchArea {}
+    FocusScope { width:1px; height:1px; focus-on-click:false; changed has-focus => { if self.has-focus { tag-close.take-focus(); } } }
+    tag-panel := Rectangle {
+        property <int> first:0;
+        width:min(530px,parent.width - 20px); height:412px;
+        x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+        accessible-role:groupbox; accessible-label:root.rtl ? "الوسوم" : "Tags";
+        background:Tokens.popover; border-radius:10px;
+        VerticalLayout {
+            spacing:8px; padding:16px;
+            Caption {text:root.rtl ? "وسوم الرسم · اختر وسمًا أو اكتب وسمًا بلا مسافات" : "Diagram tags · Pick a tag or type one without spaces";}
+            Rectangle {
+                height:30px; background:Look.field; border-width:1px; border-radius:6px;
+                border-color:tag-entry.has-focus ? Tokens.focus : Tokens.border-control;
+                tag-entry := TextField {
+                    init => {self.focus();}
+                    x:8px; width:parent.width - 16px; color:Tokens.ink; vertical-alignment:center;
+                    horizontal-alignment:root.rtl ? right : left;
+                    accessible-label:root.rtl ? "اسم الوسم" : "Tag name";
+                    accepted => { if root.tag-selection && self.text != "" { root.tag-action(1,self.text); } }
+                }
+            }
+            Rectangle {
+                height:160px;
+                for offset in max(0,min(5,root.tag-rows.length - tag-panel.first)): Tool {
+                    property <DataRow> tag-row:root.tag-rows[tag-panel.first + offset];
+                    width:parent.width; y:offset * 32px;
+                    label:self.tag-row.name + (self.tag-row.value == "" ? "" : " · " + self.tag-row.value);
+                    active:tag-entry.text == self.tag-row.name;
+                    clicked => {tag-entry.text=self.tag-row.name;}
+                }
+            }
+            FlexboxLayout {
+                height:30px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
+                Tool { label:root.rtl ? "السابق" : "Previous"; enabled:tag-panel.first > 0; clicked => {tag-panel.first -= 5;} }
+                Tool { label:root.rtl ? "التالي" : "Next"; enabled:tag-panel.first + 5 < root.tag-rows.length; clicked => {tag-panel.first += 5;} }
+                Rectangle {horizontal-stretch:1;}
+                Tool { label:root.rtl ? "إضافة" : "Assign"; primary:true; enabled:root.tag-selection && tag-entry.text != ""; clicked => {root.tag-action(1,tag-entry.text);} }
+                Tool { label:root.rtl ? "إزالة" : "Remove"; enabled:root.tag-selection && tag-entry.text != ""; clicked => {root.tag-action(2,tag-entry.text);tag-panel.first=0;} }
+            }
+            FlexboxLayout {
+                height:30px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
+                for action[i] in (root.rtl ? ["إخفاء","إظهار","تحديد الأشكال","تحديد الموصلات"] : ["Hide","Show","Select shapes","Select connectors"]): Tool {
+                    label:action; enabled:tag-entry.text != "";
+                    clicked => {root.tag-action(i + 3,tag-entry.text); if i >= 2 {root.close-tags();}}
+                }
+            }
+            FlexboxLayout {
+                height:30px; flex-direction:root.rtl ? row-reverse : row;
+                Rectangle {horizontal-stretch:1;}
+                tag-close := Tool {label:root.rtl ? "إغلاق" : "Close"; clicked => {root.close-tags();}}
+            }
+        }
+    }
+    FocusScope { width:1px; height:1px; focus-on-click:false; changed has-focus => { if self.has-focus { tag-entry.focus(); } } }
+}
+
 export component EditorWindow inherits Window {
     title: "رسوم · Rosoom";
     icon: @image-url("../../assets/logo.png");
@@ -5437,63 +5501,12 @@ export component EditorWindow inherits Window {
                 }
                 FocusScope { width:1px; height:1px; focus-on-click:false; changed has-focus => { if self.has-focus { first-note.take-focus(); } } }
             }
-            if root.tags-open: Rectangle {
-                background:Tokens.scrim;
-                TouchArea {}
-                FocusScope { width:1px; height:1px; focus-on-click:false; changed has-focus => { if self.has-focus { tag-close.take-focus(); } } }
-                tag-panel := Rectangle {
-                    property <int> first:0;
-                    width:min(530px,parent.width - 20px); height:412px;
-                    x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
-                    accessible-role:groupbox; accessible-label:root.rtl ? "الوسوم" : "Tags";
-                    background:Tokens.popover; border-radius:10px;
-                    VerticalLayout {
-                        spacing:8px; padding:16px;
-                        Caption {text:root.rtl ? "وسوم الرسم · اختر وسمًا أو اكتب وسمًا بلا مسافات" : "Diagram tags · Pick a tag or type one without spaces";}
-                        Rectangle {
-                            height:30px; background:Look.field; border-width:1px; border-radius:6px;
-                            border-color:tag-entry.has-focus ? Tokens.focus : Tokens.border-control;
-                            tag-entry := TextField {
-                                init => {self.focus();}
-                                x:8px; width:parent.width - 16px; color:Tokens.ink; vertical-alignment:center;
-                                horizontal-alignment:root.rtl ? right : left;
-                                accessible-label:root.rtl ? "اسم الوسم" : "Tag name";
-                                accepted => { if root.tag-selection && self.text != "" { root.tag-action(1,self.text); } }
-                            }
-                        }
-                        Rectangle {
-                            height:160px;
-                            for offset in max(0,min(5,root.tag-rows.length - tag-panel.first)): Tool {
-                                property <DataRow> row:root.tag-rows[tag-panel.first + offset];
-                                width:parent.width; y:offset * 32px;
-                                label:self.row.name + (self.row.value == "" ? "" : " · " + self.row.value);
-                                active:tag-entry.text == self.row.name;
-                                clicked => {tag-entry.text=self.row.name;}
-                            }
-                        }
-                        FlexboxLayout {
-                            height:30px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
-                            Tool { label:root.rtl ? "السابق" : "Previous"; enabled:tag-panel.first > 0; clicked => {tag-panel.first -= 5;} }
-                            Tool { label:root.rtl ? "التالي" : "Next"; enabled:tag-panel.first + 5 < root.tag-rows.length; clicked => {tag-panel.first += 5;} }
-                            Rectangle {horizontal-stretch:1;}
-                            Tool { label:root.rtl ? "إضافة" : "Assign"; primary:true; enabled:root.tag-selection && tag-entry.text != ""; clicked => {root.tag-action(1,tag-entry.text);} }
-                            Tool { label:root.rtl ? "إزالة" : "Remove"; enabled:root.tag-selection && tag-entry.text != ""; clicked => {root.tag-action(2,tag-entry.text);tag-panel.first=0;} }
-                        }
-                        FlexboxLayout {
-                            height:30px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
-                            for action[i] in (root.rtl ? ["إخفاء","إظهار","تحديد الأشكال","تحديد الموصلات"] : ["Hide","Show","Select shapes","Select connectors"]): Tool {
-                                label:action; enabled:tag-entry.text != "";
-                                clicked => {root.tag-action(i + 3,tag-entry.text); if i >= 2 {root.close-tags();}}
-                            }
-                        }
-                        FlexboxLayout {
-                            height:30px; flex-direction:root.rtl ? row-reverse : row;
-                            Rectangle {horizontal-stretch:1;}
-                            tag-close := Tool {label:root.rtl ? "إغلاق" : "Close"; clicked => {root.close-tags();}}
-                        }
-                    }
-                }
-                FocusScope { width:1px; height:1px; focus-on-click:false; changed has-focus => { if self.has-focus { tag-entry.focus(); } } }
+            if root.tags-open: TagsDialog {
+                rtl:root.rtl;
+                tag-rows:root.tag-rows;
+                tag-selection:root.tag-selection;
+                tag-action(op, name) => { root.tag-action(op, name); }
+                close-tags => { root.close-tags(); }
             }
             if root.data-open: Rectangle {
                 init => {
