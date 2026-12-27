@@ -130,6 +130,40 @@ fn align_ignores_hidden_children() {
     );
 }
 #[test]
+fn nested_frame_resize_preserves_fractional_offsets_exactly() {
+    // Reduced from seed 7. Scaling the world x first used to give 231.24242
+    // in the editor and 231.24243 after reading the parent-relative geometry.
+    let mut s = DiagramSession::new_blank(720., 500.).unwrap();
+    let outer = s
+        .add_frame(0, Box2::new(25., 25., 495., 220.), "Outer")
+        .unwrap();
+    let inner = s
+        .add_frame(0, Box2::new(28., 25., 492., 220.), "Inner")
+        .unwrap();
+    s.add_node(
+        0,
+        NodeKind::Rectangle,
+        Box2::new(230., 80., 48., 40.),
+        "Box",
+    )
+    .unwrap();
+    assert_eq!(s.pages()[0].nodes.last().unwrap().group_id, Some(inner));
+    s.resize_node(0, outer, Box2::new(25., 25., 498., 221.))
+        .unwrap();
+    let saved = write_drawio(&s).unwrap();
+    let opened = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+    for n in &s.pages()[0].nodes {
+        let other = opened.pages()[0]
+            .nodes
+            .iter()
+            .find(|v| v.label == n.label)
+            .unwrap();
+        assert_eq!(n.bounds, other.bounds, "{}", n.label);
+    }
+    assert_eq!(write_drawio(&opened).unwrap(), saved);
+}
+
+#[test]
 fn edits_preserve_geometry_hierarchy_and_untouched_cells() {
     let untouched = r#"<mxCell vertex="1" id="fixed" parent="1" value="Keep" style="rounded=0;html=0;custom=untouched;"><mxGeometry x="600" y="30" width="40" height="40" as="geometry"/></mxCell>"#;
     let mut xml = format!(

@@ -3167,6 +3167,24 @@ impl DiagramPage {
         let children = self.below(vec![id]);
         let (sx, sy) = (next.w / old.w, next.h / old.h);
         let scale = |(x, y): (f32, f32)| (next.x + (x - next.x) * sx, next.y + (y - next.y) * sy);
+        // Scale the offsets written to mxGeometry, not absolute positions.
+        // Subtracting a fractional parent from an already rounded world
+        // coordinate can lose a bit when the reader adds the parent back.
+        let bounds: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n.bounds)).collect();
+        let offsets: HashMap<_, _> = self
+            .nodes
+            .iter()
+            .map(|n| {
+                let mut offset = n.group_id.map_or((n.bounds.x, n.bounds.y), |parent| {
+                    n.relative_to(bounds[&parent])
+                });
+                if children.contains(&n.id) {
+                    offset.0 *= sx;
+                    offset.1 *= sy;
+                }
+                (n.id, (n.group_id, offset))
+            })
+            .collect();
         for n in &mut self.nodes {
             if !children.contains(&n.id) {
                 continue;
@@ -3175,12 +3193,24 @@ impl DiagramPage {
                 !n.locked && self.layers[n.layer].editable(),
                 "locked frame contents"
             );
+            // Match draw.io import order, from immediate parent outwards.
+            let (mut parent, local) = offsets[&n.id];
+            let (mut dx, mut dy) = (0., 0.);
+            for _ in 0..64 {
+                let Some(key) = parent else { break };
+                let (ancestor, (x, y)) = offsets[&key];
+                dx += x;
+                dy += y;
+                parent = ancestor;
+            }
+            ensure!(parent.is_none(), "invalid frame depth or cycle");
+            n.local_position = Some(local);
             let b = &mut n.bounds;
-            (b.x, b.y) = scale((b.x, b.y));
+            b.x = local.0 + dx;
+            b.y = local.1 + dy;
             b.w *= sx;
             b.h *= sy;
             validate_box(*b)?;
-            n.local_position = None;
         }
         let inside = |key: &u64| *key == id || children.contains(key);
         for edge in &mut self.edges {
