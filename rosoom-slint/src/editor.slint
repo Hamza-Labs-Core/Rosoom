@@ -30,7 +30,7 @@ export struct ShapeTile { key:string, label:string, art:image, top:int, col:int 
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, select-kind, select-connected, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, reroute, next-start, next-end, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, row-sort, column-add, column-remove, column-left, column-right, cell-merge, cell-split, row-header, row-fill, column-fill, uml-association, uml-directed, uml-aggregation, uml-composition, uml-generalization, uml-realization, uml-dependency, uml-call, uml-async, uml-reply, uml-transition, uml-flow, uml-link, uml-containment, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, paint-style, keep-painting, give-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find, comments }
+export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, select-kind, select-connected, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, reroute, next-start, next-end, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, row-sort, column-add, column-remove, column-left, column-right, cell-merge, cell-split, row-header, row-fill, column-fill, uml-association, uml-directed, uml-aggregation, uml-composition, uml-generalization, uml-realization, uml-dependency, uml-call, uml-async, uml-reply, uml-transition, uml-flow, uml-link, uml-containment, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, paint-style, keep-painting, give-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find, comments, create-subpage }
 /// Where a shape is dragged from, and which one it is there.
 export enum DragFrom { preset, shape, cloud }
 export struct DragItem { from:DragFrom, key:string, index:int }
@@ -1475,7 +1475,7 @@ export component EditorWindow inherits Window {
     /// Where a text begins: 1 at the right, -1 at the left, 0 when it has no letters.
     pure callback data-side(string) -> int;
     callback data-add(int);
-    callback description-row(int) -> int;
+    callback named-row(int,string) -> int;
     callback data-remove(int,int);
     callback apply-data() -> bool;
     pure function data-rtl(text:string) -> bool {
@@ -1524,6 +1524,14 @@ export component EditorWindow inherits Window {
         if !recovered.open { root.focus-editor(); }
     }
     pure callback link-at(float,float) -> string;
+    callback next-target();
+    pure callback hint-at(float,float) -> string;
+    pure callback browser-link(string) -> bool;
+    in property <string> focus-hint;
+    in property <string> focus-link;
+    private property <string> hover-hint: canvas.has-hover && canvas.button == PointerEventButton.other ? root.hint-at(canvas.px,canvas.py) : "";
+    out property <string> hint-text: root.hover-hint != "" ? root.hover-hint : keys.has-focus ? root.focus-hint : "";
+    out property <bool> hint-rtl: root.data-rtl(root.hint-text);
     callback open-link(string);
     /// A diagram dropped on the window, until it is opened.
     in-out property <string> dropped-file;
@@ -2601,6 +2609,8 @@ export component EditorWindow inherits Window {
         { id: 92, ar: "إلغاء النمط الافتراضي", en: "Clear default style", keys: "Ctrl+Shift+R" },
         { id: 93, ar: "مسح التنسيق", en: "Clear formatting", keys: "" },
         { id: 94, ar: "تحرير النمط", en: "Edit style", keys: "Ctrl+E" },
+        { id: 162, ar: "إنشاء صفحة فرعية", en: "Create sub-page", keys: "" },
+        { id: 163, ar: "فتح رابط التحديد", en: "Open selection link", keys: "Alt+Enter" },
         { id: 95, ar: "تحرير البيانات", en: "Edit data", keys: "Ctrl+M" },
         { id: 96, ar: "نسخ البيانات", en: "Copy data", keys: "" },
         { id: 97, ar: "لصق البيانات", en: "Paste data", keys: "" },
@@ -2753,6 +2763,8 @@ export component EditorWindow inherits Window {
         else if id == 92 { if root.has-default-style { root.command(Command.reset-default); } }
         else if id == 93 { if root.selection.node || root.selection.edge { root.command(Command.clear-style); } }
         else if id == 94 { if root.selection.can-edit-style { root.command(Command.edit-style); } }
+        else if id == 162 { if root.selection.node && !root.view-only { root.command(Command.create-subpage); } }
+        else if id == 163 { root.link-prompt = root.focus-link; }
         else if id == 95 { root.command(Command.edit-data); }
         else if id == 96 { if root.selection.can-copy-data { root.command(Command.copy-data); } }
         else if id == 97 { if root.data-copied && (root.selection.node || root.selection.edge) { root.command(Command.paste-data); } }
@@ -3122,7 +3134,7 @@ export component EditorWindow inherits Window {
                 height: parent.height - Tokens.titlebar-height - update-banner.height;
                 enabled: !root.update-installing;
                 accessible-role: groupbox;
-                accessible-description: root.page-context;
+                accessible-description: root.focus-hint == "" ? root.page-context : root.focus-hint + "\n" + root.page-context;
                 accessible-label: root.ink-status != "" ? root.ink-status : root.offer-open && root.offer-row >= 0 ? root.offer-names[root.offer-row] : root.selection-text;
                 // A click on an empty part of a panel ends up here. While a label
                 // is written, the keys are still for its words.
@@ -3197,6 +3209,8 @@ export component EditorWindow inherits Window {
                                 if !e.repeat { root.palette-run(151); }
                                 return accept;
                             }
+                            if root.view-only && e.modifiers.alt && e.text == Key.F8 { root.next-target(); return accept; }
+                            if e.modifiers.alt && e.text == Key.Return && root.focus-link != "" { root.palette-run(163); return accept; }
                             if e.text == Key.F11 || (root.full-screen && e.text == Key.Escape) {
                                 if !e.repeat { root.full-screen = !root.full-screen; }
                                 return accept;
@@ -4119,6 +4133,10 @@ export component EditorWindow inherits Window {
                                             self.origin-x = self.mouse-x - root.pan-x;
                                             self.origin-y = self.mouse-y - root.pan-y;
                                         } else if e.button == PointerEventButton.left {
+                                            if !root.view-only && e.modifiers.control {
+                                                let clicked-link = root.link-at(self.px,self.py);
+                                                if clicked-link != "" { root.link-prompt = clicked-link; return; }
+                                            }
                                             self.button = e.button;
                                             self.press-x = self.mouse-x;
                                             self.press-y = self.mouse-y;
@@ -4192,6 +4210,20 @@ export component EditorWindow inherits Window {
                                     return accept;
                                 }
                             }
+                            if root.hint-text != "" && !root.asking && !root.typing-open: Rectangle {
+                                width:min(320px,parent.width - 16px);
+                                height:min(parent.height - 16px,hint.preferred-height + 14px);
+                                x:clamp(canvas.has-hover ? canvas.mouse-x + 14px : (parent.width - self.width)/2,8px,parent.width - self.width - 8px);
+                                y:clamp(canvas.has-hover ? canvas.mouse-y + 20px : 12px,8px,parent.height - self.height - 8px);
+                                background:Tokens.popover; border-radius:6px; border-width:1px; border-color:Tokens.border-control;
+                                clip:true;
+                                hint := Text {
+                                    x:10px; y:7px; width:parent.width - 20px; height:self.preferred-height;
+                                    text:root.hint-text; font-size:13px; color:Tokens.ink; wrap:word-wrap;
+                                    horizontal-alignment:root.hint-rtl ? right : left;
+                                    accessible-role:AccessibleRole.text; accessible-label:root.hint-text; accessible-live-region:AccessibleLiveness.polite;
+                                }
+                            }
                             // No system has a pointer for this, so a brush goes with it.
                             if root.painting > 0 && canvas.has-hover && !root.view-only: Rectangle {
                                 x: canvas.mouse-x + 12px; y: canvas.mouse-y + 14px; width: 22px; height: 22px;
@@ -4247,7 +4279,7 @@ export component EditorWindow inherits Window {
                                 width: mark.size * self.unit; height: self.width; border-radius: 2 * self.unit;
                                 background: Tokens.popover; border-width: self.stroke; border-color: Tokens.ink;
                                 accessible-role: button; accessible-enabled: self.open;
-                                accessible-description: root.page-context;
+                                accessible-description: root.focus-hint == "" ? root.page-context : root.focus-hint + "\n" + root.page-context;
                                 accessible-label: (Tokens.rtl ? "توسيع " : "Unfold ") + mark.name;
                                 accessible-action-default => { if self.open { root.unfold(i); } }
                                 Rectangle { width: parent.width * 0.5; height: parent.stroke; background: Tokens.ink; }
@@ -4943,6 +4975,13 @@ export component EditorWindow inherits Window {
                                 : root.data-tab == 1 ? (root.rtl ? "يمكن لكل تسمية في هذه الصفحة أن تعرض هذه القيم." : "Every label on this page can show these values.")
                                 : root.data-unreadable ? (root.rtl ? "في هذا الملف قيم لا يستطيع رسوم قراءتها. ستبقى كما هي." : "This file has values that Rosoom cannot read. They stay as they are.")
                                 : root.rtl ? "يمكن لكل تسمية في الملف أن تعرض هذه القيم." : "Every label in the file can show these values."; }
+                        if root.data-tab == 0: HorizontalLayout {
+                            height:30px; spacing:6px; alignment:root.rtl ? end : start;
+                            Tool { ghost:true; enabled:!root.data-frozen; label:root.rtl ? "عنوان الرابط" : "Link address";
+                                clicked => { root.data-go = root.named-row(0,"link"); } }
+                            Tool { ghost:true; enabled:!root.data-frozen; label:root.rtl ? "تلميح" : "Hint";
+                                clicked => { root.data-go = root.named-row(0,"tooltip"); } }
+                        }
                         if root.data-tab == 0: Rectangle {
                             height:24px;
                             fills := SettingsSwitch { x:root.rtl ? parent.width - self.width : 0px; y:1px;
@@ -4965,8 +5004,8 @@ export component EditorWindow inherits Window {
                                     }
                                     for entry[i] in root.data-rows: Rectangle {
                                         property <bool> wanted: root.data-go == i;
-                                        init => { if root.data-go == i { if entry.name == "description" { value.take-focus(); } else { name.take-focus(); } root.data-go = -1; } }
-                                        changed wanted => { if self.wanted { if entry.name == "description" { value.take-focus(); } else { name.take-focus(); } root.data-go = -1; } }
+                                        init => { if root.data-go == i { if entry.name == "description" || entry.name == "link" || entry.name == "tooltip" { value.take-focus(); } else { name.take-focus(); } root.data-go = -1; } }
+                                        changed wanted => { if self.wanted { if entry.name == "description" || entry.name == "link" || entry.name == "tooltip" { value.take-focus(); } else { name.take-focus(); } root.data-go = -1; } }
                                         height:max(name.needed,value.needed);
                                         name := DataField {
                                             x:root.rtl ? parent.width - self.width : 0px; width:(parent.width - 44px) * 0.36; height:parent.height;
@@ -4979,7 +5018,7 @@ export component EditorWindow inherits Window {
                                         value := DataField {
                                             x:root.rtl ? 36px : parent.width - 36px - self.width; width:(parent.width - 44px) * 0.64; height:parent.height;
                                             read-only:root.data-frozen;
-                                            name:entry.name == "description" ? (root.rtl ? "الوصف" : "Description") : (root.rtl ? "القيمة " : "Value ") + (entry.name == "" ? (i + 1) : entry.name);
+                                            name:entry.name == "link" ? (root.rtl ? "عنوان الرابط" : "Link address") : entry.name == "tooltip" ? (root.rtl ? "تلميح" : "Hint") : entry.name == "description" ? (root.rtl ? "الوصف" : "Description") : (root.rtl ? "القيمة " : "Value ") + (entry.name == "" ? (i + 1) : entry.name);
                                             value:entry.value; rtl:root.data-rtl(entry.value);
                                             edited(text) => { entry.value = text; }
                                             entered => { if i + 1 < root.data-rows.length { root.data-go = i + 1; } else { root.add-data(); } }
@@ -5010,7 +5049,7 @@ export component EditorWindow inherits Window {
                                 ghost:true; x:root.rtl ? parent.width - self.width - 36px : 36px;
                                 label:root.rtl ? "الوصف" : "Description";
                                 enabled:!root.data-frozen;
-                                clicked => { root.data-go = root.description-row(root.data-tab); }
+                                clicked => { root.data-go = root.named-row(root.data-tab,"description"); }
                             }
                             Tool { ghost:true; x:root.rtl ? apply-data-button.width + 8px : apply-data-button.x - self.width - 8px;
                                 label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-data();} }
@@ -5116,7 +5155,7 @@ export component EditorWindow inherits Window {
                     question := VerticalLayout {
                         padding:16px; spacing:12px;
                         Text { font-size:13.5px; font-weight:600; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left;
-                            text:root.rtl ? "فتح هذا الرابط في المتصفح؟" : "Open this link in your browser?"; }
+                            text:!root.browser-link(root.link-prompt) ? (root.rtl ? "فتح هذا الرابط؟" : "Open this link?") : root.rtl ? "فتح هذا الرابط في المتصفح؟" : "Open this link in your browser?"; }
                         Rectangle {
                             // The whole address is shown, a long one in a scrolling box.
                             height:min(120px,address-text.preferred-height + 16px); background:Look.field; border-width:1px; border-color:Look.field-border; border-radius:6px;
@@ -5129,7 +5168,7 @@ export component EditorWindow inherits Window {
                         HorizontalLayout {
                             alignment:root.rtl ? start : end; spacing:8px;
                             cancel-link := Tool { ghost:true; label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-link(false);} }
-                            Tool { primary:true; label:root.rtl ? "فتح في المتصفح" : "Open in browser"; clicked => {root.close-link(true);} }
+                            Tool { primary:true; label:!root.browser-link(root.link-prompt) ? (root.rtl ? "فتح" : "Open") : root.rtl ? "فتح في المتصفح" : "Open in browser"; clicked => {root.close-link(true);} }
                         }
                     }
                 }

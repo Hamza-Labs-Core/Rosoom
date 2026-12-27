@@ -73,13 +73,10 @@ fn list(ui: &EditorWindow, tab: i32) -> ModelRc<DataRow> {
 pub(super) fn wire(ui: &EditorWindow) {
     ui.on_data_side(|text| side(&text));
     let weak = ui.as_weak();
-    ui.on_description_row(move |tab| {
+    ui.on_named_row(move |tab, key| {
         let Some(w) = weak.upgrade() else { return -1 };
         let model = list(&w, tab);
-        if let Some(index) = model
-            .iter()
-            .position(|row| row.name.trim() == "description")
-        {
+        if let Some(index) = model.iter().position(|row| row.name.trim() == key.as_str()) {
             return index as i32;
         }
         let Some(rows) = model.as_any().downcast_ref::<VecModel<DataRow>>() else {
@@ -87,7 +84,7 @@ pub(super) fn wire(ui: &EditorWindow) {
         };
         let index = rows.row_count();
         rows.push(DataRow {
-            name: "description".into(),
+            name: key,
             value: Default::default(),
         });
         index as i32
@@ -189,6 +186,14 @@ impl Editor {
     }
 
     pub(super) fn data_selection(&self, ui: &EditorWindow, s: &mut Selection) {
+        let target = self
+            .data_cell()
+            .map(|(id, _)| id)
+            .or(match self.cursor.fixed.as_slice() {
+                [id] => Some(*id),
+                _ => None,
+            });
+        self.focus_target(ui, target);
         s.can_copy_data = self.copyable().is_some();
         ui.set_data_copied(COPIED.with_borrow(|entries| !entries.is_empty()));
     }
@@ -261,6 +266,28 @@ impl Editor {
             let fills = ui.get_data_fills();
             (id, CellData { fills, entries })
         });
+        if let Some((id, data)) = &cell {
+            let old = self.session.cell_data(page, *id).unwrap_or_default();
+            if data.entries.iter().any(|entry| {
+                entry.0 == "link"
+                    && !entry.1.is_empty()
+                    && !old.entries.contains(entry)
+                    && links::preview(
+                        &entry.1,
+                        self.current_file
+                            .as_deref()
+                            .or(Some(Path::new("drawing.drawio"))),
+                    )
+                    .is_none()
+            }) {
+                return Err(if ui.get_rtl() {
+                    "تحقّق من عنوان الرابط أو نوع الملف."
+                } else {
+                    "Check the link address or file type."
+                }
+                .into());
+            }
+        }
         let own = self.session.page_data(page);
         let own = CellData {
             entries: entries(&ui.get_data_page(), &own.entries),
