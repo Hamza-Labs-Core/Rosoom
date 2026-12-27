@@ -1547,6 +1547,10 @@ fn model(
                 borders.insert(id, (border, drawn));
             }
             for (i, mut s) in shapes.into_iter().enumerate() {
+                if crate::figures::cube_overlay(form, raw, &s) {
+                    p.items.push(Item::Shape(s));
+                    continue;
+                }
                 if st.get("fillColor") == Some(&"none") {
                     s.fill = None
                 } else {
@@ -1566,7 +1570,7 @@ fn model(
                         });
                     }
                 }
-                crate::figures::dot(form, raw, &mut s);
+                crate::figures::dot(form, raw, i, &mut s);
                 if form.starts_with("mxgraph.bpmn.") {
                     crate::shapes::bpmn::ink(raw, i, &mut s);
                 }

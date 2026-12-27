@@ -234,6 +234,7 @@ pub(crate) const NAMES: &[&str] = &[
     "waypoint",
     "startState",
     "mxgraph.basic.indent",
+    "seqDatabase",
     "umlLifeline",
     "wedgeCallout",
     "xor",
@@ -344,6 +345,7 @@ pub(crate) const NAMES: &[&str] = &[
 /// elsewhere or not known at all.
 pub(crate) fn draw<'a>(
     key: &str,
+    raw: &str,
     get: &dyn Fn(&str) -> Option<&'a str>,
     b: Box2,
 ) -> Result<Option<PresetGeometry>> {
@@ -497,6 +499,19 @@ pub(crate) fn draw<'a>(
                 p.from(w - 3. * d, h - d).to(w - 2. * d, h - d).stroke();
             }
         }
+        ("seqDatabase", _) => {
+            // Mermaid's icon is a square one third of the participant width.
+            let side = w / 3.;
+            let rx = side / 2.;
+            let ry = rx / (2.5 + side / 50.);
+            let bottom = side - ry;
+            p.from(side, ry)
+                .arc((w / 2., ry), (rx, ry), 0.75, -0.25)
+                .to(side, bottom)
+                .arc((w / 2., bottom), (rx, ry), 0.75, 0.25)
+                .to(side * 2., ry)
+                .fill();
+        }
         ("umlLifeline" | "umlBoundary" | "umlEntity" | "umlControl", _) => {
             let life = key == "umlLifeline";
             // A head at the top, on request also at the bottom, and a line.
@@ -544,6 +559,20 @@ pub(crate) fn draw<'a>(
                             .to(w * 5. / 8., y + head / 4.)
                             .stroke();
                     }
+                    Some(participant) if head > 0. && participant != "umlLifeline" => {
+                        // The child inherits the cell style, including size. Override
+                        // its shape and let the parent orient the whole lifeline once.
+                        let style =
+                            format!("{raw};shape={participant};flipH=0;flipV=0;direction=east;");
+                        let bounds = Box2::new(b.x, b.y + y, w, head);
+                        if shapes::unknown(&style).is_none()
+                            && let Ok(g) = shapes::geometry(&style, bounds)
+                        {
+                            p.layers.extend(g.layers);
+                        } else {
+                            p.round_rect(0., y, w, head, r).fill();
+                        }
+                    }
                     _ => p.round_rect(0., y, w, head, r).fill(),
                 }
             }
@@ -553,9 +582,27 @@ pub(crate) fn draw<'a>(
             let s = num("size", 20.).clamp(0., short);
             let body = [(0., 0.), (w - s, 0.), (w, s), (w, h), (s, h), (0., h - s)];
             p.poly(&body, 0.).fill();
-            // Always there, so that `tint` finds them.
-            p.poly(&[(0., 0.), (w - s, 0.), (w, s), (s, s)], 0.).face();
-            p.poly(&[(0., 0.), (s, s), (s, h), (0., h - s)], 0.).face();
+            // setFillAlpha replaces fillOpacity, but the canvas still applies opacity.
+            let opacity = num("opacity", 100.).clamp(0., 100.) / 100.;
+            for (name, points) in [
+                ("darkOpacity", [(0., 0.), (w - s, 0.), (w, s), (s, s)]),
+                ("darkOpacity2", [(0., 0.), (s, s), (s, h), (0., h - s)]),
+            ] {
+                let shade = num(name, 0.).clamp(-1., 1.);
+                if shade != 0. {
+                    let channel = if shade < 0. { 255 } else { 0 };
+                    let alpha = (255. * opacity * shade.abs()).round() as u8;
+                    p.poly(&points, 0.).face();
+                    if let Some(face) = p.layers.last_mut() {
+                        face.role = if shade < 0. {
+                            PresetPathFill::Lighten
+                        } else {
+                            PresetPathFill::Darken
+                        };
+                        face.fill = Some(Fill::Solid([channel, channel, channel, alpha]));
+                    }
+                }
+            }
             p.from(s, h).to(s, s).to(0., 0.);
             p.from(s, s).to(w, s).stroke();
             if bounded {
@@ -1420,8 +1467,36 @@ pub(crate) fn draw<'a>(
         (_, "polygon") => {
             let points = coordinates(get("polyCoords").unwrap_or(""));
             if points.len() > 1 {
-                let points: Vec<_> = points.iter().map(|(x, y)| (x * w, y * h)).collect();
-                p.trace(&points, 0., !on("polyline")).fill();
+                // mxBasic indexes controls by outgoing side, including the
+                // optional closing side. Null and non-Q entries are straight.
+                let curves = get("polyCurves")
+                    .and_then(|raw| serde_json::from_str::<Vec<serde_json::Value>>(raw).ok())
+                    .unwrap_or_default();
+                let control = |i: usize| {
+                    let entry = curves.get(i)?.as_array()?;
+                    if entry.first()?.as_str()? != "Q" {
+                        return None;
+                    }
+                    let x = entry.get(1)?.as_f64()? as f32;
+                    let y = entry.get(2)?.as_f64()? as f32;
+                    (x.abs() <= 100. && y.abs() <= 100.).then_some((x * w, y * h))
+                };
+                let first = (points[0].0 * w, points[0].1 * h);
+                p.from(first.0, first.1);
+                for (i, &(x, y)) in points[1..].iter().enumerate() {
+                    if let Some(c) = control(i) {
+                        p.quad(c, x * w, y * h);
+                    } else {
+                        p.to(x * w, y * h);
+                    }
+                }
+                if !on("polyline") {
+                    if let Some(c) = control(points.len() - 1) {
+                        p.quad(c, first.0, first.1);
+                    }
+                    p.close();
+                }
+                p.fill();
             }
         }
         (_, "pyramid") => {
@@ -1751,6 +1826,14 @@ fn coordinates(raw: &str) -> Vec<Point> {
         .collect()
 }
 
+/// Cube faces already have their final paint, independent of the body fill.
+pub(crate) fn cube_overlay(key: &str, raw: &str, layer: &Shape) -> bool {
+    matches!(layer.role, PresetPathFill::Darken | PresetPathFill::Lighten)
+        && (key == "cube"
+            || (key == "umlLifeline"
+                && crate::formats::drawio::said(raw, "participant") == Some("cube")))
+}
+
 /// Colours of single parts, once the shape has its fill. `key` is the one of
 /// the style `raw`.
 pub(crate) fn tint(key: &str, raw: &str, index: usize, layer: &mut Shape) {
@@ -1765,21 +1848,6 @@ pub(crate) fn tint(key: &str, raw: &str, index: usize, layer: &mut Shape) {
             if let Some(Fill::Solid(c)) = &mut layer.fill {
                 for channel in &mut c[..3] {
                     *channel += (255 - *channel) / 5;
-                }
-            }
-        }
-        ("cube", 1 | 2) => {
-            // Two sides are darker, or lighter for a value below zero.
-            let name = ["darkOpacity", "darkOpacity2"][index - 1];
-            let shade = value(name).and_then(|v| v.parse::<f32>().ok());
-            let shade = shade.filter(|v| v.is_finite()).unwrap_or(0.).clamp(-1., 1.);
-            if shade > 0. {
-                layer.role = PresetPathFill::Darken;
-            }
-            if let Some(Fill::Solid(c)) = &mut layer.fill {
-                let toward = if shade < 0. { 255. } else { 0. };
-                for v in &mut c[..3] {
-                    *v = (f32::from(*v) + (toward - f32::from(*v)) * shade.abs()).round() as u8;
                 }
             }
         }
@@ -1802,7 +1870,7 @@ pub(crate) fn tint(key: &str, raw: &str, index: usize, layer: &mut Shape) {
 
 /// A waypoint is a dot in the colour of its line, whatever its fill is. The
 /// line goes around it twice as wide, as in draw.io.
-pub(crate) fn dot(key: &str, raw: &str, layer: &mut Shape) {
+pub(crate) fn dot(key: &str, raw: &str, index: usize, layer: &mut Shape) {
     if key == "startState"
         || (key == "endState" && layer.fill.is_some())
         || matches!(
@@ -1818,11 +1886,10 @@ pub(crate) fn dot(key: &str, raw: &str, layer: &mut Shape) {
             line.width *= 2.;
         }
     }
-    let r = layer.path.bounds();
+    // The stem precedes both heads, which may have straight details of their own.
     if key == "umlLifeline"
-        // The line below the head, not the head.
+        && index == 0
         && layer.fill.is_none()
-        && (r.width() == 0. || r.height() == 0.)
         && let Some(line) = &mut layer.stroke
     {
         let value = |name: &str| crate::edit::style_value(raw, name);
@@ -1840,7 +1907,7 @@ mod tests {
     use super::*;
 
     fn plain(key: &str, b: Box2) -> PresetGeometry {
-        draw(key, &|_| None, b).unwrap().expect(key)
+        draw(key, "", &|_| None, b).unwrap().expect(key)
     }
 
     #[test]
@@ -1859,8 +1926,11 @@ mod tests {
                         && r.top() >= b.y - v
                         && r.right() <= b.x + w + u
                         && r.bottom() <= b.y + h + v;
-                    // The tail of this one is outside.
-                    assert!(inside || *key == "wedgeCallout", "{key} {w}x{h}: {r:?}");
+                    // The callout tail and width-sized database icon can extend outside.
+                    assert!(
+                        inside || matches!(*key, "wedgeCallout" | "seqDatabase"),
+                        "{key} {w}x{h}: {r:?}"
+                    );
                 }
             }
         }
@@ -1871,7 +1941,7 @@ mod tests {
         for key in NAMES {
             for value in ["NaN", "-5", "1e30", "", "[[0,0],[1", "[[2,3]]"] {
                 let get = |_: &str| Some(value);
-                let g = draw(key, &get, Box2::new(0., 0., 90., 60.)).unwrap();
+                let g = draw(key, "", &get, Box2::new(0., 0., 90., 60.)).unwrap();
                 assert!(!g.expect(key).layers.is_empty(), "{key} {value}");
             }
         }
@@ -1939,7 +2009,45 @@ mod tests {
             .into_iter()
             .filter_map(|l| l.fill)
             .collect();
-        let gray = |v| Fill::Solid([v, v, v, 255]);
-        assert_eq!(fills, [gray(200), gray(190), gray(180)]);
+
+        assert_eq!(
+            fills,
+            [
+                Fill::Solid([200, 200, 200, 255]),
+                Fill::Solid([0, 0, 0, 13]),
+                Fill::Solid([0, 0, 0, 26])
+            ]
+        );
+    }
+
+    #[test]
+    fn cube_overlays_replace_fill_alpha_and_clamp_both_signs() {
+        let style = "shape=cube;opacity=40;fillOpacity=5;darkOpacity=-2;darkOpacity2=2;";
+        let g = shapes::geometry(style, Box2::new(0., 0., 100., 80.)).unwrap();
+        assert_eq!(g.layers[1].fill, Some(Fill::Solid([255, 255, 255, 102])));
+        assert_eq!(g.layers[2].fill, Some(Fill::Solid([0, 0, 0, 102])));
+        assert_eq!(plain("cube", Box2::new(0., 0., 100., 80.)).layers.len(), 2);
+    }
+
+    #[test]
+    fn open_polygon_ignores_the_closing_control_and_preserves_xml() {
+        let style = "shape=mxgraph.basic.polygon;polyline=1;polyCoords=[[0,0],[1,0],[1,1]];polyCurves=[null,[&quot;Q&quot;,0.25,0.5],[&quot;Q&quot;,0,1]];";
+        let xml = format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" vertex="1" parent="1" style="{style}"><mxGeometry width="120" height="80" as="geometry"/></mxCell></root></mxGraphModel>"#
+        );
+        let session = edit::DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let g = session.pages()[0].nodes[0].outline().unwrap();
+        let points: Vec<_> = g.layers[0]
+            .path
+            .points()
+            .iter()
+            .map(|p| (p.x, p.y))
+            .collect();
+        assert_eq!(points, [(0., 0.), (120., 0.), (30., 40.), (120., 80.)]);
+        assert!(
+            crate::write::write_drawio(&session)
+                .unwrap()
+                .contains(style)
+        );
     }
 }
