@@ -1,6 +1,6 @@
 # Start here
 
-Rosoom (رسوم) draws diagrams. It edits diagrams.net (draw.io) files and shows other drawings. Save your work in the file you opened or in a new `.drawio` file, and export a page as SVG or PNG. Before you edit an important draw.io file, read [What can be lost](02-open-and-save.md#what-can-be-lost).
+Rosoom (رسوم) draws diagrams. It edits diagrams.net (draw.io) files and shows other drawings. Save your work in the file you opened or in a new `.drawio` file, and export pictures as SVG, PNG, JPEG or WebP. Before you edit an important draw.io file, read [What can be lost](02-open-and-save.md#what-can-be-lost).
 
 ## Open the app
 
@@ -13,7 +13,7 @@ Rosoom follows the language and the theme of your computer. To choose your own, 
 The **Open** dialog offers these files: `.drawio`, `.dio`, `.xml`, `.svg`, `.png`, `.vsdx` and `.odg`.
 
 - Most `.drawio` diagrams open for editing.
-- A drawing that Rosoom can show but not edit, such as an SVG file, a Visio drawing or a `.drawio` file with a shape tied to a connector, opens **view only**. A line at the top says: “View only: this diagram has parts Rosoom cannot edit.” You can zoom, change page and open another file, but you cannot change or save the drawing. See [A file opens view only](11-fix-problems.md#a-file-opens-view-only).
+- A drawing that Rosoom can show but not edit, such as an SVG file without a diagram, a Visio drawing or a `.drawio` file with a shape tied to a connector, opens **view only**. A line at the top says: “View only: this diagram has parts Rosoom cannot edit.” You can zoom, change page and open another file, but you cannot change or save the drawing. See [A file opens view only](11-fix-problems.md#a-file-opens-view-only).
 - A Visio drawing (`.vsdx`) shows its real shapes with their patterns and shadows, connectors, groups, pictures and text. Colors come from the drawing’s palette, theme or individual shapes. Lines keep their weight, dashes, caps and arrows. Text keeps its position, angle and margins. Words keep their own size, color and style, and each paragraph its own alignment and direction. Press **Ctrl+F** to find text, including saved field values. A screen reader reads the matching labels. Words also keep their font if Rosoom has it, and otherwise show in a similar one. Rosoom never changes the file. If a page has something that Rosoom cannot show, the status bar names it.
 
 ## The window
