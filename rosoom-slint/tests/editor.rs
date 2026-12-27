@@ -950,9 +950,18 @@ fn save_corpus_round_trip_or_warning() {
             let src = entry.path();
             let name = src.file_name().unwrap().to_str().unwrap();
             if name.ends_with(".drawio.svg") || name.ends_with(".drawio.png") {
-                let bytes = fs::read(&src).unwrap();
-                assert!(rosoom_core::edit::DiagramSession::from_drawio(&bytes).is_err());
-                println!("refused {name}");
+                if let Ok(doc) =
+                    rosoom_core::edit::DiagramSession::from_drawio(&fs::read(&src).unwrap())
+                {
+                    let xml = rosoom_core::write::write_drawio(&doc).unwrap();
+                    assert_eq!(
+                        rosoom_core::edit::DiagramSession::from_drawio(xml.as_bytes())
+                            .unwrap()
+                            .pages()
+                            .len(),
+                        doc.pages().len()
+                    );
+                }
                 continue;
             }
             if name.starts_with("out-") || !name.ends_with(".drawio") {
@@ -2288,4 +2297,101 @@ fn svg_output_uses_layer_choices_without_changing_visibility() {
     let svg = fs::read_to_string(path).unwrap();
     assert!(svg.contains("Second") && !svg.contains("First"));
     assert!(ui.get_layers().row_data(1).unwrap().hidden);
+}
+
+#[test]
+fn picture_choices_and_embedded_open() {
+    let ui = window();
+    speak(false);
+    ui.invoke_insert(0);
+    ui.invoke_edit(Field::Label, "Alpha".into());
+    ui.invoke_insert(2);
+    ui.invoke_edit(Field::Label, "Bravo".into());
+    let dir = tempfile::tempdir().unwrap();
+    let export = |name: &str| {
+        let path = dir.path().join(name);
+        ui.invoke_write_file(path.to_str().unwrap().into(), true);
+        assert_eq!(ui.get_error(), "");
+        fs::read(path).unwrap()
+    };
+    ui.set_picture_scope(1);
+    assert!(export("selection.jpeg").starts_with(&[255, 216]));
+    assert_eq!(&export("selection.webp")[12..16], b"VP8L");
+    let svg = String::from_utf8(export("selection.svg")).unwrap();
+    assert!(svg.contains("Bravo") && !svg.contains("Alpha"));
+    ui.set_picture_scope(0);
+    ui.set_picture_border("8".into());
+    ui.set_picture_fill(1);
+    let pixel = |name: &str| {
+        rosoom_render::sk::Pixmap::decode_png(&export(name))
+            .unwrap()
+            .pixel(0, 0)
+            .unwrap()
+    };
+    assert_eq!(pixel("transparent.png").alpha(), 0);
+    ui.set_picture_fill(2);
+    ui.set_picture_background(1);
+    assert_eq!(pixel("light.png").red(), 255);
+    ui.set_picture_background(2);
+    assert!(pixel("dark.png").red() < 150);
+    ui.invoke_layer_action(0, 10, "".into());
+    assert!(
+        !String::from_utf8(export("hidden.svg"))
+            .unwrap()
+            .contains("Alpha")
+    );
+    ui.invoke_layer_action(0, 10, "".into());
+    ui.invoke_command(Command::AddPage);
+    ui.set_picture_scope(2);
+    ui.set_embed_diagram(true);
+    let path = dir.path().join("pages.png");
+    ui.invoke_write_file(path.to_str().unwrap().into(), true);
+    assert_eq!(ui.get_error(), "");
+    assert!(!path.exists());
+    let first = dir.path().join("pages-001.png");
+    let second = dir.path().join("pages-002.png");
+    assert!(first.exists() && second.exists());
+    let before = fs::read(&first).unwrap();
+    ui.invoke_write_file(path.to_str().unwrap().into(), true);
+    assert_ne!(ui.get_error(), "");
+    assert_eq!(fs::read(&first).unwrap(), before);
+    let opened = editor(Some(&first)).unwrap();
+    assert!(!opened.get_view_only());
+    assert_eq!(opened.get_nodes(), 2);
+    opened.invoke_insert(0);
+    assert_eq!(opened.get_nodes(), 3);
+}
+
+#[test]
+fn export_keyboard_and_accessible_labels() {
+    let ui = window();
+    for (rtl, scope, scale, border) in [
+        (false, "Selection only", "Scale percent", "Border in pixels"),
+        (
+            true,
+            "التحديد فقط",
+            "المقياس بالنسبة المئوية",
+            "الهامش بالبكسل",
+        ),
+    ] {
+        speak(rtl);
+        ui.invoke_file_dialog(true);
+        assert!(present(&ui, scale) && present(&ui, border));
+        press(&ui, scope);
+        assert_eq!(ui.get_picture_scope(), 1);
+        use slint::platform::{Key, WindowEvent};
+        send(
+            &ui,
+            WindowEvent::KeyPressed {
+                text: Key::Escape.into(),
+            },
+        );
+        send(
+            &ui,
+            WindowEvent::KeyReleased {
+                text: Key::Escape.into(),
+            },
+        );
+        assert!(!ui.get_dialog_open());
+    }
 }

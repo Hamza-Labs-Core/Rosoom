@@ -38,6 +38,7 @@ mod connect;
 #[path = "dark.rs"]
 mod dark;
 mod data;
+mod export;
 mod find;
 mod fonts;
 mod guides;
@@ -53,7 +54,9 @@ mod paper;
 mod picture;
 #[path = "print.rs"]
 pub mod print;
+mod recent;
 mod saving;
+pub(crate) use recent::persist_in;
 #[path = "shape_window.rs"]
 mod shape_window;
 mod stand_in;
@@ -645,7 +648,9 @@ fn png_path(path: &str) -> String {
         return path.to_owned();
     }
     let folder = path.ends_with(['/', '\\']);
-    let known = !folder && OPEN_TYPES.contains(&extension.as_str());
+    let known = !folder
+        && (OPEN_TYPES.contains(&extension.as_str())
+            || matches!(extension.as_str(), "jpg" | "jpeg" | "webp"));
     let name = if known {
         &path[..path.len() - extension.len() - 1]
     } else {
@@ -2236,38 +2241,20 @@ impl Editor {
             bail!("refusing to write inside managed installation directory");
         }
         let extension = output_extension(path);
-        let options = cloud_window::options(ui.get_picture_background());
         let bytes = match extension.as_str() {
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
-            "svg" | "png" if export => {
-                let copy = self.output_copy(ui);
-                let session = copy.as_ref().unwrap_or(&self.session);
-                let shown = session.shown_page(self.page);
-                let p = shown.lower()?;
-                let region = rosoom_render::ink_bounds(&p, &rosoom_render::LocalText)
-                    .map(|r| {
-                        rosoom_core::Box2::new(
-                            r.left().floor(),
-                            r.top().floor(),
-                            (r.right().ceil() - r.left().floor()).max(1.),
-                            (r.bottom().ceil() - r.top().floor()).max(1.),
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        rosoom_core::Box2::new(0., 0., p.width.ceil(), p.height.ceil())
-                    });
-                if extension == "svg" {
-                    write::write_svg_region_with_options(session, self.page, region, options)?
-                        .into_bytes()
-                } else {
-                    let size = picture_size(ui.get_picture_size(), region);
-                    ensure!(
-                        size.0.max(size.1) <= rosoom_render::LONGEST_SIDE,
-                        PictureTooLarge
-                    );
-                    let text = &rosoom_render::LocalText;
-                    rosoom_render::picture_png(&shown, options, region, size, text)?
-                }
+            "svg" | "png" | "jpg" | "jpeg" | "webp" if export => {
+                self.export_pictures(ui, path, &extension)?;
+                ui.set_dialog_open(false);
+                ui.set_route_status(
+                    if ui.get_rtl() {
+                        "تم تصدير الصور"
+                    } else {
+                        "Pictures exported"
+                    }
+                    .into(),
+                );
+                return Ok(());
             }
             _ => bail!("unsupported extension"),
         };
@@ -2285,6 +2272,7 @@ impl Editor {
                 self.rendered = None;
             }
             self.current_file = Some(resolved.clone());
+            ui.invoke_remember_saved(resolved.to_string_lossy().as_ref().into());
             ui.set_doc_name(file_name(path).into());
             let save_default = crate::update::default_document_path(
                 false,
@@ -2518,7 +2506,6 @@ fn set_default_paths(ui: &EditorWindow, editor: &Editor) {
 /// A file marked as locked is shown view only too, until someone who was asked
 /// wants to `edit` it.
 fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path, edit: bool) -> Result<()> {
-    crate::store::restore_missing(file);
     let bytes = read_file(file)?;
     // Those of the drawing that is open until now. Reading a file finds its own.
     rosoom_core::edit::forget_routes();
@@ -2621,8 +2608,8 @@ fn with_composed(base: &str, preedit: &str, anchor: i32, cursor: i32) -> (String
 /// The files the picker offers. A flat .fodg drawing cannot be read.
 const OPEN_TYPES: &[&str] = &["drawio", "dio", "xml", "svg", "png", "vsdx", "odg"];
 
-/// Opens a file. The flag lets a file that is locked for reading be edited.
-type OpenFile = Rc<dyn Fn(&Path, bool)>;
+/// Open a file, optionally unlocking it or skipping backup recovery for a recent entry.
+type OpenFile = Rc<dyn Fn(&Path, bool, bool)>;
 
 /// The system's file picker and the file it returns.
 fn wire_open(
@@ -2633,14 +2620,19 @@ fn wire_open(
     updates: &Rc<Option<crate::update::UpdateHandle>>,
 ) {
     let updates = updates.clone();
+    let history = recent::install(ui, state.borrow().current_file.as_deref());
     let open: OpenFile = {
+        let list = history.list.clone();
         let weak = ui.as_weak();
         let (state, installing, catalog) = (state.clone(), installing.clone(), catalog.clone());
-        Rc::new(move |path, edit| {
+        Rc::new(move |path, edit, from_recent| {
             let Some(w) = weak.upgrade() else { return };
             if is_update_installing(&installing, &w) {
                 tracing::debug!("blocked open while update installation is in progress");
                 return;
+            }
+            if !from_recent {
+                crate::store::restore_missing(path);
             }
             let opened = show_file(&w, &mut state.borrow_mut(), path, edit);
             if let Err(error) = opened {
@@ -2654,6 +2646,7 @@ fn wire_open(
             if let Some(updates) = updates.as_ref() {
                 updates.opened(path);
             }
+            list.opened(path);
             let has_sets = catalog.lock().unwrap().has_sets();
             if has_sets {
                 w.invoke_apply_cloud_art();
@@ -2664,22 +2657,29 @@ fn wire_open(
         })
     };
     let chosen = open.clone();
-    ui.on_open_file(move |path| chosen(Path::new(path.as_str()), false));
+    ui.on_open_file(move |path| chosen(Path::new(path.as_str()), false, false));
     let (unlock, locked) = (open.clone(), state.clone());
     ui.on_edit_locked(move || {
         let file = locked.borrow().current_file.clone();
         if let Some(file) = file {
-            unlock(&file, true);
+            unlock(&file, true, false);
         }
     });
     let weak = ui.as_weak();
     let state = state.clone();
     ui.on_pick_file(move || {
         let Some(w) = weak.upgrade() else { return };
+        if w.get_from_recent() {
+            w.set_from_recent(false);
+            if let Some(path) = history.pending.take() {
+                open(&path, false, true);
+            }
+            return;
+        }
         let dropped = w.get_dropped_file();
         if !dropped.is_empty() {
             w.set_dropped_file(Default::default());
-            open(Path::new(dropped.as_str()), false);
+            open(Path::new(dropped.as_str()), false, false);
             return;
         }
         let folder = state.borrow().current_file.clone();
@@ -2704,7 +2704,7 @@ fn wire_open(
         if let Some(path) = picked
             && !w.get_confirm_close()
         {
-            open(&path, false);
+            open(&path, false, false);
         }
     });
 }
@@ -2845,6 +2845,7 @@ fn editor_internal(
     });
     first.painter = Some(painter.clone());
     if let Some(file) = input {
+        crate::store::restore_missing(file);
         show_file(&ui, &mut first, file, false)?;
     } else {
         set_default_paths(&ui, &first);
@@ -3656,6 +3657,14 @@ fn editor_internal(
         let installing_write = installing.clone();
         ui.on_writes_drawio(|path| output_extension(Path::new(path.as_str())) == "drawio");
         ui.on_writes_png(|path| output_extension(Path::new(path.as_str())) == "png");
+        ui.on_picture_path(|path, ext| {
+            Path::new(&png_path(&path))
+                .with_extension(ext.as_str())
+                .to_string_lossy()
+                .as_ref()
+                .into()
+        });
+        ui.on_picture_format(|path| output_extension(Path::new(path.as_str())).into());
         ui.on_png_path(|path| png_path(&path).into());
         ui.on_write_file(move |path, export| {
             if let Some(w) = weak.upgrade() {

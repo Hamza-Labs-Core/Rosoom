@@ -1,6 +1,6 @@
 # اختصارات لوحة المفاتيح
 
-على Mac استخدم <kbd>Cmd</kbd> بدل <kbd>Ctrl</kbd>. وفي الرسم المفتوح للعرض فقط تعمل اختصارات الخريطة وملء الشاشة أدناه إضافةً إلى <kbd>F1</kbd> و<kbd>Ctrl+,</kbd> و<kbd>Ctrl+K</kbd> و<kbd>Ctrl+F</kbd> و<kbd>Ctrl+N</kbd> و<kbd>Ctrl+O</kbd> و<kbd>Ctrl+P</kbd> و<kbd>Ctrl+0</kbd> و<kbd>Ctrl+Shift+9</kbd>.
+على Mac استخدم <kbd>Cmd</kbd> بدل <kbd>Ctrl</kbd>. وفي الرسم المفتوح للعرض فقط تعمل اختصارات الخريطة وملء الشاشة أدناه إضافةً إلى <kbd>F1</kbd> و<kbd>Ctrl+,</kbd> و<kbd>Ctrl+K</kbd> و<kbd>Ctrl+F</kbd> و<kbd>Ctrl+N</kbd> و<kbd>Ctrl+O</kbd> و<kbd>Ctrl+Shift+O</kbd> و<kbd>Ctrl+P</kbd> و<kbd>Ctrl+0</kbd> و<kbd>Ctrl+Shift+9</kbd>.
 
 ## في أي مكان في النافذة
 
@@ -17,6 +17,7 @@
 | <kbd>Ctrl+,</kbd> | فتح الإعدادات |
 | <kbd>Ctrl+N</kbd> | جديد من قالب |
 | <kbd>Ctrl+O</kbd> | فتح ملف |
+| <kbd>Ctrl+Shift+O</kbd> | الملفات الأخيرة |
 | <kbd>Ctrl+S</kbd> | حفظ |
 | <kbd>Ctrl+Shift+S</kbd> أو <kbd>F12</kbd> | حفظ باسم |
 | <kbd>Ctrl+P</kbd> | طباعة أو حفظ بصيغة PDF |

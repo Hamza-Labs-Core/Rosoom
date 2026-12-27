@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawing, the map and full-screen shortcuts below also work alongside <kbd>F1</kbd>, <kbd>Ctrl+,</kbd>, <kbd>Ctrl+K</kbd>, <kbd>Ctrl+F</kbd>, <kbd>Ctrl+N</kbd>, <kbd>Ctrl+O</kbd>, <kbd>Ctrl+P</kbd>, <kbd>Ctrl+0</kbd> and <kbd>Ctrl+Shift+9</kbd>.
+On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawing, the map and full-screen shortcuts below also work alongside <kbd>F1</kbd>, <kbd>Ctrl+,</kbd>, <kbd>Ctrl+K</kbd>, <kbd>Ctrl+F</kbd>, <kbd>Ctrl+N</kbd>, <kbd>Ctrl+O</kbd>, <kbd>Ctrl+Shift+O</kbd>, <kbd>Ctrl+P</kbd>, <kbd>Ctrl+0</kbd> and <kbd>Ctrl+Shift+9</kbd>.
 
 ## Anywhere in the window
 
@@ -17,6 +17,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Ctrl+,</kbd> | Open Settings |
 | <kbd>Ctrl+N</kbd> | New from template |
 | <kbd>Ctrl+O</kbd> | Open a file |
+| <kbd>Ctrl+Shift+O</kbd> | Recent files |
 | <kbd>Ctrl+S</kbd> | Save |
 | <kbd>Ctrl+Shift+S</kbd> or <kbd>F12</kbd> | Save as |
 | <kbd>Ctrl+P</kbd> | Print or save as PDF |

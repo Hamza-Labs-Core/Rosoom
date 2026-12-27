@@ -31,6 +31,23 @@ fn decode(b: &[u8]) -> Result<String> {
 fn expand(r: impl Read, len: usize) -> Result<Vec<u8>> {
     read_limit(r, XML_LIMIT.min(len * 150))
 }
+fn metadata(data: &[u8]) -> Result<String> {
+    if data.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'<') {
+        return Ok(std::str::from_utf8(data)?.to_owned());
+    }
+    decode(data)
+}
+
+fn compressed_metadata(z: &[u8]) -> Result<String> {
+    let mut stream = ZlibDecoder::new(z);
+    let data = expand(&mut stream, z.len())?;
+    ensure!(
+        data.len() as u64 <= stream.total_in() * 150,
+        "PNG expansion ratio"
+    );
+    metadata(&data)
+}
+
 pub fn png(mut b: &[u8]) -> Result<String> {
     b = &b[8..];
     while b.len() >= 12 {
@@ -44,16 +61,21 @@ pub fn png(mut b: &[u8]) -> Result<String> {
                 "PNG CRC"
             );
             match &b[4..8] {
-                b"tEXt" => return decode(body),
+                b"tEXt" => return metadata(body),
+                b"iTXt" => {
+                    let [flag, 0, rest @ ..] = body else {
+                        bail!("PNG compression")
+                    };
+                    let text = rest.splitn(3, |&v| v == 0).nth(2).context("PNG language")?;
+                    match flag {
+                        0 => return metadata(text),
+                        1 => return compressed_metadata(text),
+                        _ => bail!("PNG compression"),
+                    }
+                }
                 b"zTXt" => {
                     let z = body.strip_prefix(&[0]).context("PNG compression")?;
-                    let mut stream = ZlibDecoder::new(z);
-                    let data = expand(&mut stream, z.len())?;
-                    ensure!(
-                        data.len() as u64 <= stream.total_in() * 150,
-                        "PNG expansion ratio"
-                    );
-                    return decode(&data);
+                    return compressed_metadata(z);
                 }
                 _ => (),
             }
@@ -2520,6 +2542,26 @@ fn direction(st: &Style) -> Option<bool> {
     }
 }
 
+/// Unwrap only once, before importing both the pages and the original XML overlay.
+pub(crate) fn embedded(bytes: &[u8]) -> Result<Option<String>> {
+    ensure!(bytes.len() <= USUAL.file, crate::FILE_TOO_LARGE);
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return png(bytes).map(Some);
+    }
+    let prefix = &bytes[..bytes.len().min(4096)];
+    if memchr::memmem::find(prefix, b"<mxfile").is_none()
+        && memchr::memmem::find(prefix, b"<mxGraphModel").is_none()
+        && memchr::memmem::find(bytes, b"<svg").is_some()
+    {
+        let outer = parse_xml(std::str::from_utf8(bytes)?, USUAL.nodes)?;
+        let root = outer.root_element();
+        if tag(root) == "svg" {
+            return Ok(root.attribute("content").map(str::to_owned));
+        }
+    }
+    Ok(None)
+}
+
 /// What the file holds around its pages, for the writer.
 pub(crate) fn around(bytes: &[u8], room: &Room) -> Result<crate::preserve::Around> {
     let doc = document_xml(std::str::from_utf8(bytes)?, room)?;
@@ -3311,4 +3353,36 @@ fn groups_accept_every_legacy_style_and_size() {
         }
     }
     assert!(checked >= 200);
+}
+
+#[cfg(test)]
+mod containers {
+    use super::*;
+    use std::io::Write;
+    #[test]
+    fn all_png_text_forms_preserve_literal_percent_escapes() -> Result<()> {
+        let raw = "<mxfile>%20 أهلا</mxfile>";
+        for data in [raw.to_owned(), crate::picture::png_metadata(raw)] {
+            let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), Default::default());
+            encoder.write_all(data.as_bytes())?;
+            let compressed = encoder.finish()?;
+            for (kind, body) in [
+                (b"tEXt", data.as_bytes().to_vec()),
+                (b"zTXt", [&[0][..], &compressed].concat()),
+                (b"iTXt", [&[0, 0, 0, 0][..], data.as_bytes()].concat()),
+                (b"iTXt", [&[1, 0, 0, 0][..], &compressed].concat()),
+            ] {
+                let chunk = [kind.as_slice(), b"mxfile\0", &body].concat();
+                let bytes = [
+                    b"\x89PNG\r\n\x1a\n".as_slice(),
+                    &((chunk.len() - 4) as u32).to_be_bytes(),
+                    &chunk,
+                    &crc32fast::hash(&chunk).to_be_bytes(),
+                ]
+                .concat();
+                assert_eq!(png(&bytes)?, raw);
+            }
+        }
+        Ok(())
+    }
 }
