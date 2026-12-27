@@ -1379,7 +1379,10 @@ fn model(
             .any(|id| hidden.contains(id))
     });
     p.background = field(m, "background").and_then(color);
-    crate::edit::Paper::read(m, images).paint(&mut p.items);
+    let paper = crate::edit::Paper::read(m, images);
+    paper.paint(&mut p.items);
+    let mut viewer_walls: Vec<(Box2, &str, Color, f32)> = Vec::new();
+    let mut viewer_has_schematic = false;
     let edge_ids: std::collections::HashSet<_> = cells
         .clone()
         .filter(|n| field(*n, "edge") == Some("1"))
@@ -1526,6 +1529,23 @@ fn model(
             label_bounds = g.text_rect;
             fallback = crate::shapes::unknown(raw);
             let form = crate::shapes::key(raw);
+            if crate::shapes::engineering::is_known(form) {
+                viewer_has_schematic = true;
+            }
+            if crate::shapes::floorplan::is_wall_key(form) && rot.is_none() {
+                let wall_fill = if st.get("fillColor") == Some(&"none") {
+                    crate::shapes::floorplan::WALL_FILL
+                } else {
+                    let fc = st.get("fillColor").and_then(|v| color(v));
+                    apply_opacity(fc.unwrap_or(sheet::FILL), "fillOpacity")
+                };
+                let sw = st
+                    .get("strokeWidth")
+                    .and_then(|v| num(v).ok())
+                    .unwrap_or(sheet::LINE_WIDTH)
+                    .clamp(0.0, 512.);
+                viewer_walls.push((b, raw, wall_fill, sw));
+            }
             let shapes = g.layers;
             let stroke_w = st
                 .get("strokeWidth")
@@ -1571,8 +1591,14 @@ fn model(
                     }
                 }
                 crate::figures::dot(form, raw, i, &mut s);
-                if form.starts_with("mxgraph.bpmn.") {
-                    crate::shapes::bpmn::ink(raw, i, &mut s);
+                if crate::shapes::might_be_specialist(form) {
+                    if form.starts_with("mxgraph.bpmn.") {
+                        crate::shapes::bpmn::ink(raw, i, &mut s);
+                    } else {
+                        crate::shapes::enterprise::ink(form, i, &mut s);
+                        crate::shapes::floorplan::ink(form, i, &mut s);
+                        crate::shapes::engineering::ink(form, i, &mut s);
+                    }
                 }
                 if let Some(border) = &mut s.stroke {
                     border.preserve_border = st.get("rounded") == Some(&"1");
@@ -1631,7 +1657,22 @@ fn model(
                 st.to_mut().insert(PLACED, "1");
             }
         }
-        let value = if value.is_empty() {
+        let auto_dim = if value.is_empty()
+            && crate::shapes::floorplan::is_dimension_key(crate::shapes::key(raw))
+        {
+            crate::shapes::floorplan::dimension_label_for(
+                raw,
+                b,
+                paper.plan_scale,
+                paper.plan_unit,
+                paper.arabic_digits,
+            )
+        } else {
+            None
+        };
+        let value = if let Some(dim) = auto_dim.as_deref() {
+            dim
+        } else if value.is_empty() {
             fallback.unwrap_or("")
         } else {
             value
@@ -2271,6 +2312,44 @@ fn model(
     drop(spatial);
     drop(edge_slices);
 
+    if viewer_walls.len() >= 2 {
+        p.items.extend(
+            crate::shapes::floorplan::wall_seam_patches(&viewer_walls)
+                .into_iter()
+                .map(Item::Shape),
+        );
+    }
+    let viewer_junction_dots = if viewer_has_schematic && staged.len() >= 2 {
+        let inputs: Vec<_> = staged
+            .iter()
+            .filter(|e| e.points.len() >= 2 && e.stroke.width > 0.)
+            .map(|e| {
+                let free = [
+                    field(e.cell, "source").is_none(),
+                    field(e.cell, "target").is_none(),
+                ];
+                let oval = [
+                    e.stroke.start_arrow
+                        && e.stroke.start_kind == crate::Arrow::Oval
+                        && e.stroke.start_fill,
+                    e.stroke.end_arrow
+                        && e.stroke.end_kind == crate::Arrow::Oval
+                        && e.stroke.end_fill,
+                ];
+                crate::shapes::engineering::WireSegment {
+                    pts: e.points.as_slice(),
+                    free,
+                    oval,
+                    color: e.stroke.color,
+                    width: e.stroke.width,
+                }
+            })
+            .collect();
+        let dots = crate::shapes::engineering::detect_junctions(&inputs);
+        crate::shapes::engineering::junction_shapes(&dots)
+    } else {
+        Vec::new()
+    };
     for (mut e, (gap, gaps, caption_items)) in staged.into_iter().zip(staged_captions) {
         e.stroke.label_gap = gap;
         e.stroke.gaps = gaps;
@@ -2290,6 +2369,8 @@ fn model(
             p.items.push(Item::Connector { points, stroke });
         }
     }
+    p.items
+        .extend(viewer_junction_dots.into_iter().map(Item::Shape));
     crate::plain_ink::settle(&mut p);
     push_page_with_limit(d, p, USUAL.scene)?;
     Ok(())
@@ -2480,7 +2561,7 @@ pub(crate) fn dash_style(dash: &[f32]) -> String {
 /// The parts of a connector's style that the writer has no other place for.
 /// A new way of the connector would not get along with `noEdgeStyle`.
 fn spare_style(raw: &str) -> Option<std::sync::Arc<str>> {
-    const READ: [&str; 49] = [
+    const READ: [&str; 50] = [
         "edgeStyle",
         "noEdgeStyle",
         "elbow",
@@ -2506,6 +2587,7 @@ fn spare_style(raw: &str) -> Option<std::sync::Arc<str>> {
         "curved",
         "curveGeometry",
         "rosoomAutoCurve",
+        "rosoomAutoDot",
         "rosoomRoute",
         crate::edit::CURVE_MARK,
         "jettySize",
@@ -2929,7 +3011,10 @@ fn editable_groups(
             } else {
                 None
             };
-            let (label, runs) = content(cell_label(c), st.get("html") == Some(&"1"));
+            let (mut label, runs) = content(cell_label(c), st.get("html") == Some(&"1"));
+            if st.get("rosoomDimAuto") == Some(&"1") {
+                label.clear();
+            }
             page.nodes.push(DiagramNode {
                 html_edited: false,
                 runs: runs.into(),
@@ -3192,6 +3277,23 @@ fn editable_groups(
             };
             let is_sleek = st.get("rosoomAutoCurve") == Some(&"1");
             let mut st_stroke = edge_stroke(&st);
+            match st.get("rosoomAutoDot").copied() {
+                Some("start") => {
+                    st_stroke.start_arrow = false;
+                    st_stroke.start_size = None;
+                }
+                Some("end") => {
+                    st_stroke.end_arrow = false;
+                    st_stroke.end_size = None;
+                }
+                Some("both") => {
+                    st_stroke.start_arrow = false;
+                    st_stroke.start_size = None;
+                    st_stroke.end_arrow = false;
+                    st_stroke.end_size = None;
+                }
+                _ => {}
+            }
             st_stroke.sleek = is_sleek;
             if is_sleek {
                 if let Some(sz) = st_stroke.end_size {
