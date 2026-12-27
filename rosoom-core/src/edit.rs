@@ -4005,13 +4005,13 @@ impl DiagramPage {
                 } else {
                     ([false, false], [false, false])
                 };
-                (
-                    c.points.as_slice(),
+                crate::shapes::engineering::WireSegment {
+                    pts: c.points.as_slice(),
                     free,
                     oval,
-                    c.stroke.color,
-                    c.stroke.width,
-                )
+                    color: c.stroke.color,
+                    width: c.stroke.width,
+                }
             })
             .collect();
         crate::shapes::engineering::detect_junctions(&inputs)

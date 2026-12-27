@@ -4,7 +4,9 @@
 //! office/room furniture, and physical dimension/size lines (`m`, `cm`, `ft`, `in`)
 //! with configurable page scale and optional Arabic-Indic digits (`٠-٩`).
 
-use super::bytecode::{A, B, D, E, F, O, P, R, S, Z, apply_role_ink, emit, exec, push_round_rect};
+use super::bytecode::{
+    A, B, D, E, F, L, O, P, R, S, Z, apply_role_ink, emit, exec, push_round_rect,
+};
 use crate::{
     Box2, Color, Fill, FillRule, PathBuilder, PresetGeometry, PresetPathFill, Shape, Stroke, edit,
 };
@@ -97,13 +99,7 @@ pub(crate) fn is_dimension_key(k: &str) -> bool {
 }
 
 pub(crate) fn default_fill(k: &str) -> Option<Color> {
-    if is_wall_key(k) {
-        Some(WALL_FILL)
-    } else if is_dimension_key(k) {
-        None
-    } else {
-        None
-    }
+    is_wall_key(k).then_some(WALL_FILL)
 }
 
 pub(crate) fn size(key: &str) -> Option<(f32, f32)> {
@@ -179,13 +175,11 @@ pub(crate) fn wall_seam_patches(walls: &[(Box2, &str, Color, f32)]) -> Vec<Shape
         }
     }
     let mut patches = Vec::new();
-    for i in 0..bars.len() {
-        for j in (i + 1)..bars.len() {
-            if bars[i].0 == bars[j].0 {
+    for (i, &(owner_a, a, fill, sw_a)) in bars.iter().enumerate() {
+        for &(owner_b, c, _, sw_b) in &bars[i + 1..] {
+            if owner_a == owner_b {
                 continue;
             }
-            let (_, a, fill, sw_a) = bars[i];
-            let (_, c, _, sw_b) = bars[j];
             let pad = (sw_a.max(sw_b) * 0.6).clamp(0.6, 2.5);
             let x0 = a.x.max(c.x);
             let y0 = a.y.max(c.y);

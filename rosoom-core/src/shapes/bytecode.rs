@@ -23,19 +23,16 @@ pub(super) const H: i8 = -115;
 pub(super) const DEFAULT_FILL: Fill = Fill::Solid([213, 232, 250, 255]);
 
 pub(super) fn push_oval(pb: &mut PathBuilder, cx: f32, cy: f32, rx: f32, ry: f32) {
-    push_arc(pb, cx, cy, rx, ry, 0., 1., true);
+    push_arc(pb, (cx, cy), (rx, ry), (0., 1.), true);
     pb.close();
 }
 
 /// Elliptical arc in turns clockwise from top (`0.0` = 12 o'clock, `0.25` = 3 o'clock).
-pub(super) fn push_arc(
+fn push_arc(
     pb: &mut PathBuilder,
-    cx: f32,
-    cy: f32,
-    rx: f32,
-    ry: f32,
-    from: f32,
-    to: f32,
+    (cx, cy): (f32, f32),
+    (rx, ry): (f32, f32),
+    (from, to): (f32, f32),
     move_first: bool,
 ) {
     use std::f32::consts::TAU;
@@ -178,12 +175,12 @@ pub(super) fn exec(b: Box2, ops: &[i8], layers: &mut Vec<Shape>) {
             A => {
                 push_arc(
                     &mut pb,
-                    px(ops[i + 1]),
-                    py(ops[i + 2]),
-                    (b.w * f32::from(ops[i + 3]) * 0.01).abs(),
-                    (b.h * f32::from(ops[i + 4]) * 0.01).abs(),
-                    f32::from(ops[i + 5]) / 24.,
-                    f32::from(ops[i + 6]) / 24.,
+                    (px(ops[i + 1]), py(ops[i + 2])),
+                    (
+                        (b.w * f32::from(ops[i + 3]) * 0.01).abs(),
+                        (b.h * f32::from(ops[i + 4]) * 0.01).abs(),
+                    ),
+                    (f32::from(ops[i + 5]) / 24., f32::from(ops[i + 6]) / 24.),
                     true,
                 );
                 i += 7;

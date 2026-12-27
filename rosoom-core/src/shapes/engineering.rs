@@ -222,9 +222,9 @@ pub(crate) fn style(key: &str) -> Option<String> {
 
 pub(crate) fn resolve_entry(raw: &str) -> Option<&'static str> {
     if let Some(role) = crate::formats::drawio::said(raw, "rosoomEng")
-        && ROLES.iter().any(|r| r.role == role)
+        && let Some(alias) = ROLES.iter().find(|r| r.role == role)
     {
-        return Some(ROLES.iter().find(|r| r.role == role)?.role);
+        return Some(alias.role);
     }
     let k = super::key(raw);
     let get = |name: &str| crate::formats::drawio::said(raw, name).unwrap_or("");
@@ -1095,12 +1095,18 @@ pub(crate) fn ink(k: &str, i: usize, s: &mut Shape) {
     }
 }
 
+pub(crate) struct WireSegment<'a> {
+    pub pts: &'a [(f32, f32)],
+    pub free: [bool; 2],
+    pub oval: [bool; 2],
+    pub color: Color,
+    pub width: f32,
+}
+
 /// Detect solder / junction dots where schematic lines join (T-junctions where a free
 /// endpoint touches another wire segment or interior bend, or 3+ wire ends meeting at one point).
 /// Crossings (`+`) without an endpoint at the intersection do NOT produce a dot.
-pub(crate) fn detect_junctions(
-    lines: &[(&[(f32, f32)], [bool; 2], [bool; 2], Color, f32)],
-) -> Vec<(f32, f32, f32, Color)> {
+pub(crate) fn detect_junctions(lines: &[WireSegment<'_>]) -> Vec<(f32, f32, f32, Color)> {
     let mut found: Vec<(f32, f32, f32, Color)> = Vec::new();
     let mut push_unique = |pt: (f32, f32), r: f32, color: Color| {
         if !found
@@ -1111,34 +1117,34 @@ pub(crate) fn detect_junctions(
         }
     };
 
-    for (idx, &(pts, free, already_oval, color, width)) in lines.iter().enumerate() {
-        if pts.len() < 2 || width <= 0. {
+    for (idx, line) in lines.iter().enumerate() {
+        if line.pts.len() < 2 || line.width <= 0. {
             continue;
         }
-        let radius = (width * 1.9).clamp(3.0, 9.0);
-        for (end_i, endpoint) in [(0usize, pts[0]), (1usize, *pts.last().unwrap())] {
-            if already_oval[end_i] {
-                push_unique(endpoint, radius, color);
+        let radius = (line.width * 1.9).clamp(3.0, 9.0);
+        for (end_i, endpoint) in [(0usize, line.pts[0]), (1usize, *line.pts.last().unwrap())] {
+            if line.oval[end_i] {
+                push_unique(endpoint, radius, line.color);
                 continue;
             }
-            if !free[end_i] {
+            if !line.free[end_i] {
                 continue;
             }
             let mut touches_interior = false;
             let mut shared_ends = 1usize;
-            for (other_idx, &(other_pts, _, _, _, ow)) in lines.iter().enumerate() {
-                if other_idx == idx || other_pts.len() < 2 || ow <= 0. {
+            for (other_idx, other) in lines.iter().enumerate() {
+                if other_idx == idx || other.pts.len() < 2 || other.width <= 0. {
                     continue;
                 }
-                let o_first = other_pts[0];
-                let o_last = *other_pts.last().unwrap();
+                let o_first = other.pts[0];
+                let o_last = *other.pts.last().unwrap();
                 if (endpoint.0 - o_first.0).hypot(endpoint.1 - o_first.1) <= 1.5
                     || (endpoint.0 - o_last.0).hypot(endpoint.1 - o_last.1) <= 1.5
                 {
                     shared_ends += 1;
                     continue;
                 }
-                for seg in other_pts.windows(2) {
+                for seg in other.pts.windows(2) {
                     let (a, b) = (seg[0], seg[1]);
                     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
                     let len_sq = (dx * dx + dy * dy).max(1e-6);
@@ -1155,7 +1161,7 @@ pub(crate) fn detect_junctions(
                 }
             }
             if touches_interior || shared_ends >= 3 {
-                push_unique(endpoint, radius, color);
+                push_unique(endpoint, radius, line.color);
             }
         }
     }

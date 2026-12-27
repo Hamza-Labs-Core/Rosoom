@@ -212,9 +212,9 @@ pub(crate) fn resolve_archimate_entry(raw: &str) -> Option<&'static str> {
         .strip_prefix("mxgraph.archimate3.")
         .or_else(|| k.strip_prefix("mxgraph.archimate."))?;
     if let Some(role) = crate::formats::drawio::said(raw, "rosoomArchimate")
-        && ARCHIMATE.iter().any(|s| s.key == role)
+        && let Some(spec) = ARCHIMATE.iter().find(|s| s.key == role)
     {
-        return Some(ARCHIMATE.iter().find(|s| s.key == role)?.key);
+        return Some(spec.key);
     }
     let get = |name: &str| crate::formats::drawio::said(raw, name).unwrap_or("");
     let matched = match suffix {

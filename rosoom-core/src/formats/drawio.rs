@@ -2336,13 +2336,13 @@ fn model(
                         && e.stroke.end_kind == crate::Arrow::Oval
                         && e.stroke.end_fill,
                 ];
-                (
-                    e.points.as_slice(),
+                crate::shapes::engineering::WireSegment {
+                    pts: e.points.as_slice(),
                     free,
                     oval,
-                    e.stroke.color,
-                    e.stroke.width,
-                )
+                    color: e.stroke.color,
+                    width: e.stroke.width,
+                }
             })
             .collect();
         let dots = crate::shapes::engineering::detect_junctions(&inputs);
