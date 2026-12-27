@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! draw.io style keys mapped to our existing ECMA geometry and local line work.
 use super::*;
+pub mod bpmn;
 pub(crate) mod mockups;
 use anyhow::Context;
 
@@ -601,15 +602,15 @@ pub static LIBRARY: &[Entry] = &[
     Entry {
         key: "mxgraph.bpmn.event",
         group: "BPMN",
-        en: "Event",
-        ar: "حدث",
+        en: "Message catch event",
+        ar: "حدث التقاط رسالة",
         preset: "ellipse",
     },
     Entry {
         key: "mxgraph.bpmn.gateway2",
         group: "BPMN",
-        en: "Gateway",
-        ar: "بوابة",
+        en: "Parallel gateway",
+        ar: "بوابة متوازية",
         preset: "diamond",
     },
     Entry {
@@ -619,6 +620,92 @@ pub static LIBRARY: &[Entry] = &[
         ar: "مهمة",
         preset: "roundRect",
     },
+    drawn("bpmnStart", "BPMN", "Start event", "حدث بداية"),
+    drawn("bpmnEnd", "BPMN", "End event", "حدث نهاية"),
+    drawn("bpmnIntermediate", "BPMN", "Intermediate event", "حدث وسيط"),
+    drawn("bpmnMessage", "BPMN", "Message event", "حدث رسالة"),
+    drawn("bpmnTimer", "BPMN", "Timer event", "حدث مؤقت"),
+    drawn("bpmnEscalation", "BPMN", "Escalation event", "حدث تصعيد"),
+    drawn("bpmnError", "BPMN", "Error event", "حدث خطأ"),
+    drawn(
+        "bpmnCompensation",
+        "BPMN",
+        "Compensation event",
+        "حدث تعويض",
+    ),
+    drawn("bpmnConditional", "BPMN", "Conditional event", "حدث شرطي"),
+    drawn("bpmnLink", "BPMN", "Link event", "حدث رابط"),
+    drawn("bpmnSignal", "BPMN", "Signal event", "حدث إشارة"),
+    drawn("bpmnMultiple", "BPMN", "Multiple event", "حدث متعدد"),
+    drawn(
+        "bpmnParallelMultiple",
+        "BPMN",
+        "Parallel multiple event",
+        "حدث متعدد متوازٍ",
+    ),
+    drawn("bpmnCancel", "BPMN", "Cancel event", "حدث إلغاء"),
+    drawn("bpmnTerminate", "BPMN", "Terminate event", "حدث إنهاء"),
+    drawn("bpmnUser", "BPMN", "User task", "مهمة مستخدم"),
+    drawn("bpmnService", "BPMN", "Service task", "مهمة خدمة"),
+    drawn("bpmnSend", "BPMN", "Send task", "مهمة إرسال"),
+    drawn("bpmnReceive", "BPMN", "Receive task", "مهمة استقبال"),
+    drawn("bpmnManual", "BPMN", "Manual task", "مهمة يدوية"),
+    drawn(
+        "bpmnBusinessRule",
+        "BPMN",
+        "Business rule task",
+        "مهمة قاعدة أعمال",
+    ),
+    drawn("bpmnScript", "BPMN", "Script task", "مهمة برمجية"),
+    drawn("bpmnLoop", "BPMN", "Loop task", "مهمة متكررة"),
+    drawn("bpmnPar", "BPMN", "Parallel instances", "تكرار متوازٍ"),
+    drawn("bpmnSeq", "BPMN", "Sequential instances", "تكرار متسلسل"),
+    drawn("bpmnComp", "BPMN", "Compensation task", "مهمة تعويض"),
+    drawn(
+        "bpmnSub",
+        "BPMN",
+        "Collapsed subprocess",
+        "عملية فرعية مطوية",
+    ),
+    drawn(
+        "bpmnAdHoc",
+        "BPMN",
+        "Ad hoc subprocess",
+        "عملية فرعية مخصصة",
+    ),
+    drawn("bpmnCall", "BPMN", "Call activity", "نشاط استدعاء"),
+    drawn("bpmnTransaction", "BPMN", "Transaction", "معاملة"),
+    drawn(
+        "bpmnEventSub",
+        "BPMN",
+        "Event subprocess",
+        "عملية فرعية بحدث",
+    ),
+    drawn("bpmnXor", "BPMN", "Exclusive gateway", "بوابة حصرية"),
+    drawn("bpmnOr", "BPMN", "Inclusive gateway", "بوابة شاملة"),
+    drawn("bpmnComplex", "BPMN", "Complex gateway", "بوابة مركبة"),
+    drawn(
+        "bpmnBased",
+        "BPMN",
+        "Event-based gateway",
+        "بوابة قائمة على حدث",
+    ),
+    drawn(
+        "bpmnExclusiveStart",
+        "BPMN",
+        "Exclusive event start gateway",
+        "بوابة بداية حصرية بحدث",
+    ),
+    drawn(
+        "bpmnParallelStart",
+        "BPMN",
+        "Parallel event start gateway",
+        "بوابة بداية متوازية بحدث",
+    ),
+    drawn("bpmnObject", "BPMN", "Data object", "عنصر بيانات"),
+    drawn("bpmnInput", "BPMN", "Data input", "مدخل بيانات"),
+    drawn("bpmnOutput", "BPMN", "Data output", "مخرج بيانات"),
+    drawn("bpmnCollection", "BPMN", "Data collection", "مجموعة بيانات"),
     Entry {
         key: "swimlane",
         group: "Containers",
@@ -1023,6 +1110,9 @@ impl edit::DiagramNode {
                 });
             }
             figures::dot(key, &self.source_style, sh);
+            if key.starts_with("mxgraph.bpmn.") {
+                bpmn::ink(&self.source_style, i, sh);
+            }
         }
         Ok(g)
     }
@@ -1070,6 +1160,9 @@ pub fn key(raw: &str) -> &str {
 }
 pub fn unknown(raw: &str) -> Option<&str> {
     let k = key(raw);
+    if matches!(k, "mxgraph.bpmn.task2" | "mxgraph.bpmn.data2") {
+        return None;
+    }
     // `text` and `group` are draw.io's names for boxes without an outline.
     (!matches!(k, "text" | "group")
         && !LIBRARY.iter().any(|e| e.key == k)
@@ -1079,6 +1172,17 @@ pub fn unknown(raw: &str) -> Option<&str> {
 /// The shape of the library that a saved style shows. draw.io has several
 /// names for some of them.
 pub fn entry(raw: &str) -> Option<&'static Entry> {
+    if let Some(role) = crate::formats::drawio::said(raw, "rosoomBpmn")
+        && let Some(style) = bpmn::style(role)
+        && key(&style) == key(raw)
+    {
+        return LIBRARY.iter().find(|e| e.key == role);
+    }
+    match key(raw) {
+        "mxgraph.bpmn.task2" => return LIBRARY.iter().find(|e| e.key == "mxgraph.bpmn.task"),
+        "mxgraph.bpmn.data2" => return LIBRARY.iter().find(|e| e.key == "bpmnObject"),
+        _ => {}
+    }
     if let Some(role) = crate::formats::drawio::said(raw, "rosoomArchitecture")
         && let Some(spec) = crate::panel::architecture(role)
         && key(spec.native) == key(raw)
@@ -1224,13 +1328,18 @@ fn band(b: Box2, horizontal: bool, [first, last]: [f32; 2]) -> Option<crate::Pat
     path.finish()
 }
 pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
+    let k = key(raw);
+    if k.starts_with("bpmn")
+        && let Some(style) = bpmn::style(k)
+    {
+        return geometry(&style, b);
+    }
     if let Some(spec) = crate::panel::architecture(raw) {
         return geometry(&spec.style(raw), b);
     }
     if let Some(style) = crate::panel::uml_style(raw) {
         return geometry(&style, b);
     }
-    let k = key(raw);
     let get = |name: &str| crate::formats::drawio::said(raw, name);
     let number = |name: &str, d: f32| {
         get(name)
@@ -1243,6 +1352,11 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
         .find(|e| e.key == k)
         .filter(|e| !e.preset.is_empty())
         .map_or("rect", |e| e.preset);
+    match k {
+        "mxgraph.bpmn.task2" => preset = "roundRect",
+        "mxgraph.bpmn.data2" => preset = "rect",
+        _ => {}
+    }
     let mut adj = vec![];
     let short = b.w.min(b.h);
     let mut corner = 0.;
@@ -1280,7 +1394,7 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
         }
     }
     match k {
-        "triangle" | "note" | "note2" => {
+        "triangle" | "note" | "note2" | "mxgraph.bpmn.data2" => {
             let mut outline = PathBuilder::new();
             let (x, y, r, d) = (b.x, b.y, b.x + b.w, b.y + b.h);
             outline.move_to(x, y);
@@ -1540,21 +1654,6 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
                 });
             }
         }
-        "mxgraph.bpmn.event" if get("outline").unwrap_or("standard") == "standard" => {
-            let inset = short * 0.09;
-            for mut circle in crate::preset(
-                "ellipse",
-                Box2::new(b.x + inset, b.y + inset, b.w - 2. * inset, b.h - 2. * inset),
-                &[],
-            )? {
-                circle.fill = None;
-                g.layers.push(circle);
-            }
-        }
-        "mxgraph.bpmn.gateway2" if get("symbol").unwrap_or("plus") == "plus" => {
-            line(&[(0.25, 0.5), (0.75, 0.5)]);
-            line(&[(0.5, 0.25), (0.5, 0.75)])
-        }
         _ => {}
     }
     if let Some(path) = path.finish() {
@@ -1565,6 +1664,9 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
             fill: None,
             stroke: Some(Stroke::default()),
         });
+    }
+    if k.starts_with("mxgraph.bpmn.") {
+        bpmn::draw(raw, k, b, &mut g)?;
     }
     if g.sites.is_empty() {
         for (x, y, degrees) in [

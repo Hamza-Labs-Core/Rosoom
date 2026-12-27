@@ -526,6 +526,15 @@ fn svg_view(
                         r#" stroke="{h}" stroke-opacity="{a:.3}" stroke-width="{}""#,
                         st.width
                     )?;
+                    if !st.dash.is_empty() {
+                        let pattern = st
+                            .dash
+                            .iter()
+                            .map(f32::to_string)
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        write!(attrs, r#" stroke-dasharray="{pattern}""#)?;
+                    }
                 }
                 if crate::shapes::key(&node.source_style) == "triangle" {
                     let points = layer

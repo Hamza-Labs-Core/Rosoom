@@ -79,7 +79,7 @@ fn aliases(key: &str) -> &'static str {
         "process" => "عملية",
         "cube" => "box 3d server node صندوق",
         "step" => "chevron process arrow سهم مرحلة",
-        "datastore" => "database storage قاعدة بيانات",
+        "datastore" => "database storage قاعدة بيانات bpmn data store مخزن بيانات",
         "dataStorage" => "database storage",
         "ext" => "box double border",
         "doubleEllipse" => "circle double state دائرة",
@@ -139,6 +139,7 @@ pub fn group_name(group: &str, rtl: bool) -> &str {
         return group;
     }
     match group {
+        "BPMN" => "نمذجة العمليات BPMN",
         "Mockups" => "نماذج الواجهات",
         "Data flow" => "تدفق البيانات",
         "Threat model" => "نمذجة التهديدات",
@@ -373,6 +374,9 @@ pub(crate) fn architecture(key: &str) -> Option<Architecture> {
 }
 
 fn style(key: &str) -> String {
+    if let Some(s) = crate::shapes::bpmn::style(key) {
+        return s;
+    }
     if crate::network::builtin(key) {
         let extra = if crate::network::rack(key) {
             "container=1;collapsible=0;"
@@ -404,8 +408,6 @@ fn style(key: &str) -> String {
         return format!("shape={chen}rosoomChen={key};whiteSpace=wrap;");
     }
     let options = match key {
-        "mxgraph.bpmn.gateway2" => "symbol=plus;",
-        "mxgraph.bpmn.event" => "outline=standard;",
         "table" => "startSize=12;container=1;",
         "swimlane" => return "swimlane;startSize=23;container=1;whiteSpace=wrap;".into(),
         // Placed as a title with lanes of its own. This is its picture.
@@ -504,6 +506,14 @@ fn style(key: &str) -> String {
 }
 /// The size a new shape gets when its usual one is not that of a box.
 pub fn size(key: &str) -> Option<(f32, f32)> {
+    if let Some(style) = crate::shapes::bpmn::style(key) {
+        return Some(match crate::shapes::key(&style) {
+            "mxgraph.bpmn.event" => (40., 40.),
+            "mxgraph.bpmn.gateway2" => (54., 54.),
+            "mxgraph.bpmn.data2" => (48., 66.),
+            _ => (128., 84.),
+        });
+    }
     if crate::network::rack(key) {
         return Some((200., 240.));
     }
@@ -738,7 +748,7 @@ impl Row<'_> {
             "mxgraph.basic.diag_stripe" => "dx=5;",
             _ => "",
         });
-        for mut layer in geometry(&preview, b)?.layers {
+        for (i, mut layer) in geometry(&preview, b)?.layers.into_iter().enumerate() {
             layer.fill = None;
             if let Some(s) = &mut layer.stroke {
                 s.width = 1.5;
@@ -747,6 +757,9 @@ impl Row<'_> {
                 } else {
                     [31, 43, 61, 255]
                 };
+                if e.group == "BPMN" {
+                    crate::shapes::bpmn::ink(&preview, i, &mut layer);
+                }
                 p.items.push(Item::Shape(layer))
             }
         }
