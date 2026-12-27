@@ -20,6 +20,14 @@ Use the arrow keys in the search field to hear each result’s name with a scree
 
 The Arabic interface mirrors new controls and keeps the text readable. Save as `.drawio` to keep the outlines and editable labels, or export SVG to share a picture.
 
+## Describe a software system
+
+- In **All shapes**, search for **C4**. Use the arrow keys to hear the result names and press <kbd>Enter</kbd> to add one. Start with a person and a system. Add a relation and drag its ends onto the two shapes.
+- For a closer view, add a boundary first, then place containers and components inside its dashed outline. Resize the boundary to leave room for its heading.
+- Select a shape or line and press <kbd>Ctrl+M</kbd> for **Edit data**. Change `title`, `description` and, where present, `technology`. For example, name a container “Orders API” and describe it as “Receives orders from the shop”. The label shows the values on separate lines. Keep the placeholders when editing the label.
+- Search for **Data flow** to connect an external entity, a process and a store. Use **Threat model** to mark trust boundaries and threats. Under **Integration patterns**, follow a message through a queue, router and translator.
+- Arabic templates wrap descriptions and align them to the right. Save as **.drawio** to keep the editable shapes, connectors and data.
+
 ## My libraries and scratch pad
 
 1. Select shapes on the canvas. Choose **All shapes**, then **My libraries**, or press <kbd>Ctrl+K</kbd> and run **My libraries and scratch pad**.
