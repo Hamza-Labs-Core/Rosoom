@@ -35,6 +35,7 @@ export enum Command { undo, redo, select, connect, add-page, delete-page, remove
 export enum DragFrom { preset, shape, cloud }
 export struct DragItem { from:DragFrom, key:string, index:int }
 export enum InkAction { polyline, polygon, curve, pen, edit, join, cut, finish, add, remove, previous, next, left, right, up, down, close-path, pair }
+export enum BookAction { load, search, previous, next, create, rename, earlier, later, delete, remove, add, insert, import-file, export-file }
 export enum Gesture { down, drag, up, cancel, hover, leave, double }
 export enum Idea { toggle, paste, copy, child, sibling, parent, first, previous, next, earlier, later, fold, colour }
 export enum Nav { left, right, up, down, next, previous, accept, later, earlier }
@@ -1327,7 +1328,7 @@ export component EditorWindow inherits Window {
         root.map-open = false; root.outline-query = "";
         root.cancel-set();
         root.provider = -1;
-        root.cloud-open = false; root.library-open = false; root.end-carry(); root.has-cloud-focus = false;
+        root.books-open=false; root.cloud-open = false; root.library-open = false; root.end-carry(); root.has-cloud-focus = false;
         root.renaming = -1; root.more-tools = false; root.file-menu = false; root.heads-open = 0; root.fonts-open = false;
         root.templates-open = false; root.template-pending = -1; root.design-open = false;
         root.dialog-open = false; root.dialog-path = "";
@@ -1909,9 +1910,38 @@ export component EditorWindow inherits Window {
     callback search-shapes(string);
     callback remember-shape(string);
     callback place-shape(string,bool,float,float);
+    in-out property <bool> books-open;
+    in-out property <string> book-query;
+    in-out property <string> book-text;
+    in-out property <bool> book-confirm;
+    in property <string> book-status;
+    in property <string> book-name;
+    in property <int> book-count;
+    in property <int> book-index;
+    in property <[string]> book-rows;
+    in-out property <int> book-row;
+    callback book-action(BookAction);
+    callback dragging-selection() -> bool;
+    public function drop-selection() {
+        if !root.books-open || !root.dragging-selection() {return;}
+        root.pointer(Gesture.cancel,0,0,false);
+        root.paste-x = root.doc-width / 2;
+        root.paste-y = root.doc-height / 2;
+        root.book-action(BookAction.add);
+    }
+    public function show-books() {
+        if root.view-only || root.update-installing { return; }
+        root.rail-open = true;
+        root.page-tab = false;
+        root.library-open = true;
+        root.cloud-open = true;
+        root.books-open = true;
+        root.book-action(BookAction.load);
+    }
     public function show-library(shapes:bool) {
         if root.view-only {return;}
         root.page-tab=false;
+        root.books-open=false;
         root.library-open=shapes;
         root.cloud-open=true;
         if shapes {root.search-shapes(root.shape-query);} else {root.search-cloud(root.cloud-query);}
@@ -1935,7 +1965,7 @@ export component EditorWindow inherits Window {
     function close-cloud() {
         root.cancel-set();
         if root.provider < 0 {
-            root.cloud-open = false;root.end-carry();root.library-open=false;root.has-cloud-focus=false;
+            root.books-open=false;root.cloud-open = false;root.end-carry();root.library-open=false;root.has-cloud-focus=false;
             root.focus-editor();
         } else {
             root.provider = -1;
@@ -1961,7 +1991,7 @@ export component EditorWindow inherits Window {
     public function look-changed() {
         root.refresh-language();
         root.refresh-theme();
-        if root.cloud-open { root.show-library(root.library-open); }
+        if root.books-open {root.book-action(BookAction.search);} else if root.cloud-open { root.show-library(root.library-open); }
         if root.templates-open { root.filter-templates(root.template-group); }
         if root.design-open { root.preview-design(root.design-index,root.design-dark); }
     }
@@ -2065,7 +2095,7 @@ export component EditorWindow inherits Window {
     callback revision() -> int;
     /// The question about unsaved changes counts something that was not applied yet, and says so.
     in-out property <bool> brought-in;
-    changed rtl => { root.refresh-language(); if recovered.open { root.tell-offer(); } if root.cloud-open {root.show-library(root.library-open);} }
+    changed rtl => { root.refresh-language(); if recovered.open { root.tell-offer(); } if root.books-open {root.book-action(BookAction.search);} else if root.cloud-open {root.show-library(root.library-open);} }
     changed dialog-open => {
         if !self.dialog-open {
             root.dialog-composing = false;
@@ -2242,6 +2272,7 @@ export component EditorWindow inherits Window {
         { id: 138, ar: "إضافة نقطة", en: "Add point", keys: "" },
         { id: 139, ar: "حذف نقطة", en: "Delete point", keys: "" },
         { id: 141, ar: "تحديد المسار التالي للوصل", en: "Select next outline to join", keys: "" },
+        { id: 143, ar: "مكتباتي والمسودة", en: "My libraries and scratch pad", keys: "" },
         { id: 140, ar: "إغلاق المسار", en: "Close outline", keys: "" },
         { id: 34, ar: "التحقق من وجود تحديثات", en: "Check for updates", keys: "" },
         { id: 39, ar: "حول رسوم", en: "About Rosoom", keys: "" },
@@ -2263,6 +2294,7 @@ export component EditorWindow inherits Window {
         }
         keys.focus();
         if id == 0 { root.quick-save(false); }
+        else if id == 143 { root.show-books(); }
         else if id == 101 { root.save-as(); }
         else if id == 102 { root.ask-to-edit(); }
         else if id == 1 { root.file-dialog(true); }
@@ -3104,13 +3136,153 @@ export component EditorWindow inherits Window {
                             }
                             if root.cloud-open: Rectangle {
                                 x:12px; width:parent.width - 24px;
-                                for tab-name[i] in [root.rtl ? "الأشكال" : "Shapes",root.rtl ? "السحابة" : "Cloud"]: Tool {
-                                    y:10px;x:(root.rtl ? 32px : 0px) + (root.rtl ? 1 - i : i)*132px;width:128px;tab:true;active:(i==0)==root.library-open;
-                                    label:tab-name;clicked => {root.show-library(i==0);}
-                                    if (i==0)==root.library-open: Rectangle {height:2px;y:parent.height - 2px;background:Tokens.accent;}
+                                for tab-name[i] in [root.rtl ? "الأشكال" : "Shapes",root.rtl ? "السحابة" : "Cloud",root.rtl ? "مكتباتي" : "My libraries"]: Tool {
+                                    y:10px;x:(root.rtl ? 32px : 0px) + (root.rtl ? 2 - i : i)*88px;width:86px;tab:true;active:root.books-open ? i==2 : (i==0)==root.library-open && i!=2;
+                                    label:tab-name;clicked => {if i==2 {root.show-books();} else {root.show-library(i==0);}}
+                                    if self.active: Rectangle {height:2px;y:parent.height - 2px;background:Tokens.accent;}
                                 }
                                 IconButton { x:root.rtl ? 0px : parent.width - self.width; y:10px; icon:AppIcons.close; text:root.rtl ? "إغلاق المكتبة" : "Close library"; clicked => {root.close-cloud();} }
-                                if root.library-open: ShapeShelf {
+                                if root.books-open: Rectangle {
+                                    y:50px; height:parent.height - self.y;
+                                    VerticalLayout {
+                                        spacing:5px;
+                                        Text {
+                                            height:28px; text:root.book-name + " (" + (root.book-index + 1) + "/" + root.book-count + ")";
+                                            color:Tokens.ink; overflow:elide; horizontal-alignment:center;
+                                            accessible-role:AccessibleRole.text; accessible-label:self.text; accessible-live-region:AccessibleLiveness.polite;
+                                        }
+                                        FlexboxLayout {
+                                            height:30px; spacing:4px; flex-direction:root.rtl ? row-reverse : row;
+                                            Tool {
+                                                width:146px; label:root.rtl ? "المكتبة السابقة" : "Previous library";
+                                                enabled:root.book-count > 1; clicked => { root.book-action(BookAction.previous); }
+                                            }
+                                            Tool {
+                                                width:146px; label:root.rtl ? "المكتبة التالية" : "Next library";
+                                                enabled:root.book-count > 1; clicked => { root.book-action(BookAction.next); }
+                                            }
+                                        }
+                                        Rectangle {
+                                            height:32px; background:Look.field; border-width:1px; border-radius:5px;
+                                            border-color:name-field.has-focus ? Tokens.focus : Look.field-border;
+                                            name-field := TextField {
+                                                x:8px; width:parent.width - 16px; color:Tokens.ink; vertical-alignment:center;
+                                                text <=> root.book-text; horizontal-alignment:root.rtl ? right : left;
+                                                accessible-label:root.rtl ? "اسم المكتبة أو الشكل" : "Library or shape name";
+                                                changed has-focus => {root.has-cloud-focus=self.has-focus;}
+                                            }
+                                            if name-field.text == "": Text {
+                                                x:8px; width:parent.width - 16px; color:Tokens.ink-body; vertical-alignment:center;
+                                                horizontal-alignment:root.rtl ? right : left; text:name-field.accessible-label;
+                                            }
+                                        }
+                                        FlexboxLayout {
+                                            height:30px; spacing:4px; flex-direction:root.rtl ? row-reverse : row;
+                                            Tool {
+                                                width:96px; label:root.rtl ? "إنشاء" : "Create";
+                                                enabled:root.book-text != ""; clicked => { root.book-action(BookAction.create); }
+                                            }
+                                            Tool {
+                                                width:96px; label:root.rtl ? "تسمية" : "Rename";
+                                                enabled:root.book-index > 0 && root.book-text != ""; clicked => { root.book-action(BookAction.rename); }
+                                            }
+                                            Tool {
+                                                width:96px; label:root.rtl ? "حذف" : "Delete";
+                                                enabled:root.book-index > 0; clicked => { root.book-confirm = true; }
+                                            }
+                                        }
+                                        if root.book-confirm: Tool {
+                                            height:30px; label:root.rtl ? "تأكيد حذف المكتبة" : "Confirm library deletion";
+                                            clicked => {root.book-action(BookAction.delete);}
+                                        }
+                                        FlexboxLayout {
+                                            height:30px; spacing:4px; flex-direction:root.rtl ? row-reverse : row;
+                                            Tool {
+                                                width:146px; label:root.rtl ? "تقديم المكتبة" : "Move earlier";
+                                                enabled:root.book-index > 1; clicked => { root.book-action(BookAction.earlier); }
+                                            }
+                                            Tool {
+                                                width:146px; label:root.rtl ? "تأخير المكتبة" : "Move later";
+                                                enabled:root.book-index > 0 && root.book-index + 1 < root.book-count; clicked => { root.book-action(BookAction.later); }
+                                            }
+                                        }
+                                        FlexboxLayout {
+                                            height:30px; spacing:4px; flex-direction:root.rtl ? row-reverse : row;
+                                            Tool {
+                                                width:146px; label:root.rtl ? "فتح ملف" : "Open file";
+                                                clicked => { root.book-action(BookAction.import-file); }
+                                            }
+                                            Tool {
+                                                width:146px; label:root.rtl ? "حفظ نسخة" : "Save a copy";
+                                                clicked => { root.book-action(BookAction.export-file); }
+                                            }
+                                        }
+                                        FlexboxLayout {
+                                            height:30px; spacing:4px; flex-direction:root.rtl ? row-reverse : row;
+                                            Tool {
+                                                width:296px; label:root.rtl ? "أفلت هنا أو أضف التحديد" : "Drop here or add selection";
+                                                clicked => { root.book-action(BookAction.add); }
+                                            }
+                                        }
+                                        Rectangle {
+                                            height:32px; background:Look.field; border-width:1px; border-radius:5px;
+                                            border-color:saved-search.has-focus ? Tokens.focus : Look.field-border;
+                                            saved-search := TextField {
+                                                x:8px; width:parent.width - 16px; color:Tokens.ink; vertical-alignment:center;
+                                                text <=> root.book-query; horizontal-alignment:root.rtl ? right : left;
+                                                accessible-label:root.rtl ? "البحث في الأشكال المحفوظة" : "Search saved shapes";
+                                                changed has-focus => {root.has-cloud-focus=self.has-focus;}
+                                                init => {self.focus();}
+                                                edited => {root.book-action(BookAction.search);}
+                                                accepted => {if root.book-rows.length > 0 {root.book-action(BookAction.insert);}}
+                                                pressed(e) => {
+                                                    if e.text == Key.DownArrow {root.book-row=max(0,min(root.book-row + 1,root.book-rows.length - 1));return accept;}
+                                                    if e.text == Key.UpArrow {root.book-row=max(0,root.book-row - 1);return accept;}
+                                                    return reject;
+                                                }
+                                            }
+                                            if saved-search.text == "": Text {
+                                                x:8px; width:parent.width - 16px; color:Tokens.ink-body; vertical-alignment:center;
+                                                horizontal-alignment:root.rtl ? right : left; text:saved-search.accessible-label;
+                                            }
+                                        }
+                                        Text {
+                                            height:28px; color:Tokens.ink; horizontal-alignment:center; overflow:elide;
+                                            text:root.book-rows.length == 0 ? (root.rtl ? "لا توجد أشكال" : "No shapes") :
+                                                root.book-rows[root.book-row] + " (" + (root.book-row + 1) + "/" + root.book-rows.length + ")";
+                                            accessible-role:AccessibleRole.text; accessible-label:self.text; accessible-live-region:AccessibleLiveness.polite;
+                                        }
+                                        FlexboxLayout {
+                                            height:30px; spacing:4px; flex-direction:root.rtl ? row-reverse : row;
+                                            Tool {
+                                                width:146px; label:root.rtl ? "الشكل السابق" : "Previous shape";
+                                                enabled:root.book-row > 0; clicked => { root.book-row -= 1; }
+                                            }
+                                            Tool {
+                                                width:146px; label:root.rtl ? "الشكل التالي" : "Next shape";
+                                                enabled:root.book-row + 1 < root.book-rows.length; clicked => { root.book-row += 1; }
+                                            }
+                                        }
+                                        FlexboxLayout {
+                                            height:30px; spacing:4px; flex-direction:root.rtl ? row-reverse : row;
+                                            Tool {
+                                                width:146px; label:root.rtl ? "إدراج" : "Insert";
+                                                enabled:root.book-rows.length > 0; clicked => { root.book-action(BookAction.insert); }
+                                            }
+                                            Tool {
+                                                width:146px; label:root.rtl ? "إزالة الشكل" : "Remove shape";
+                                                enabled:root.book-rows.length > 0; clicked => { root.book-action(BookAction.remove); }
+                                            }
+                                        }
+                                        Text {
+                                            color:Tokens.ink; text:root.book-status; wrap:word-wrap;
+                                            horizontal-alignment:root.rtl ? right : left;
+                                            accessible-role:AccessibleRole.text; accessible-label:self.text; accessible-live-region:AccessibleLiveness.polite;
+                                        }
+                                        Rectangle {vertical-stretch:1;}
+                                    }
+                                }
+                                if root.library-open && !root.books-open: ShapeShelf {
                                     y:50px; height:parent.height - self.y;
                                     query <=> root.shape-query; rows:root.shape-tiles; groups:root.shape-groups; total:root.shape-height;
                                     enabled:!root.update-installing;
@@ -3521,7 +3693,15 @@ export component EditorWindow inherits Window {
                                         if root.view-only {
                                             if self.button == PointerEventButton.left && !self.panned { root.link-prompt = root.link-at(self.px,self.py); }
                                         } else if self.button == PointerEventButton.left {
-                                            root.pointer(Gesture.up,self.px,self.py,e.modifiers.shift);
+                                            let dx = self.absolute-position.x + self.mouse-x - workspace.absolute-position.x;
+                                            let dy = self.absolute-position.y + self.mouse-y - workspace.absolute-position.y;
+                                            let rail-x = root.rtl ? workspace.width - dx : dx;
+                                            if root.books-open && root.rail-shown && rail-x >= 0px && rail-x < root.start-size
+                                                && dy >= 50px && dy < workspace.height && root.dragging-selection() {
+                                                root.drop-selection();
+                                            } else {
+                                                root.pointer(Gesture.up,self.px,self.py,e.modifiers.shift);
+                                            }
                                         } else if self.button == PointerEventButton.right && !self.moved-far {
                                             keys.focus();
                                             self.remember();

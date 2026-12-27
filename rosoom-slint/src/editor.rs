@@ -31,6 +31,7 @@ mod clipboard;
 #[path = "cloud_window.rs"]
 mod cloud_window;
 mod ink;
+mod libraries;
 pub(crate) use cloud_window::kept;
 mod comments;
 mod connect;
@@ -3337,6 +3338,7 @@ fn editor_internal(
     wire_links(&ui, &state);
     let shared_catalog = catalog.clone();
     wire_print(&ui, &state, &installing);
+    libraries::wire(&ui, &state, &installing);
     let carry_catalog = catalog.clone();
     bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
         ensure!(

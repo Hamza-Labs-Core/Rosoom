@@ -1503,7 +1503,7 @@ fn offset_point(place: &crate::edit::Place) -> String {
 }
 /// draw.io stores encodeURIComponent(model) as raw DEFLATE and base64.
 /// Preserve the page wrapper, including imported IDs and extension attributes.
-fn compress_page(page: &mut String) -> Result<()> {
+pub(crate) fn compress_page(page: &mut String) -> Result<()> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use flate2::{Compression, write::DeflateEncoder};
     use std::io::Write;
