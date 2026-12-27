@@ -38,6 +38,7 @@ mod connect;
 #[path = "dark.rs"]
 mod dark;
 mod data;
+mod export;
 mod find;
 mod fonts;
 mod guides;
@@ -645,7 +646,9 @@ fn png_path(path: &str) -> String {
         return path.to_owned();
     }
     let folder = path.ends_with(['/', '\\']);
-    let known = !folder && OPEN_TYPES.contains(&extension.as_str());
+    let known = !folder
+        && (OPEN_TYPES.contains(&extension.as_str())
+            || matches!(extension.as_str(), "jpg" | "jpeg" | "webp"));
     let name = if known {
         &path[..path.len() - extension.len() - 1]
     } else {
@@ -2234,38 +2237,20 @@ impl Editor {
             bail!("refusing to write inside managed installation directory");
         }
         let extension = output_extension(path);
-        let options = cloud_window::options(ui.get_picture_background());
         let bytes = match extension.as_str() {
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
-            "svg" | "png" if export => {
-                let copy = self.output_copy(ui);
-                let session = copy.as_ref().unwrap_or(&self.session);
-                let shown = session.shown_page(self.page);
-                let p = shown.lower()?;
-                let region = rosoom_render::ink_bounds(&p, &rosoom_render::LocalText)
-                    .map(|r| {
-                        rosoom_core::Box2::new(
-                            r.left().floor(),
-                            r.top().floor(),
-                            (r.right().ceil() - r.left().floor()).max(1.),
-                            (r.bottom().ceil() - r.top().floor()).max(1.),
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        rosoom_core::Box2::new(0., 0., p.width.ceil(), p.height.ceil())
-                    });
-                if extension == "svg" {
-                    write::write_svg_region_with_options(session, self.page, region, options)?
-                        .into_bytes()
-                } else {
-                    let size = picture_size(ui.get_picture_size(), region);
-                    ensure!(
-                        size.0.max(size.1) <= rosoom_render::LONGEST_SIDE,
-                        PictureTooLarge
-                    );
-                    let text = &rosoom_render::LocalText;
-                    rosoom_render::picture_png(&shown, options, region, size, text)?
-                }
+            "svg" | "png" | "jpg" | "jpeg" | "webp" if export => {
+                self.export_pictures(ui, path, &extension)?;
+                ui.set_dialog_open(false);
+                ui.set_route_status(
+                    if ui.get_rtl() {
+                        "تم تصدير الصور"
+                    } else {
+                        "Pictures exported"
+                    }
+                    .into(),
+                );
+                return Ok(());
             }
             _ => bail!("unsupported extension"),
         };
@@ -3637,6 +3622,14 @@ fn editor_internal(
         let installing_write = installing.clone();
         ui.on_writes_drawio(|path| output_extension(Path::new(path.as_str())) == "drawio");
         ui.on_writes_png(|path| output_extension(Path::new(path.as_str())) == "png");
+        ui.on_picture_path(|path, ext| {
+            Path::new(&png_path(&path))
+                .with_extension(ext.as_str())
+                .to_string_lossy()
+                .as_ref()
+                .into()
+        });
+        ui.on_picture_format(|path| output_extension(Path::new(path.as_str())).into());
         ui.on_png_path(|path| png_path(&path).into());
         ui.on_write_file(move |path, export| {
             if let Some(w) = weak.upgrade() {

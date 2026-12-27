@@ -156,7 +156,7 @@ Under **Layers** in the library pane:
 - **Duplicate layer** copies shapes and connectors together. **Select all on layer** picks the editable contents. Choose another layer and press **Move selection here**.
 - To keep the contents, activate the destination and choose **Merge into active layer** on the source. To discard them, activate the source and choose **Delete layer and contents**. Unlock protected items first. One layer must remain. Undo with <kbd>Ctrl</kbd>+<kbd>Z</kbd>.
 - To protect one shape or connector, select it and choose **Lock**. Select it again and choose **Unlock** in the inspector.
-- Toggle **Export and print** on each layer for PNG, SVG, PDF and printing. The current page starts with visible layers included. Changing the layer list or switching pages resets the choices. Saving keeps the original visibility.
+- Toggle **Export and print** on each layer for PNG, SVG, JPEG, WebP, PDF and printing. The current page starts with visible layers included. Changing the layer list or switching pages resets the choices. Saving keeps the original visibility.
 - Use <kbd>Tab</kbd> to reach the controls and <kbd>Enter</kbd> or <kbd>Space</kbd> to activate them.
 
 ## Pages

@@ -1033,7 +1033,11 @@ impl DiagramSession {
 
     /// Import the supported diagrams.net subset without creating undo checkpoints.
     pub fn from_drawio(bytes: &[u8]) -> Result<Self> {
-        Self::from_drawio_in(bytes, &crate::formats::USUAL)
+        let xml = crate::formats::drawio::embedded(bytes)?;
+        Self::from_drawio_in(
+            xml.as_deref().map_or(bytes, str::as_bytes),
+            &crate::formats::USUAL,
+        )
     }
 
     pub(crate) fn from_drawio_in(bytes: &[u8], room: &crate::formats::Room) -> Result<Self> {

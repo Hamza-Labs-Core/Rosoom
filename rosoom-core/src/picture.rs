@@ -500,6 +500,43 @@ impl DiagramPage {
         ))
     }
 }
+/// Straight RGBA from the renderer. JPEG callers paint opaque paper first.
+pub fn encode_picture(pixels: &[u8], (w, h): (u32, u32), webp: bool) -> anyhow::Result<Vec<u8>> {
+    use image::{
+        ExtendedColorType, ImageEncoder,
+        codecs::{jpeg::JpegEncoder, webp::WebPEncoder},
+    };
+    anyhow::ensure!(
+        u64::from(w) * u64::from(h) == pixels.len() as u64 / 4 && pixels.len().is_multiple_of(4),
+        "invalid raster"
+    );
+    let mut bytes = Vec::new();
+    if webp {
+        WebPEncoder::new_lossless(&mut bytes).write_image(
+            pixels,
+            w,
+            h,
+            ExtendedColorType::Rgba8,
+        )?;
+    } else {
+        let rgb: Vec<u8> = pixels
+            .chunks_exact(4)
+            .flat_map(|c| [c[0], c[1], c[2]])
+            .collect();
+        JpegEncoder::new_with_quality(&mut bytes, 92).write_image(
+            &rgb,
+            w,
+            h,
+            ExtendedColorType::Rgb8,
+        )?;
+    }
+    Ok(bytes)
+}
+
+pub fn png_metadata(xml: &str) -> String {
+    percent_encoding::utf8_percent_encode(xml, percent_encoding::NON_ALPHANUMERIC).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -727,6 +764,30 @@ mod tests {
                 s.pages()[0]
             );
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod codecs {
+    use super::*;
+    #[test]
+    fn jpeg_and_lossless_webp_decode() -> anyhow::Result<()> {
+        for webp in [false, true] {
+            let pixels = [180, 100, 65, 255].repeat(13 * 7);
+            let bytes = encode_picture(&pixels, (13, 7), webp)?;
+            let decoded = image::load_from_memory(&bytes)?.to_rgba8();
+            assert_eq!(decoded.dimensions(), (13, 7));
+            if webp {
+                assert_eq!(&bytes[12..16], b"VP8L");
+                assert_eq!(decoded.as_raw(), &pixels);
+            } else {
+                assert!(bytes.starts_with(&[255, 216]));
+                assert!(decoded[(0, 0)][0].abs_diff(180) < 5);
+            }
+        }
+        let bytes = encode_picture(&[4, 5, 6, 120], (1, 1), true)?;
+        assert_eq!(image::load_from_memory(&bytes)?.to_rgba8()[(0, 0)][3], 120);
         Ok(())
     }
 }
