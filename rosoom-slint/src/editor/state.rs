@@ -150,7 +150,7 @@ impl Editor {
     }
 
     /// Select these shapes, or these lines if there are no shapes.
-    fn select_these(&mut self, ids: Vec<u64>) {
+    pub(super) fn select_these(&mut self, ids: Vec<u64>) {
         let open: HashSet<_> = self.active().selectable().into_iter().collect();
         let shapes: Vec<u64> = ids.iter().copied().filter(|id| open.contains(id)).collect();
         if shapes.is_empty() {

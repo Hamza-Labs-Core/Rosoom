@@ -652,6 +652,150 @@ fn refused(error: anyhow::Error) -> anyhow::Error {
     error
 }
 
+fn tags(data: &Held) -> &str {
+    data.as_deref()
+        .and_then(|d| d.value("tags"))
+        .unwrap_or_default()
+}
+
+impl DiagramNode {
+    pub fn tags(&self) -> &str {
+        tags(&self.data)
+    }
+}
+impl DiagramEdge {
+    pub fn tags(&self) -> &str {
+        tags(&self.data)
+    }
+}
+impl DiagramPage {
+    pub fn tagged_cells(&self) -> impl Iterator<Item = (u64, &str)> {
+        self.nodes
+            .iter()
+            .map(|n| (n.id, n.tags()))
+            .chain(self.edges.iter().map(|e| (e.id, e.tags())))
+    }
+    pub fn hidden_tags(&self) -> &std::collections::BTreeSet<String> {
+        &self.hidden_tags
+    }
+    pub(super) fn filtered(&self, tags: &str) -> bool {
+        !self.hidden_tags.is_empty()
+            && tags
+                .split_whitespace()
+                .any(|t| self.hidden_tags.contains(t))
+    }
+}
+
+impl DiagramSession {
+    /// Keep a tag selection in undo order without marking the drawing modified.
+    pub fn record_tag_selection(&mut self, page: usize, before: Vec<u64>, after: Vec<u64>) {
+        if before == after || page >= self.pages.len() {
+            return;
+        }
+        let revision = self.revision;
+        self.record(
+            64 + 8 * (before.len() + after.len()),
+            Some(Change::TagSelection(page, before, after)),
+        );
+        self.revision = revision;
+    }
+
+    pub fn pending_tag_selection(&self, redo: bool) -> Option<(usize, Vec<u64>)> {
+        let history = if redo {
+            &self.redo_stack
+        } else {
+            &self.undo_stack
+        };
+        match &history.back()?.change {
+            Change::TagSelection(page, before, after) => {
+                Some((*page, if redo { after.clone() } else { before.clone() }))
+            }
+            _ => None,
+        }
+    }
+
+    /// Visibility is a view filter. Never rewrite a cell's own visible flag.
+    pub fn filter_tag(&mut self, page: usize, tag: &str, hide: bool) -> Result<()> {
+        let p = self.pages.get(page).context("page")?;
+        ensure!(
+            tag.split_whitespace().eq([tag]) && tag.len() <= MAX_VALUE_BYTES,
+            "invalid tag"
+        );
+        if p.hidden_tags.contains(tag) == hide {
+            return Ok(());
+        }
+        ensure!(
+            !hide
+                || p.tagged_cells()
+                    .any(|(_, s)| s.split_whitespace().any(|t| t == tag)),
+            "unknown tag"
+        );
+        self.record(tag.len() + 64, Some(Change::TagFilter(page, tag.into())));
+        let tags = &mut self.pages[page].hidden_tags;
+        if hide {
+            tags.insert(tag.to_owned());
+        } else {
+            tags.remove(tag);
+        }
+        Ok(())
+    }
+
+    /// One history entry even for a selection with different existing tags.
+    pub fn assign_tag(&mut self, page: usize, ids: &[u64], tag: &str, add: bool) -> Result<bool> {
+        ensure!(
+            tag.split_whitespace().eq([tag]) && tag.len() <= MAX_VALUE_BYTES,
+            "invalid tag"
+        );
+        let p = self.pages.get(page).context("page")?;
+        let mut swap = DataSwap {
+            page,
+            ..Default::default()
+        };
+        let mut seen = HashSet::new();
+        let mut bytes = 0;
+        for &id in ids {
+            if !seen.insert(id) {
+                continue;
+            }
+            let old = p.data(id).context("cell")?;
+            let current = tags(old);
+            if current.split_whitespace().any(|t| t == tag) == add {
+                continue;
+            }
+            let mut new = old.as_deref().cloned().unwrap_or_default();
+            let value = if add {
+                format!("{current} {tag}").trim().to_owned()
+            } else {
+                current
+                    .split_whitespace()
+                    .filter(|&t| t != tag)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            if value.is_empty() {
+                new.entries.retain(|(k, _)| k != "tags");
+            } else if let Some((_, v)) = new.entries.iter_mut().find(|(k, _)| k == "tags") {
+                *v = value;
+            } else {
+                new.entries.push(("tags".into(), value));
+            }
+            check(
+                &new.entries,
+                old.as_deref().map_or(&[], |d| d.entries.as_slice()),
+                false,
+            )?;
+            bytes += new.bytes();
+            ensure!(bytes <= crate::MAX_DOCUMENT_BYTES, "tag budget");
+            swap.cells.push((id, held(new)));
+        }
+        if swap.cells.is_empty() {
+            return Ok(false);
+        }
+        self.use_data(swap)?;
+        Ok(true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

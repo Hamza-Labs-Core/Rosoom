@@ -151,7 +151,7 @@ impl DiagramPage {
         // Every move asks for this, and on most pages nothing is hidden.
         let (mut nodes, mut folded, mut roots) = (HashSet::new(), HashSet::new(), Vec::new());
         for n in &self.nodes {
-            let own = n.state.hidden;
+            let own = n.state.hidden || self.filtered(n.tags());
             if own || self.layers[n.layer].hidden {
                 nodes.insert(n.id);
             }
@@ -163,6 +163,14 @@ impl DiagramPage {
             }
         }
         nodes.extend(self.below(roots));
+        if !self.hidden_tags.is_empty() {
+            nodes.extend(
+                self.edges
+                    .iter()
+                    .filter(|e| self.filtered(e.tags()))
+                    .map(|e| e.id),
+            );
+        }
         let mut folded_in = HashMap::new();
         if !folded.is_empty() {
             let index: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n)).collect();
@@ -176,7 +184,11 @@ impl DiagramPage {
                         }
                         break;
                     }
-                    if n.state.hidden || n.frame == Some(true) || self.layers[n.layer].hidden {
+                    if n.state.hidden
+                        || self.filtered(n.tags())
+                        || n.frame == Some(true)
+                        || self.layers[n.layer].hidden
+                    {
                         break;
                     }
                     next = n.group_id.and_then(|id| index.get(&id));
@@ -192,7 +204,7 @@ impl DiagramPage {
 
     /// Whether `hidden` has this shape, without looking at all the others.
     pub fn is_hidden(&self, node: &DiagramNode) -> bool {
-        if node.state.hidden || self.layers[node.layer].hidden {
+        if node.state.hidden || self.filtered(node.tags()) || self.layers[node.layer].hidden {
             return true;
         }
         let mut next = node.group_id;
@@ -200,7 +212,11 @@ impl DiagramPage {
             let Some(around) = next.and_then(|id| self.nodes.iter().find(|n| n.id == id)) else {
                 return false;
             };
-            if around.state.hidden || around.state.folded() || around.frame == Some(true) {
+            if around.state.hidden
+                || self.filtered(around.tags())
+                || around.state.folded()
+                || around.frame == Some(true)
+            {
                 return true;
             }
             next = around.group_id;
@@ -460,6 +476,56 @@ impl DiagramPage {
         signs
     }
 
+    /// Follow hidden sibling vertices only. A separately folded child keeps
+    /// its own branch closed, just as it does in a native map.
+    fn open_branch(&self, root: &DiagramNode) -> Option<Self> {
+        let siblings: HashMap<_, _> = self
+            .nodes
+            .iter()
+            .filter(|n| n.layer == root.layer && n.group_id == root.group_id && n.state.hidden)
+            .map(|n| (n.id, n))
+            .collect();
+        let mut children = HashMap::<_, Vec<_>>::new();
+        for e in &self.edges {
+            if let (Some((from, _)), Some((to, _))) = (e.from_node, e.to_node)
+                && let Some(child) = siblings.get(&to)
+            {
+                children.entry(from).or_default().push((*child, e.id));
+            }
+        }
+        let mut pending = vec![root.id];
+        let mut show = HashSet::new();
+        let mut links = HashSet::new();
+        while let Some(id) = pending.pop() {
+            if let Some(branch) = children.get(&id) {
+                for (child, edge) in branch {
+                    links.insert(*edge);
+                    if show.insert(child.id) && !child.state.folded() {
+                        pending.push(child.id);
+                    }
+                }
+            }
+        }
+        if show.is_empty() {
+            return None;
+        }
+        let mut page = self.clone();
+        for n in &mut page.nodes {
+            if n.id == root.id {
+                n.state.fold = None;
+            }
+            if show.contains(&n.id) {
+                n.state.hidden = false;
+            }
+        }
+        for e in &mut page.edges {
+            if links.contains(&e.id) {
+                e.state.hidden = false;
+            }
+        }
+        Some(page)
+    }
+
     /// Is this shape folded? None if it can't be.
     pub fn folding(&self, id: u64) -> Option<bool> {
         let n = self.nodes.iter().find(|n| n.id == id && !n.locked)?;
@@ -607,6 +673,15 @@ impl DiagramSession {
             self.mind(page, id, Mind::FoldBranch, port == Port::West)?;
             return Ok(());
         }
+        // Imported maps may hide just the vertices, leaving their edges visible.
+        if !fold
+            && n.state.fold.is_some_and(|f| f.other.is_none())
+            && let Some(opened) = p.open_branch(n)
+        {
+            self.checkpoint();
+            self.pages[page] = opened;
+            return Ok(());
+        }
         let old = n.bounds;
         let (w, h) = match n.state.fold.and_then(|f| f.other) {
             Some(size) => size,
@@ -614,7 +689,14 @@ impl DiagramSession {
             // The file does not say how big it was.
             None => p.opened_size(id),
         };
-        let b = Box2::new(old.x, old.y, w, h);
+        let mut b = Box2::new(old.x, old.y, w, h);
+        if n.rotation_deg != 0. {
+            let corner = |r: Box2| rotate_point((r.x, r.y), r.center(), n.rotation_deg);
+            let (x, y) = corner(old);
+            let (u, v) = corner(b);
+            b.x += x - u;
+            b.y += y - v;
+        }
         validate_box(b)?;
         let mut updated = p.clone();
         if fold {
@@ -636,6 +718,9 @@ impl DiagramSession {
         // Laying out the lanes keeps the order of the shapes.
         updated.nodes[at].state.fold = state.map(|f| Fold { folded: fold, ..f });
         updated.settle(&[id]);
+        if !fold {
+            updated.restore_routes(p);
+        }
         self.checkpoint();
         self.pages[page] = updated;
         Ok(())
@@ -806,6 +891,7 @@ impl DiagramEdge {
     /// shape that is not seen?
     pub(crate) fn hidden(&self, hidden: &Hidden) -> bool {
         if self.state.hidden
+            || hidden.contains(&self.id)
             || self
                 .group_id
                 .is_some_and(|id| hidden.folded.contains(&id) || hidden.contains(&id))

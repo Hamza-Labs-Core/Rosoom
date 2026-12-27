@@ -1104,6 +1104,9 @@ impl edit::DiagramNode {
         let mut g = self.source_style.at(self.kind, self.radius, self.bounds)?;
         let key = key(&self.source_style);
         for (i, sh) in g.layers.iter_mut().enumerate() {
+            if figures::cube_overlay(key, &self.source_style, sh) {
+                continue;
+            }
             match self.fill {
                 Some(c) => sh.recolor(c),
                 None => sh.fill = None,
@@ -1116,7 +1119,7 @@ impl edit::DiagramNode {
                     ..Stroke::default()
                 });
             }
-            figures::dot(key, &self.source_style, sh);
+            figures::dot(key, &self.source_style, i, sh);
             if key.starts_with("mxgraph.bpmn.") {
                 bpmn::ink(&self.source_style, i, sh);
             }
@@ -1125,7 +1128,9 @@ impl edit::DiagramNode {
             return Ok(g);
         }
         for sh in &mut g.layers {
-            crate::effects::paint(sh, &self.source_style, self.bounds);
+            if !figures::cube_overlay(key, &self.source_style, sh) {
+                crate::effects::paint(sh, &self.source_style, self.bounds);
+            }
         }
         g.layers = g
             .layers
@@ -1396,7 +1401,7 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
         }
     }
 
-    let mut g = match figures::draw(k, &get, b)? {
+    let mut g = match figures::draw(k, raw, &get, b)? {
         Some(g) => g,
         None => preset_geometry(preset, b, &adj)?,
     };

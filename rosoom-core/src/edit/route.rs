@@ -250,6 +250,17 @@ struct Exit {
 }
 
 impl Exit {
+    fn constrain(&mut self, barred: u8) {
+        if barred != 0 && self.from.len() > 1 {
+            let allowed = |d: Option<PortDir>| d.is_none_or(|dir| orth::allows(barred, dir));
+            // A malformed constraint must not leave the router with no exits.
+            if self.from.iter().any(|(_, d)| allowed(*d)) {
+                self.from.retain(|(_, d)| allowed(*d));
+                self.slides = false;
+            }
+        }
+    }
+
     fn of(site: Option<&Site>, port: Port, fixing: Fixing, point: Option<Point>) -> Option<Self> {
         let Some(site) = site else {
             return Some(Self {
@@ -1334,14 +1345,6 @@ impl<'a> Scene<'a> {
         rounded && n.corner_radius_in(b) > 6.
     }
 
-    /// Do lines meet this shape only on the left and on the right?
-    fn sideways(&self, id: u64) -> bool {
-        self.index.get(&id).is_some_and(|i| {
-            let style = &self.page.nodes[*i].source_style;
-            style_value(style, "portConstraint") == Some("eastwest")
-        })
-    }
-
     fn walls(&self, edge: &DiagramEdge, ends: [&Exit; 2], labels: bool) -> Vec<Box2> {
         let own = [edge.from_node, edge.to_node].map(|t| t.map(|(id, _)| id));
         let clear = |b: Box2, id: u64| {
@@ -1393,11 +1396,8 @@ impl<'a> Scene<'a> {
         if let (true, Some((id, _)), Some(site)) = (exit.slides, node, site) {
             exit.round = self.round(id, site.b);
         }
-        // A row of a table has others above and below it.
-        if exit.from.len() > 1 && node.is_some_and(|(id, _)| self.sideways(id)) {
-            exit.from
-                .retain(|(_, d)| matches!(d, Some(PortDir::East | PortDir::West)));
-            exit.slides = false;
+        if let Some(site) = site {
+            exit.constrain(edge.barred(i, site));
         }
         Some(exit)
     }
@@ -1405,6 +1405,17 @@ impl<'a> Scene<'a> {
     /// The bends of an automatic connector where its shapes are now. A route
     /// keeps its form until another one is clearly better.
     pub fn bends(&self, edge: &DiagramEdge) -> Vec<Point> {
+        // After an endpoint moves, bends to the hidden child would take
+        // draw.io past the folded title. Let it route to the visible end.
+        // The empty route still carries rosoomRoute=0 for reopening.
+        if [edge.from_node, edge.to_node]
+            .into_iter()
+            .flatten()
+            .any(|(id, _)| self.hidden.in_folded(id))
+            && !edge.hidden(&self.hidden)
+        {
+            return Vec::new();
+        }
         let sites = [edge.from_node, edge.to_node].map(|t| t.and_then(|(id, _)| self.site(id)));
         let exits = [0, 1].map(|i| self.exit(edge, i, sites[i].as_ref()));
         let [Some(from), Some(to)] = &exits else {
@@ -1656,10 +1667,7 @@ impl<'a> Scene<'a> {
             if folded[i] {
                 let step = far[1 - i].max(STUB);
                 *exit = Exit::folded(sites[i].as_ref()?, &toward[i], step);
-                if nodes[i].is_some_and(|id| self.sideways(id)) {
-                    exit.from
-                        .retain(|(_, d)| matches!(d, Some(PortDir::East | PortDir::West)));
-                }
+                exit.constrain(edge.barred(i, sites[i].as_ref()?));
             }
             exit.slides = false;
             exit.far = far[i];
@@ -1931,6 +1939,34 @@ impl DiagramPage {
         }
     }
 
+    /// Recompute automatic bends omitted while the child was folded away.
+    pub(super) fn restore_routes(&mut self, old: &Self) {
+        let pending = |e: &DiagramEdge| e.auto_route && e.waypoints.is_empty();
+        if !self.edges.iter().any(pending) {
+            return;
+        }
+        let before = old.hidden();
+        let still = HashMap::new();
+        let scene = Scene::new(self, &still);
+        let changes: Vec<_> = self
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| pending(e) && !e.hidden(&scene.hidden))
+            .filter(|(_, e)| {
+                [e.from_node, e.to_node]
+                    .into_iter()
+                    .flatten()
+                    .any(|(id, _)| before.in_folded(id) && !scene.hidden.in_folded(id))
+            })
+            .map(|(i, e)| (i, scene.bends(e)))
+            .collect();
+        for (i, bends) in changes {
+            self.edges[i].waypoints = bends;
+            self.edges[i].local_waypoints = None;
+        }
+    }
+
     /// This connector with its automatic route, if it has one.
     pub(crate) fn routed(&self, mut edge: DiagramEdge) -> DiagramEdge {
         if edge.auto_route {
@@ -2136,6 +2172,13 @@ impl DiagramPage {
         edge.entity = false;
         if edge.elbow() {
             let bends = &path[1..path.len() - 1];
+            // Carry the displayed direction into the gap, where the bend
+            // no longer overrides the style. Messages have their own rules.
+            if edge.elbow_vertical.is_some()
+                && let [a, b] = bends
+            {
+                edge.elbow_vertical = Some(a.1 == b.1);
+            }
             edge.waypoints = match bends {
                 // The loop of a message to itself keeps its two heights.
                 [a, b] if edge.sequence && self.is_loop(&edge) => {

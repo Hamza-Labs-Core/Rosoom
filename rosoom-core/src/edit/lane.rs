@@ -243,7 +243,11 @@ impl DiagramPage {
     fn stack_of(&self, pool: u64) -> Vec<u64> {
         let mut found = self.pool_lanes(pool);
         let loose = |n: &&DiagramNode| {
-            n.group_id == Some(pool) && n.source_style.lanes() == Lanes::None && !n.group
+            n.group_id == Some(pool)
+                && n.source_style.lanes() == Lanes::None
+                && !n.group
+                && !n.state.hidden
+                && !n.locked
         };
         let mut loose = self.nodes.iter().filter(loose).peekable();
         let Some(Lanes::Stack { down }) = self.boxed(pool).map(|n| n.source_style.lanes()) else {
@@ -282,6 +286,7 @@ impl DiagramPage {
         let loose = |n: &DiagramNode| {
             n.group_id == Some(pool)
                 && !n.locked
+                && !n.state.hidden
                 && n.source_style.lanes() == Lanes::None
                 && !stack.contains(&n.id)
         };
@@ -572,6 +577,9 @@ impl DiagramPage {
         let mut shifts = HashMap::new();
         for (id, len) in lanes {
             let i = *places.get(id).context("lane")?;
+            if self.nodes[i].locked {
+                continue;
+            }
             let b = self.nodes[i].bounds;
             let (old, size) = along(b, part.down);
             if (old - at).abs() > 0.001 {
@@ -598,6 +606,9 @@ impl DiagramPage {
                 return Ok(());
             }
             let n = &mut page.nodes[*places.get(&id).context("lane")?];
+            if n.locked {
+                return Ok(());
+            }
             let mut b = put(n.bounds, part.down, (along(n.bounds, part.down).0, len));
             let across = if part.down { &mut b.w } else { &mut b.h };
             *across = (*across + wider).max(across.min(1.));

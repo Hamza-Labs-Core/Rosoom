@@ -1122,6 +1122,7 @@ pub(crate) fn build_session(mut builders: Vec<PageBuilder>) -> Result<DiagramSes
         }
 
         let mut page = DiagramPage {
+            hidden_tags: Default::default(),
             origin: Default::default(),
             background: b.background,
             paper: Paper::default(),
