@@ -181,7 +181,7 @@ Join and cut work on straight segments, including pen strokes. Use plain lines w
 
 ## Diagram from text
 
-Press <kbd>Ctrl+K</kbd> (<kbd>Cmd+K</kbd> on Mac), search for **Diagram from text** or **SQL**, then press Enter. Paste a script and choose **Generate** with <kbd>Ctrl+Enter</kbd>. Escape cancels. Try these two tables in either order.
+Press <kbd>Ctrl+K</kbd> (<kbd>Cmd+K</kbd> on Mac), search for **Diagram from text** or **SQL**, then press <kbd>Enter</kbd>. Paste a script and choose **Generate** with <kbd>Ctrl+Enter</kbd>. <kbd>Escape</kbd> cancels. Try these two tables in either order.
 
 - `CREATE TABLE customers (id INT PRIMARY KEY);`
 - `CREATE TABLE orders (id INT PRIMARY KEY, customer_id INT, FOREIGN KEY (customer_id) REFERENCES customers(id));`

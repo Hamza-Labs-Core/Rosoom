@@ -288,8 +288,18 @@ fn import_sample_and_edit_style() {
     i_slint_backend_testing::init_no_event_loop();
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/example.drawio");
     let ui = editor(Some(&file)).unwrap();
-    assert!(ui.get_simplified());
+    // The editor now renders the sample's gradient and dashed connector.
+    assert!(!ui.get_simplified());
     let dir = tempfile::tempdir().unwrap();
+    // A dashed vertex still triggers the import warning.
+    let dashed = dir.path().join("dashed.drawio");
+    let sample = fs::read_to_string(&file).unwrap();
+    fs::write(
+        &dashed,
+        sample.replacen("rounded=1;", "rounded=1;dashed=1;", 1),
+    )
+    .unwrap();
+    assert!(editor(Some(&dashed)).unwrap().get_simplified());
     let copy = dir.path().join("رسم.drawio");
     fs::copy(&file, &copy).unwrap();
     let imported = editor(Some(&copy)).unwrap();
@@ -305,7 +315,11 @@ fn import_sample_and_edit_style() {
     assert_eq!(ui.get_pages().row_count(), 2);
     assert_eq!((ui.get_nodes(), ui.get_edges()), (8, 5));
     assert!(!ui.get_dirty() && !ui.get_can_undo());
+    click(&ui, 750., 210., false);
+    assert_eq!(ui.get_selection().label.as_str(), "استلام الطلب");
+    assert!(ui.get_selection().gradient);
     click(&ui, 510., 200., false);
+    assert!(!ui.get_selection().gradient);
     assert_eq!(ui.get_selection().label.as_str(), "مراجعة الملف");
     let ink = slint::Color::from_rgb_u8(38, 134, 235);
     ui.invoke_paint(Field::Fill, ink);

@@ -2269,6 +2269,54 @@ fn selection_menu_exposes_named_actions_in_both_languages() {
 }
 
 #[test]
+fn quick_styles_keep_connector_controls_in_both_languages() {
+    use i_slint_backend_testing::ElementHandle;
+    for rtl in [false, true] {
+        let h = Hand::joined(Command::RouteAngled);
+        h.0.window().set_size(LogicalSize::new(1360., 2600.));
+        h.0.set_rtl(rtl);
+        let control = |en: &str, ar: &str| {
+            ElementHandle::find_by_accessible_label(&h.0, if rtl { ar } else { en })
+                .find(|e| {
+                    e.size().width > 0.
+                        && e.accessible_role()
+                            != Some(i_slint_backend_testing::AccessibleRole::None)
+                })
+                .unwrap_or_else(|| panic!("missing {en}"))
+        };
+        control("Line type", "نوع الخط");
+        control("Line pattern", "نمط الخط");
+        control("Pencil", "قلم").invoke_accessible_default_action();
+        assert!(h.0.get_selection().drawn);
+        assert!(
+            h.0.get_visual_notice()
+                .contains(if rtl { "قلم" } else { "Pencil" })
+        );
+        h.0.invoke_command(Command::Undo);
+        assert!(!h.0.get_selection().drawn);
+        control("Dotted", "منقّط").invoke_accessible_default_action();
+        assert_eq!(h.0.get_selection().dash, 2);
+    }
+}
+
+#[test]
+fn enter_applies_one_gallery_preset_in_one_undo_step() {
+    let h = Hand::with_two();
+    h.click(220., 290.);
+    h.down(Key::Control);
+    h.key("k");
+    h.up(Key::Control);
+    h.keys("Quick styles");
+    h.key(Key::Return);
+    h.key(Key::Return);
+    let selected = h.0.get_selection();
+    assert!(selected.gradient && selected.shaded && selected.glossy);
+    h.0.invoke_command(Command::Undo);
+    let selected = h.0.get_selection();
+    assert!(!selected.gradient && !selected.shaded && !selected.glossy);
+}
+
+#[test]
 fn connector_controls_have_translated_names_and_edit_the_selected_line() {
     use i_slint_backend_testing::ElementHandle;
     let h = Hand::joined(Command::RouteStraight);

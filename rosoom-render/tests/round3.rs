@@ -459,3 +459,51 @@ fn long_word() {
         .unwrap();
     assert!(outlines.len() >= 6, "{} paths", outlines.len())
 }
+
+#[test]
+fn gradients_and_sketch_are_visible_in_both_views() {
+    let draw = |style: &str, editor: bool| {
+        let xml = format!(
+            r##"<mxGraphModel pageWidth="100" pageHeight="100"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="s" vertex="1" parent="1" style="fillColor=#FF0000;gradientColor=#0000FF;{style}"><mxGeometry x="10" y="10" width="80" height="80" as="geometry"/></mxCell></root></mxGraphModel>"##
+        );
+        let p = if editor {
+            edit::DiagramSession::from_drawio(xml.as_bytes())
+                .unwrap()
+                .to_document()
+                .unwrap()
+                .pages
+                .remove(0)
+        } else {
+            page(&xml)
+        };
+        render(&p, 100, 100, &LocalText).unwrap()
+    };
+    for editor in [false, true] {
+        for (direction, x, y) in [
+            ("south", 50, 25),
+            ("north", 50, 75),
+            ("east", 25, 50),
+            ("west", 75, 50),
+        ] {
+            let pix = draw(&format!("gradientDirection={direction};"), editor);
+            let start = pix.pixel(x, y).unwrap();
+            let end = pix.pixel(100 - x, 100 - y).unwrap();
+            assert!(
+                start.red() > start.blue() && end.blue() > end.red(),
+                "{direction}"
+            );
+        }
+        let plain = draw("", editor);
+        for style in [
+            "glass=1;",
+            "shadow=1;",
+            "dashed=1;dashPattern=1 3;",
+            "sketch=1;jiggle=3;",
+            "sketch=1;fillStyle=hachure;",
+        ] {
+            let pix = draw(style, editor);
+            assert!(pix.data() != plain.data(), "{style}");
+            assert!(pix.data() == draw(style, editor).data());
+        }
+    }
+}
