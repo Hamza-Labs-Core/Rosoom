@@ -13,6 +13,28 @@ impl Editor {
         }
     }
 
+    pub(super) fn empty_inner_pool(&self, id: u64) -> bool {
+        self.active()
+            .pool_part(id)
+            .is_some_and(|p| p.lane.is_some())
+            && self.active().lane_target(id).is_some_and(|p| p.pool == id)
+    }
+
+    /// Follow Undo and Redo between an emptied pool and its first lanes.
+    pub(super) fn restore_lane_selection(&mut self, id: u64, parent: u64, was_empty: bool) {
+        if was_empty {
+            // Paste selects the last inserted lane in file order.
+            if let Some(lane) = self.active().nodes.iter().rev().find(|n| {
+                n.group_id == Some(id)
+                    && self.active().pool_part(n.id).is_some_and(|p| p.pool == id)
+            }) {
+                self.cursor.nodes[0] = lane.id;
+            }
+        } else if self.shape(id).is_none() && self.empty_inner_pool(parent) {
+            self.cursor.nodes[0] = parent;
+        }
+    }
+
     /// What a press on a pool or a lane selects, and what a click without a
     /// drag goes on to: first the pool, then the lane, and in a pool in a pool
     /// one more step each time.
@@ -139,6 +161,11 @@ impl Editor {
             return Ok(false);
         };
         let page = self.page;
+        let part = if cmd == Command::RowAdd {
+            self.active().lane_target(id).context("pool")?
+        } else {
+            part
+        };
         let lanes = self.active().pool_lanes(part.pool);
         match cmd {
             Command::RowAdd => {

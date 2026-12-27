@@ -307,4 +307,21 @@ fn the_lanes_of_a_pool_in_a_pool_are_selected_and_changed() {
     assert_eq!(inner.bounds.h, 320.);
     hand.key(Key::Escape);
     assert_eq!(hand.said(), "Lane 1 of 2 «inner»");
+
+    hand.key(Key::Return);
+    for _ in 0..3 {
+        hand.button("Remove lane");
+    }
+    assert_eq!(hand.said(), "Lane 1 of 2 «inner»");
+    hand.button("Add lane");
+    assert_eq!(hand.said(), "Lane 1 of 1 «Lane 1»");
+    assert_eq!(names(&hand.page()), ["inner", "c"]);
+    hand.0.invoke_command(Command::Undo);
+    assert_eq!(hand.said(), "Lane 1 of 2 «inner»");
+    hand.0.invoke_command(Command::Redo);
+    assert_eq!(hand.said(), "Lane 1 of 1 «Lane 1»");
+    hand.0.invoke_command(Command::Undo);
+    hand.key(Key::Escape);
+    hand.button("Add lane");
+    assert_eq!(names(&hand.page()), ["inner", "c", "Lane 3"]);
 }
