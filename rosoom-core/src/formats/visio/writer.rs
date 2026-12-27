@@ -237,8 +237,11 @@ impl Notes {
 impl DiagramSession {
     pub fn write_vsdx(&self, original: Option<&[u8]>) -> Result<Vec<u8>> {
         let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
-        let mut types = String::from(
-            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Default Extension="webp" ContentType="image/webp"/><Default Extension="bmp" ContentType="image/bmp"/><Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/><Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>"#,
+        let main_type = original
+            .and_then(original_visio_main_content_type)
+            .unwrap_or("application/vnd.ms-visio.drawing.main+xml");
+        let mut types = format!(
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Default Extension="webp" ContentType="image/webp"/><Default Extension="bmp" ContentType="image/bmp"/><Override PartName="/visio/document.xml" ContentType="{main_type}"/><Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>"#,
         );
         let mut root = START.to_owned();
         rel(
@@ -586,12 +589,44 @@ impl DiagramSession {
             let package = Package::open(bytes)?;
             let mut room = crate::MAX_DOCUMENT_BYTES;
             let mut rid = 3;
-            for name in package.names().filter(|name| passive(name)) {
+            let mut has_bin_default = false;
+            for name in package
+                .names()
+                .filter(|name| passive(name) || crate::policy::is_visio_vba_part(name))
+            {
                 let bytes = package
                     .read(name, room)
                     .map_err(|_| anyhow::anyhow!("Visio part limit"))?;
                 room = room.checked_sub(bytes.len()).context("Visio part limit")?;
-                if let Some(target) = name.strip_prefix("visio/") {
+                let lower = name.to_ascii_lowercase();
+                if lower == "visio/vbaproject.bin" {
+                    if !has_bin_default {
+                        types.push_str(
+                            r#"<Default Extension="bin" ContentType="application/vnd.ms-office.vbaProject"/>"#,
+                        );
+                        has_bin_default = true;
+                    }
+                    let target = &name["visio/".len()..];
+                    rel(
+                        &mut doc,
+                        rid,
+                        "http://schemas.microsoft.com/office/2006/relationships/vbaProject",
+                        target,
+                    );
+                    rid += 1;
+                } else if lower == "visio/vbaprojectsignature.bin" {
+                    write!(
+                        types,
+                        r#"<Override PartName="/{name}" ContentType="application/vnd.ms-office.vbaProjectSignature"/>"#
+                    )?;
+                } else if lower == "visio/vbadata.xml" {
+                    write!(
+                        types,
+                        r#"<Override PartName="/{name}" ContentType="application/vnd.ms-office.vbaData+xml"/>"#
+                    )?;
+                } else if passive(name)
+                    && let Some(target) = name.strip_prefix("visio/")
+                {
                     write!(
                         types,
                         r#"<Override PartName="/{name}" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"#
@@ -638,6 +673,45 @@ fn passive(name: &str) -> bool {
     })
 }
 
+fn original_visio_main_content_type(bytes: &[u8]) -> Option<&'static str> {
+    let pkg = Package::open(bytes).ok()?;
+    let has_vba = pkg.names().any(crate::policy::is_visio_vba_part);
+    if let Ok(raw) = pkg.read("[Content_Types].xml", 512 * 1024)
+        && let Ok(xml) = std::str::from_utf8(&raw)
+        && let Ok(doc) = roxmltree::Document::parse(xml)
+    {
+        for node in doc
+            .descendants()
+            .filter(|n| n.is_element() && n.tag_name().name() == "Override")
+        {
+            if node.attribute("PartName") == Some("/visio/document.xml")
+                && let Some(ct) = node.attribute("ContentType")
+            {
+                return Some(match ct {
+                    "application/vnd.ms-visio.drawing.macroEnabled.main+xml" => {
+                        "application/vnd.ms-visio.drawing.macroEnabled.main+xml"
+                    }
+                    "application/vnd.ms-visio.stencil.macroEnabled.main+xml" => {
+                        "application/vnd.ms-visio.stencil.macroEnabled.main+xml"
+                    }
+                    "application/vnd.ms-visio.template.macroEnabled.main+xml" => {
+                        "application/vnd.ms-visio.template.macroEnabled.main+xml"
+                    }
+                    "application/vnd.ms-visio.stencil.main+xml" => {
+                        "application/vnd.ms-visio.stencil.main+xml"
+                    }
+                    "application/vnd.ms-visio.template.main+xml" => {
+                        "application/vnd.ms-visio.template.main+xml"
+                    }
+                    _ if has_vba => "application/vnd.ms-visio.drawing.macroEnabled.main+xml",
+                    _ => "application/vnd.ms-visio.drawing.main+xml",
+                });
+            }
+        }
+    }
+    has_vba.then_some("application/vnd.ms-visio.drawing.macroEnabled.main+xml")
+}
+
 impl DiagramSession {
     /// Count source constructs before replacing their evaluated appearance.
     pub fn visio_losses(&self, original: Option<&[u8]>, unshown: usize, rtl: bool) -> String {
@@ -647,7 +721,9 @@ impl DiagramSession {
             && let Ok(pkg) = Package::open(bytes)
         {
             let mut room = crate::MAX_DOCUMENT_BYTES;
-            for name in pkg.names().filter(|s| s.ends_with(".xml") && !passive(s)) {
+            for name in pkg.names().filter(|s| {
+                s.ends_with(".xml") && !passive(s) && !crate::policy::is_visio_vba_part(s)
+            }) {
                 let Ok(xml) = pkg.read(name, room) else {
                     counts[1] += 1;
                     continue;
