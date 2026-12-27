@@ -609,17 +609,17 @@ export component TitleBar inherits Rectangle {
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
-                    for item[i] in root.results: Rectangle {
+                    for search-result[i] in root.results: Rectangle {
                         y: i * 32px;
                         width: list.width;
                         height: 32px;
                         border-radius: 6px;
                         background: i == root.chosen ? Tokens.control : row-area.has-hover ? Tokens.surface : transparent;
                         accessible-role: button;
-                        accessible-label: (Tokens.rtl ? item.ar : item.en) + (item.keys == "" ? "" : " (" + item.keys + ")");
-                        accessible-action-default => { root.run(item.id); }
+                        accessible-label: (Tokens.rtl ? search-result.ar : search-result.en) + (search-result.keys == "" ? "" : " (" + search-result.keys + ")");
+                        accessible-action-default => { root.run(search-result.id); }
                         row-area := TouchArea {
-                            clicked => { root.run(item.id); }
+                            clicked => { root.run(search-result.id); }
                         }
                         Row {
                             x: 10px;
@@ -627,15 +627,15 @@ export component TitleBar inherits Rectangle {
                             gap: 8px;
                             pack: space-between;
                             Text {
-                                width: parent.width - (item.keys == "" ? 0px : 60px);
-                                text: Tokens.rtl ? item.ar : item.en;
+                                width: parent.width - (search-result.keys == "" ? 0px : 60px);
+                                text: Tokens.rtl ? search-result.ar : search-result.en;
                                 color: i == root.chosen ? Tokens.ink : Tokens.ink-secondary;
                                 font-size: 12.5px;
                                 vertical-alignment: center;
                                 overflow: elide;
                                 horizontal-alignment: Tokens.rtl ? right : left;
                             }
-                            if item.keys != "": Chip { text: item.keys; }
+                            if search-result.keys != "": Chip { text: search-result.keys; }
                         }
                     }
                 }

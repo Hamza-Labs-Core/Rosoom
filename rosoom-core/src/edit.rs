@@ -2694,11 +2694,11 @@ impl DiagramSession {
         ensure!(present == ids.len(), "missing or locked node");
         self.checkpoint();
         let page = &mut self.pages[page_idx];
-        Self::remove_cells(page, &ids);
+        Self::remove_page_nodes(page, &ids);
         Ok(())
     }
 
-    fn remove_cells(page: &mut DiagramPage, ids: &HashSet<u64>) {
+    fn remove_page_nodes(page: &mut DiagramPage, ids: &HashSet<u64>) {
         // A line can be in a lane that none of its shapes is in anymore.
         let elsewhere: HashSet<_> = page
             .edges

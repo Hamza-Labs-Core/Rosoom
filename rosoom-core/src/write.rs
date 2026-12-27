@@ -988,7 +988,13 @@ fn page_xml(
     plain_recovery: bool,
 ) -> Result<String> {
     let mut out = String::new();
-    out.push_str(&format!("  <diagram id=\"page-{}\" name=\"", p_idx + 1));
+    out.push_str("  <diagram id=\"");
+    if let Some(id) = &page.origin.1 {
+        escape_xml_attr(id, &mut out);
+    } else {
+        out.push_str(&format!("page-{}", p_idx + 1));
+    }
+    out.push_str("\" name=\"");
     escape_xml_attr(&page.name, &mut out);
     out.push_str("\">\n    <mxGraphModel page=\"1\" pageScale=\"1\"");
     optional_attr("background", page.background.as_deref(), &mut out);

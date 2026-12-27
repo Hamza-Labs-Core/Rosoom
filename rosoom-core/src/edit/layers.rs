@@ -120,7 +120,7 @@ impl DiagramSession {
                 .map(|n| n.id)
                 .collect();
             p.edges.retain(|e| e.layer != index);
-            Self::remove_cells(p, &ids);
+            Self::remove_page_nodes(p, &ids);
         }
         p.layers.remove(index);
         p.remap_layers(|i| {

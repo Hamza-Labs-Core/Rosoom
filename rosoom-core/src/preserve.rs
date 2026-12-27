@@ -13,7 +13,7 @@ use std::{
 };
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Origin(Option<Arc<Source>>);
+pub(crate) struct Origin(Option<Arc<Source>>, pub(crate) Option<String>);
 // Provenance is not part of the editable state.
 impl PartialEq for Origin {
     fn eq(&self, _: &Self) -> bool {
@@ -163,7 +163,6 @@ struct Source {
     beside: String,
     namespaces: Arc<str>,
     kin: Option<crate::placeholders::Kin>,
-    links: HashMap<String, String>,
     model: String,
     diagram_id: Option<String>,
     diagram_attrs: String,
@@ -290,7 +289,16 @@ fn update_data(changes: &mut Edits, cell: Node, old: Node, new: Node) {
     let relabelled = label(old) != label(new);
     let around = container(cell);
     let (was, now) = (held(old), held(new));
-    if around == cell && !now.is_empty() {
+    // Older files put these directly on mxCell. When edited, migrate them
+    // to the wrapper so a stale inner attribute cannot shadow the edit.
+    if was != now {
+        for name in ["link", "tooltip"] {
+            if cell.has_attribute(name) {
+                attribute(changes, cell, name, None);
+            }
+        }
+    }
+    if around == cell && !now.is_empty() && was != now {
         let source = cell.document().input_text();
         let mut open = String::from("<object label=\"");
         if relabelled {
@@ -331,7 +339,10 @@ fn update_data(changes: &mut Edits, cell: Node, old: Node, new: Node) {
         return;
     }
     let find = |all: &[(&str, &str)], name: &str| all.iter().any(|(n, _)| *n == name);
-    for (name, _) in was.iter().filter(|(name, _)| !find(&now, name)) {
+    for (name, _) in was
+        .iter()
+        .filter(|(name, _)| around != cell && !find(&now, name))
+    {
         attribute(changes, around, name, None);
     }
     // A new one goes after the one before it, so that the list keeps its order.
@@ -608,16 +619,24 @@ fn append_children(changes: &mut Edits, n: Node, xml: &str) -> Result<()> {
 }
 impl Origin {
     pub(crate) fn diagram_id(&self) -> Option<&str> {
-        self.0.as_ref()?.diagram_id.as_deref()
+        self.1
+            .as_deref()
+            .or_else(|| self.0.as_ref()?.diagram_id.as_deref())
     }
 
     pub(crate) fn kin(&self) -> Option<&crate::placeholders::Kin> {
         self.0.as_ref()?.kin.as_ref()
     }
-    /// The links of its cells, by the names of the cells in the editor.
-    pub(crate) fn links(&self) -> Option<&HashMap<String, String>> {
-        Some(&self.0.as_ref()?.links)
+    pub(crate) fn original_key(&self, id: &str) -> Option<String> {
+        let source = self.0.as_ref()?;
+        let (xml, base) = source.scoped_model();
+        let doc = Document::parse(&xml).ok()?;
+        let cell = doc
+            .descendants()
+            .find(|n| n.has_tag_name("mxCell") && cell_id(*n) == Some(id))?;
+        source.keys.get(&(cell.range().start - base)).cloned()
     }
+
     pub(crate) fn contains_node(&self, id: u64) -> bool {
         self.0
             .as_ref()
@@ -675,39 +694,38 @@ impl Origin {
                 }
             }
         }
-        Ok(Self(Some(Arc::new(Source {
-            preceding,
-            beside,
-            namespaces,
-            kin: crate::placeholders::Kin::capture(model, |cell| {
-                keys.get(&(cell.range().start - model.range().start))
-            }),
-            links: crate::edit::links::capture(model, |cell| {
-                let at = cell.range().start - model.range().start;
-                keys.get(&at).cloned()
-            }),
-            model: raw(model).into(),
-            diagram_id: diagram.and_then(|d| d.attribute("id")).map(str::to_owned),
-            diagram_attrs: attrs,
-            compressed: diagram
-                .filter(|d| {
-                    d.first_element_child().is_none()
-                        && d.text().is_some_and(|s| !s.trim_start().starts_with('<'))
-                })
-                .map(|d| raw(d).to_owned()),
-            before,
-            hides_a_label: model.descendants().any(|n| {
-                n.has_tag_name("mxCell")
-                    && n.attribute("vertex") == Some("1")
-                    && !keys.contains_key(&(n.range().start - model.range().start))
-                    && crate::formats::drawio::is_named_group(n)
-            }),
-            node_ids: keys
-                .values()
-                .filter_map(|k| k.strip_prefix('n')?.parse().ok())
-                .collect(),
-            keys,
-        }))))
+        Ok(Self(
+            Some(Arc::new(Source {
+                preceding,
+                beside,
+                namespaces,
+                kin: crate::placeholders::Kin::capture(model, |cell| {
+                    keys.get(&(cell.range().start - model.range().start))
+                }),
+                model: raw(model).into(),
+                diagram_id: diagram.and_then(|d| d.attribute("id")).map(str::to_owned),
+                diagram_attrs: attrs,
+                compressed: diagram
+                    .filter(|d| {
+                        d.first_element_child().is_none()
+                            && d.text().is_some_and(|s| !s.trim_start().starts_with('<'))
+                    })
+                    .map(|d| raw(d).to_owned()),
+                before,
+                hides_a_label: model.descendants().any(|n| {
+                    n.has_tag_name("mxCell")
+                        && n.attribute("vertex") == Some("1")
+                        && !keys.contains_key(&(n.range().start - model.range().start))
+                        && crate::formats::drawio::is_named_group(n)
+                }),
+                node_ids: keys
+                    .values()
+                    .filter_map(|k| k.strip_prefix('n')?.parse().ok())
+                    .collect(),
+                keys,
+            })),
+            None,
+        ))
     }
 
     pub(crate) fn is_some(&self) -> bool {
@@ -715,6 +733,9 @@ impl Origin {
     }
     /// Preserve the entire original wrapper and payload without recompressing.
     pub(crate) fn unchanged_compressed(&self, generated: &str) -> Option<&str> {
+        if self.1.is_some() {
+            return None;
+        }
         let source = self.0.as_ref()?;
         source
             .compressed
@@ -732,6 +753,11 @@ impl Origin {
         let current = Document::parse(generated)?;
         out.push_str("  <diagram");
         out.push_str(&source.diagram_attrs);
+        if let Some(id) = &self.1 {
+            out.push_str(" id=\"");
+            escape_xml_attr(id, out);
+            out.push('"');
+        }
         out.push_str(" name=\"");
         escape_xml_attr(
             current.root_element().attribute("name").unwrap_or_default(),
