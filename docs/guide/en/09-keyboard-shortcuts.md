@@ -59,6 +59,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 |---|---|
 | <kbd>V</kbd> | Select tool |
 | <kbd>C</kbd> | Connect tool. With two shapes selected, connect them |
+| <kbd>Ctrl+Shift+A</kbd> | Auto layout with layered flow |
 | <kbd>Tab</kbd>, <kbd>Shift+Tab</kbd> | Select the next or the previous shape or line |
 | <kbd>Page Down</kbd>, <kbd>Page Up</kbd> | Choose a part of the selected line |
 | Arrow keys | Move the selection. With <kbd>Shift</kbd>, by a larger step |

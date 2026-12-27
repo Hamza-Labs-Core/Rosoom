@@ -9,6 +9,7 @@ use std::collections::{HashMap, VecDeque};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {
     TopDown,
+    Layered,
     LeftToRight,
     RightToLeft,
     Tree,
@@ -25,6 +26,7 @@ pub enum Layout {
 pub enum Direction {
     #[default]
     Down,
+    Up,
     LeftToRight,
     RightToLeft,
 }
@@ -124,7 +126,7 @@ pub(crate) fn arrange(
         Layout::TopDown => Direction::Down,
         _ => options.direction,
     };
-    let horizontal = direction != Direction::Down;
+    let horizontal = matches!(direction, Direction::LeftToRight | Direction::RightToLeft);
     let rtl = direction == Direction::RightToLeft;
     let spacing = options.spacing;
     let selected: std::collections::HashSet<_> = selection.iter().copied().collect();
@@ -243,6 +245,29 @@ pub(crate) fn arrange(
             }
         }
     }
+    if layout == Layout::Layered {
+        // Order each layer by the barycentre of its parents.
+        // Stable ties preserve document order for disconnected components.
+        let mut predecessors = vec![Vec::new(); n];
+        for (i, children) in next.iter().enumerate() {
+            for &j in children {
+                if depth[i] < depth[j] {
+                    predecessors[j].push(i);
+                }
+            }
+        }
+        let mut positions = vec![0.; n];
+        for row in &mut rows {
+            row.sort_by_cached_key(|&i| {
+                let parents = &predecessors[i];
+                let sum = parents.iter().map(|&j| positions[j]).sum::<f64>();
+                (sum / parents.len().max(1) as f64).to_bits()
+            });
+            for (index, &i) in row.iter().enumerate() {
+                positions[i] = index as f64;
+            }
+        }
+    }
     let mut boxes: Vec<_> = page.nodes.iter().map(|node| node.bounds).collect();
     let cross = |b: Box2| if horizontal { b.h } else { b.w };
     let along = |b: Box2| if horizontal { b.w } else { b.h };
@@ -254,7 +279,7 @@ pub(crate) fn arrange(
     // Very wide ranks and deep chains need more than one strip. Keep
     // breadth-first order and wrap on whole cells so siblings never overlap.
     let finish = |mut positions: Vec<Box2>| {
-        let mut order = rows.iter().flatten().copied();
+        let order = rows.iter().flatten().copied();
         let limit = crate::edit::MAX_COORD - 40.;
         if order.clone().any(|i| {
             let b = positions[i];
@@ -267,7 +292,7 @@ pub(crate) fn arrange(
             let cols = ((count as f32 * (h + gap) / (w + gap)).sqrt().ceil() as usize)
                 .max(count.div_ceil((((limit - 40. + gap) / (h + gap)) as usize).max(1)))
                 .min((((limit - 40. + gap) / (w + gap)) as usize).max(1));
-            for (idx, i) in order.by_ref().enumerate() {
+            for (idx, i) in order.clone().enumerate() {
                 let col = if rtl {
                     cols - 1 - idx % cols
                 } else {
@@ -275,6 +300,16 @@ pub(crate) fn arrange(
                 };
                 positions[i].x = 40. + col as f32 * (w + gap);
                 positions[i].y = 40. + (idx / cols) as f32 * (h + gap);
+            }
+        }
+        if direction == Direction::Up {
+            let bottom = order
+                .clone()
+                .map(|i| positions[i].y + positions[i].h)
+                .fold(0., f32::max);
+            for i in order {
+                let b = &mut positions[i];
+                b.y = 40. + bottom - b.y - b.h;
             }
         }
         restore_children(positions)
@@ -305,8 +340,10 @@ pub(crate) fn arrange(
     let aspect = (page.width / page.height).clamp(0.8, 2.);
     let cols = if horizontal
         && rank_count >= 5
-        && !matches!(layout, Layout::Tree | Layout::Organization)
-    {
+        && !matches!(
+            layout,
+            Layout::Tree | Layout::Organization | Layout::Layered
+        ) {
         ((rank_count as f32 * aspect * cell_h / cell_w)
             .sqrt()
             .round() as usize)
@@ -433,7 +470,7 @@ fn place_graph(
         .fold(0., f32::max)
         + gap;
     let mut centers = vec![(0f32, 0f32); boxes.len()];
-    let down = options.direction == Direction::Down;
+    let down = matches!(options.direction, Direction::Down | Direction::Up);
     match layout {
         Layout::Compact => {
             let cols = (count as f32 * h / w).sqrt().ceil().clamp(1., count as f32) as usize;
@@ -635,6 +672,66 @@ mod tests {
         for b in &boxes[2..] {
             assert!((radius(*b) - radius(boxes[1])).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn directional_layout_is_one_edit_and_preserves_unselected_nodes() -> anyhow::Result<()> {
+        use crate::write::write_drawio;
+        let mut s = DiagramSession::new_blank(960., 640.)?;
+        let a = s.add_node(0, NodeKind::Rectangle, Box2::new(50., 70., 140., 80.), "A")?;
+        let b = s.add_node(
+            0,
+            NodeKind::Rectangle,
+            Box2::new(300., 200., 100., 50.),
+            "B",
+        )?;
+        let outside = Box2::new(700., 500., 80., 60.);
+        s.add_node(0, NodeKind::Rectangle, outside, "C")?;
+        s.insert_edge(0, 0, (a, Port::East), (b, Port::West), (false, true), "")?;
+        let before = write_drawio(&s)?;
+        for layout in [Layout::Tree, Layout::Layered] {
+            for direction in [
+                Direction::Down,
+                Direction::Up,
+                Direction::LeftToRight,
+                Direction::RightToLeft,
+            ] {
+                let options = LayoutOptions {
+                    direction,
+                    ..Default::default()
+                };
+                assert!(s.layout_with_options(0, layout, &[a, b], None, options)?);
+                let nodes = &s.pages()[0].nodes;
+                let (first, second) = (nodes[0].bounds, nodes[1].bounds);
+                assert_eq!(
+                    (first.w, first.h, second.w, second.h),
+                    (140., 80., 100., 50.)
+                );
+                assert_eq!(nodes[2].bounds, outside);
+                assert!(match direction {
+                    Direction::Down => first.y + first.h < second.y,
+                    Direction::Up => second.y + second.h < first.y,
+                    Direction::LeftToRight => first.x + first.w < second.x,
+                    Direction::RightToLeft => second.x + second.w < first.x,
+                });
+                let edge = &s.pages()[0].edges[0];
+                let (from, to) = match direction {
+                    Direction::Down => (Port::South, Port::North),
+                    Direction::Up => (Port::North, Port::South),
+                    Direction::LeftToRight => (Port::East, Port::West),
+                    Direction::RightToLeft => (Port::West, Port::East),
+                };
+                assert_eq!(edge.from_node, Some((a, from)));
+                assert_eq!(edge.to_node, Some((b, to)));
+                let after = write_drawio(&s)?;
+                assert!(s.undo());
+                assert_eq!(write_drawio(&s)?, before);
+                assert!(s.redo());
+                assert_eq!(write_drawio(&s)?, after);
+                assert!(s.undo());
+            }
+        }
+        Ok(())
     }
 
     #[test]
