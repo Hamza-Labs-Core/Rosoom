@@ -34,12 +34,21 @@ impl Hand {
         std::fs::write(&path, xml).unwrap();
         let ui = editor(Some(&path)).unwrap();
         let _ = std::fs::remove_file(&path);
-        ui.set_rtl(rtl);
+        if ui.get_rtl() != rtl {
+            ui.invoke_toggle_language();
+        }
         ui.global::<Tokens>().set_reduced_motion(false);
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360.0, 960.0));
+        ui.invoke_focus_editor();
+        let hand = Self(ui);
         wait(5);
-        Self(ui)
+        hand.draw();
+        hand
+    }
+
+    fn draw(&self) {
+        let _ = ElementHandle::find_by_accessible_label(&self.0, "__layout__").count();
     }
 
     fn send(&self, event: WindowEvent) {
@@ -56,6 +65,8 @@ impl Hand {
         for m in mods.iter().rev() {
             self.send(WindowEvent::KeyReleased { text: (*m).into() });
         }
+        wait(5);
+        self.draw();
         wait(5);
     }
 
@@ -77,17 +88,30 @@ impl Hand {
             .unwrap_or_else(|| panic!("missing accessible button {label:?}"));
         btn.invoke_accessible_default_action();
         wait(5);
+        self.draw();
+        wait(5);
     }
 
     fn frame_bytes(&self) -> Vec<u8> {
-        let img = self.0.get_frame();
-        img.to_rgba8_premultiplied().unwrap().as_bytes().to_vec()
+        self.0
+            .get_tiles()
+            .iter()
+            .flat_map(|t| t.art.to_rgba8_premultiplied().unwrap().as_bytes().to_vec())
+            .collect()
     }
 
     fn export_to(&self, ext: &str) -> Vec<u8> {
         let path = temp_path("export", ext);
         self.0
             .invoke_write_file(path.to_str().unwrap().into(), true);
+        if !self.0.get_save_warning().is_empty() {
+            let confirm = if self.0.get_rtl() {
+                "الاستبدال على أي حال"
+            } else {
+                "Replace anyway"
+            };
+            self.press_button(confirm);
+        }
         let bytes = std::fs::read(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         bytes
@@ -115,7 +139,9 @@ fn flow_animation_and_step_playback_respect_rtl_and_reduced_motion() {
 
     // When reduced-motion is false, timer ticks advance the connector dash phase on screen.
     let before_anim = hand.frame_bytes();
-    wait(180);
+    for _ in 0..3 {
+        wait(70);
+    }
     let after_anim = hand.frame_bytes();
     assert_ne!(
         before_anim, after_anim,
@@ -390,10 +416,12 @@ fn rule_checker_keyboard_navigation_bilingual_labels_and_persistent_ignores() {
 <mxCell id="orphan" value="" style="rounded=0;html=0;" vertex="1" parent="1"><mxGeometry x="80" y="40" width="120" height="60" as="geometry"/></mxCell>
 <mxCell id="gw" value="Approved?" style="rhombus;html=0;" vertex="1" parent="1"><mxGeometry x="260" y="165" width="100" height="80" as="geometry"/></mxCell>
 <mxCell id="end1" value="End" style="shape=mxgraph.bpmn.event;perimeter=ellipsePerimeter;symbol=general;outline=end;html=0;" vertex="1" parent="1"><mxGeometry x="500" y="180" width="50" height="50" as="geometry"/></mxCell>
+<mxCell id="after1" value="Extra" style="rounded=0;html=0;" vertex="1" parent="1"><mxGeometry x="620" y="175" width="110" height="60" as="geometry"/></mxCell>
 <mxCell id="e_bad_start" value="" style="html=0;" edge="1" parent="1" source="orphan" target="start1"><mxGeometry relative="1" as="geometry"/></mxCell>
 <mxCell id="e_start_gw" value="" style="html=0;" edge="1" parent="1" source="start1" target="gw"><mxGeometry relative="1" as="geometry"/></mxCell>
 <mxCell id="e_gw_end" value="" style="html=0;" edge="1" parent="1" source="gw" target="end1"><mxGeometry relative="1" as="geometry"/></mxCell>
-<mxCell id="e_loose" value="" style="html=0;" edge="1" parent="1" source="end1"><mxGeometry relative="1" as="geometry"><mxPoint x="660" y="205" as="targetPoint"/></mxGeometry></mxCell>
+<mxCell id="e_after" value="" style="html=0;" edge="1" parent="1" source="end1" target="after1"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_loose" value="" style="html=0;" edge="1" parent="1" source="after1"><mxGeometry relative="1" as="geometry"><mxPoint x="790" y="205" as="targetPoint"/></mxGeometry></mxCell>
 </root></mxGraphModel></diagram></mxfile>"##;
 
     let hand = Hand::with_xml(false, invalid_xml);
@@ -423,9 +451,9 @@ fn rule_checker_keyboard_navigation_bilingual_labels_and_persistent_ignores() {
     assert!(codes.contains(&"unlabelled-shape".to_string()));
 
     // Switch language to Arabic while open and verify live bilingual refresh.
-    hand.0.set_rtl(true);
-    hand.0.invoke_look_changed();
+    hand.0.invoke_toggle_language();
     wait(5);
+    hand.draw();
     assert!(hand.0.get_rules_summary().contains("المخالفات المكتشفة:"));
 
     // Navigate with DownArrow and ignore a single finding, then ignore an entire rule.

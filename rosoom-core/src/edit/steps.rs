@@ -163,18 +163,13 @@ fn update_step_entries(entries: &mut Vec<(String, String)>, step: Option<u32>) {
                 entries.push(("step".to_owned(), val));
             }
             let tag = format!("step{n}");
-            if let Some((idx, (_, existing))) = entries
-                .iter_mut()
-                .enumerate()
-                .find(|(_, (k, _))| k == "tags")
-            {
+            if let Some((_, existing)) = entries.iter_mut().find(|(k, _)| k == "tags") {
                 let mut kept: Vec<&str> = existing
                     .split_whitespace()
                     .filter(|tok| !is_step_tag_token(tok))
                     .collect();
                 kept.push(&tag);
                 *existing = kept.join(" ");
-                let _ = idx;
             } else {
                 entries.push(("tags".to_owned(), tag));
             }
@@ -731,11 +726,10 @@ impl DiagramSession {
             return Ok(false);
         }
         let mut trial = self.without_history();
-        for edge in &mut trial.pages[page].edges {
-            if !targets.contains(&edge.id)
-                || edge.locked
-                || !trial.pages[page].layers[edge.layer].editable()
-            {
+        let page_ref = &mut trial.pages[page];
+        let layers = &page_ref.layers;
+        for edge in &mut page_ref.edges {
+            if !targets.contains(&edge.id) || edge.locked || !layers[edge.layer].editable() {
                 continue;
             }
             let mut extra = edge.extra.as_deref().unwrap_or_default().to_owned();

@@ -1427,7 +1427,6 @@ component StepPlaybackBar inherits Rectangle {
     in property <string> status;
     callback act(int, int);
     height: 44px;
-    width: min(680px, parent.width - 24px);
     background: Tokens.popover;
     border-radius: 10px;
     border-width: 1px;
@@ -5767,6 +5766,7 @@ export component EditorWindow inherits Window {
                                 TouchArea { clicked => { root.error = ""; } }
                             }
                             if root.steps-open: StepPlaybackBar {
+                                width: min(680px, max(240px, parent.width - 24px));
                                 x: (parent.width - self.width) / 2;
                                 y: max(8px, parent.height - self.height - 12px);
                                 rtl: root.rtl;

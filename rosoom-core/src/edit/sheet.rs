@@ -16,7 +16,7 @@ use std::{
 
 pub(crate) const GRAPHICS_KEY: &str = "rosoomDataGraphicsV1";
 const MAX_SHEET_BYTES: usize = 8 * 1024 * 1024;
-const MAX_DECOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
+const MAX_DECOMPRESSED_BYTES: u128 = 64 * 1024 * 1024;
 const MAX_ROWS: usize = 4096;
 const MAX_COLS: usize = 64;
 
@@ -985,11 +985,13 @@ impl DiagramSession {
         let mut matched_shapes = 0usize;
         let mut matched_rows: HashSet<usize> = HashSet::new();
 
-        for node in &mut trial.pages[page].nodes {
+        let page_ref = &mut trial.pages[page];
+        let layers = &page_ref.layers;
+        for node in &mut page_ref.nodes {
             if hidden.contains(&node.id)
                 || node.group
                 || node.locked
-                || !trial.pages[page].layers[node.layer].editable()
+                || !layers[node.layer].editable()
                 || steps::is_graphic_ornament(node)
                 || steps::is_legend_node(node)
             {

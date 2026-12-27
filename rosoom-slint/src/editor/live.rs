@@ -182,7 +182,7 @@ pub(super) fn lowered(
         shown = std::borrow::Cow::Owned(shown.at_step(step, rtl));
     }
     if key.6 != 0 && shown.has_flow_animation() {
-        shown = std::borrow::Cow::Owned(shown.with_flow_phase(key.6 as f32 * 60.0));
+        shown = std::borrow::Cow::Owned(shown.with_flow_phase(key.6 as f32 * 60.0).into_owned());
     }
     let Some(look) = key.2 else {
         return lower(&shown);
