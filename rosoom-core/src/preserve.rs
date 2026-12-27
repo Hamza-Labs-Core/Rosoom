@@ -672,8 +672,7 @@ impl Origin {
         keys: HashMap<usize, String>,
     ) -> Result<Self> {
         let mut attrs = String::new();
-        let (mut preceding, mut beside) = (String::new(), String::new());
-        if let Some(page) = diagram {
+        let (preceding, beside) = if let Some(page) = diagram {
             let xml = raw(page);
             let end = opening_end(xml)? - 1;
             let start = xml[..end].find(char::is_whitespace).unwrap_or(end);
@@ -684,16 +683,28 @@ impl Origin {
             } else {
                 attrs.push_str(&xml[start..end]);
             }
-            let mut part = &mut preceding;
-            for child in page.children() {
-                if child == model {
-                    part = &mut beside;
-                } else if !child.is_text() {
-                    part.push_str(raw(child));
-                    part.push('\n');
+            if model.parent() == Some(page) {
+                // Keep the gaps around an inline graph verbatim, including
+                // indentation and extensions. Cell offsets stay model-relative.
+                let base = page.range().start;
+                let close = xml.rfind("</").context("missing diagram end")?;
+                (
+                    xml[end + 1..model.range().start - base].to_owned(),
+                    xml[model.range().end - base..close].to_owned(),
+                )
+            } else {
+                // Encoded graphs come from a separate document. Never copy
+                // their payload text alongside the decoded model.
+                let mut preceding = String::from("\n");
+                for child in page.children().filter(|child| !child.is_text()) {
+                    preceding.push_str(raw(child));
+                    preceding.push('\n');
                 }
+                (preceding, String::from("\n  "))
             }
-        }
+        } else {
+            (String::from("\n"), String::from("\n  "))
+        };
         Ok(Self(
             Some(Arc::new(Source {
                 preceding,
@@ -763,18 +774,15 @@ impl Origin {
             current.root_element().attribute("name").unwrap_or_default(),
             out,
         );
-        out.push_str("\">\n");
+        out.push_str("\">");
         out.push_str(&source.preceding);
         if source.before == generated {
             out.push_str(&source.model);
         } else {
             out.push_str(&source.overlay(&current)?);
         }
-        if !source.beside.is_empty() {
-            out.push('\n');
-        }
         out.push_str(&source.beside);
-        out.push_str("\n  </diagram>\n");
+        out.push_str("</diagram>\n");
         Ok(())
     }
 }
