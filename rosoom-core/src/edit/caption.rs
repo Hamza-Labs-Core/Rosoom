@@ -376,6 +376,18 @@ impl DiagramEdge {
         };
         let tw = text.natural_width().max(tw);
         let (w, h) = ((tw + 12.).max(120.), (th + 8.).max(28.));
+        let (w, h) = if style_value(&self.hang, "whiteSpace") == Some("wrap")
+            && let Some(width) = style_value(&self.hang, "labelWidth")
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|v| (1.0..=100000.).contains(v))
+        {
+            // Shaping caps the line count at the box height. Measure with the
+            // same vertical room as TextBox::fit_lines before anchoring the label.
+            text.bounds = Box2::new(0., 0., width, 100000.);
+            (width, h.max(text.lines_height() + 8.))
+        } else {
+            (w, h)
+        };
         text.bounds = Box2::new(at.0 - w * 0.5, at.1 - h * 0.5, w, h);
         if !self.hang.is_empty() {
             crate::formats::drawio::label_style(&mut text, &self.hang, Some(at));

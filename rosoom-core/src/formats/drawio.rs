@@ -609,7 +609,8 @@ fn hang_style(st: &Style) -> String {
     } else {
         ""
     };
-    if turned(st) || alignment(st) == Default::default() {
+    let wrapped = st.get("whiteSpace") == Some(&"wrap") && st.contains_key("labelWidth");
+    if turned(st) || (alignment(st) == Default::default() && !wrapped) {
         return bare.into();
     }
     let hang: String = [
@@ -624,7 +625,14 @@ fn hang_style(st: &Style) -> String {
     .iter()
     .filter_map(|k| Some(format!("{k}={};", st.get(k)?)))
     .collect();
-    hang + bare
+    if wrapped {
+        format!(
+            "{hang}{bare}whiteSpace=wrap;labelWidth={};",
+            st["labelWidth"]
+        )
+    } else {
+        hang + bare
+    }
 }
 /// The size and ink of a further label of a connector that names none.
 pub(crate) fn label_defaults(source: &str, sleek: bool) -> (f32, Color) {
