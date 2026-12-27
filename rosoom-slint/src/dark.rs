@@ -3164,19 +3164,17 @@ mod tests {
             all.into_iter().flatten().collect::<Vec<_>>()
         };
         for look in looks() {
-            let side = |by: u16| {
-                let [r, g, b, _] = look.panel;
-                let [r, g, b] = [r, g, b].map(|v| (u16::from(v) * by / 255) as u8);
-                Fill::Solid([r, g, b, 255])
-            };
             let white = cube("#FFFFFF");
-            let gray = |v| Fill::Solid([v, v, v, 255]);
-            assert_eq!(shown(&white), [gray(255), gray(242), gray(230)]);
+            let faces = |body| {
+                [
+                    Fill::Solid(body),
+                    Fill::Solid([0, 0, 0, 13]),
+                    Fill::Solid([0, 0, 0, 26]),
+                ]
+            };
+            assert_eq!(shown(&white), faces([255; 4]));
             let dark = viewed(&white, look);
-            assert_eq!(
-                shown(&dark),
-                [Fill::Solid(look.panel), side(242), side(230)]
-            );
+            assert_eq!(shown(&dark), faces(look.panel));
             // One with a colour of its own keeps all of them.
             let red = cube("#C62828");
             assert_eq!(shown(&viewed(&red, look)), shown(&red));
