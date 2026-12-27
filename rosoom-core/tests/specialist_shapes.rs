@@ -306,7 +306,7 @@ fn story_120_floorplan_walls_doors_furniture_scale_and_arabic_digits() {
         .unwrap()
         .id;
     reopened
-        .set_node_bounds(0, dim_id, Box2::new(100., 55., 425., 32.))
+        .resize_node(0, dim_id, Box2::new(100., 55., 425., 32.))
         .unwrap();
     assert_eq!(
         reopened.pages()[0].dimension_text(dim_id).as_deref(),
@@ -373,7 +373,7 @@ fn story_125_electrical_pid_fluid_power_ports_routing_and_junction_dots() {
             "",
         )
         .unwrap();
-    let opamp = doc
+    let _opamp = doc
         .insert_panel_node(
             0,
             0,
@@ -470,7 +470,7 @@ fn story_125_electrical_pid_fluid_power_ports_routing_and_junction_dots() {
     // Lowered page and standalone SVG include the solder dot and round-trip through draw.io XML!
     let xml = write_drawio(&doc).unwrap();
     assert!(xml.contains("points=[[0,0.5,0],[1,0.5,0]]"));
-    let reopened = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let mut reopened = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
     assert_eq!(reopened.pages()[0].nodes[0].connection_points().len(), 2);
     assert_eq!(
         reopened.pages()[0].schematic_junctions(),
@@ -481,21 +481,31 @@ fn story_125_electrical_pid_fluid_power_ports_routing_and_junction_dots() {
     assert_eq!(parse(svg.as_bytes()).unwrap().pages.len(), 1);
 
     // Shift+F7 (`change_shape`) cleanly swaps between ArchiMate, logic gates, and P&ID valves and undoes in one step.
-    assert_eq!(reopened.change_shape(0, &[r1], "elLogicNand").unwrap(), 1);
+    let r1_id = reopened.pages()[0].nodes[0].id;
+    assert_eq!(
+        reopened.change_shape(0, &[r1_id], "elLogicNand").unwrap(),
+        1
+    );
     assert_eq!(
         entry(&reopened.pages()[0].nodes[0].source_style)
             .unwrap()
             .key,
         "elLogicNand"
     );
-    assert_eq!(reopened.change_shape(0, &[r1], "pidGlobeValve").unwrap(), 1);
+    assert_eq!(
+        reopened.change_shape(0, &[r1_id], "pidGlobeValve").unwrap(),
+        1
+    );
     assert_eq!(
         entry(&reopened.pages()[0].nodes[0].source_style)
             .unwrap()
             .key,
         "pidGlobeValve"
     );
-    assert_eq!(reopened.change_shape(0, &[r1], "archService").unwrap(), 1);
+    assert_eq!(
+        reopened.change_shape(0, &[r1_id], "archService").unwrap(),
+        1
+    );
     assert_eq!(
         entry(&reopened.pages()[0].nodes[0].source_style)
             .unwrap()
