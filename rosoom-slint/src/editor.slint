@@ -30,7 +30,7 @@ export struct ShapeTile { key:string, label:string, art:image, top:int, col:int 
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, select-kind, select-connected, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, row-sort, uml-association, uml-directed, uml-aggregation, uml-composition, uml-generalization, uml-realization, uml-dependency, uml-call, uml-async, uml-reply, uml-transition, uml-flow, uml-link, uml-containment, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, paint-style, keep-painting, give-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find, comments }
+export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, select-kind, select-connected, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, row-sort, column-add, column-remove, column-left, column-right, cell-merge, cell-split, row-header, row-fill, column-fill, uml-association, uml-directed, uml-aggregation, uml-composition, uml-generalization, uml-realization, uml-dependency, uml-call, uml-async, uml-reply, uml-transition, uml-flow, uml-link, uml-containment, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, paint-style, keep-painting, give-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find, comments }
 /// Where a shape is dragged from, and which one it is there.
 export enum DragFrom { preset, shape, cloud }
 export struct DragItem { from:DragFrom, key:string, index:int }
@@ -344,6 +344,16 @@ component Inspector inherits Rectangle {
                                 : ["Add lane","Remove lane",root.item.sideways ? "Move lane left" : "Move lane up",root.item.sideways ? "Move lane right" : "Move lane down"][i])
                             : Tokens.rtl ? ["إضافة صف","حذف الصف","نقل الصف إلى الأعلى","نقل الصف إلى الأسفل"][i]
                             : ["Add row","Remove row","Move row up","Move row down"][i];
+                        clicked => { root.command(op); }
+                    }
+                }
+                if root.item.table == 3: VerticalLayout {
+                    spacing: 3px;
+                    for op[i] in [Command.column-add, Command.column-remove, Command.column-left, Command.column-right, Command.cell-merge, Command.cell-split, Command.row-header, Command.row-fill, Command.column-fill]: Button {
+                        height: 28px;
+                        enabled: !root.frozen;
+                        text: Tokens.rtl ? ["إضافة عمود","حذف العمود","نقل العمود لليسار","نقل العمود لليمين","دمج مع الخلية التالية","تقسيم الخلية","صف العناوين","لون الصف","لون العمود"][i]
+                            : ["Add column","Remove column","Move column left","Move column right","Merge with next","Split cell","Header row","Row colour","Column colour"][i];
                         clicked => { root.command(op); }
                     }
                 }
@@ -2940,6 +2950,17 @@ export component EditorWindow inherits Window {
                             if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && (e.text == "e" || e.text == "E" || e.text == "ث") { root.palette-run(94); return accept; }
                             if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && (e.text == "m" || e.text == "M" || e.text == "ة") { root.palette-run(95); return accept; }
                             if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && (e.text == "f" || e.text == "F" || e.text == "ب") { root.palette-run(98); return accept; }
+                            if root.selection.table == 3 && e.modifiers.alt && !e.modifiers.control && !e.modifiers.shift && !root.view-only {
+                                if e.text == "1" { root.command(Command.column-add); return accept; }
+                                if e.text == "2" { root.command(Command.column-remove); return accept; }
+                                if e.text == "3" { root.command(Command.column-left); return accept; }
+                                if e.text == "4" { root.command(Command.column-right); return accept; }
+                                if e.text == "5" { root.command(Command.cell-merge); return accept; }
+                                if e.text == "6" { root.command(Command.cell-split); return accept; }
+                                if e.text == "7" { root.command(Command.row-header); return accept; }
+                                if e.text == "8" { root.command(Command.row-fill); return accept; }
+                                if e.text == "9" { root.command(Command.column-fill); return accept; }
+                            }
                             if e.modifiers.control && e.text == Key.Return && root.selection.can-add-row { root.command(Command.row-add); return accept; }
                             if e.modifiers.control || e.modifiers.meta {
                                 if e.text == "c" || e.text == "C" || e.text == "ؤ" { root.command(Command.copy);return accept; }

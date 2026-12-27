@@ -2,7 +2,9 @@
 //! Tables and lists whose rows stand one below the other. The table keeps its
 //! rows together: adding, removing, moving or resizing one places the others.
 use super::*;
+mod grid;
 use crate::{Path, PathBuilder, PresetPathFill, Shape};
+pub use grid::TableEdit;
 
 /// How a shape places what is in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -144,6 +146,9 @@ impl DiagramNode {
     /// goes without them.
     fn plain(&mut self, row: bool) {
         let mut style = self.source_style.to_string();
+        if row {
+            set_style(&mut style, "rosoomHeader", None);
+        }
         if row && style_value(&style, "bottom") == Some("1") {
             set_style(&mut style, "bottom", Some("0"));
         }
@@ -714,7 +719,10 @@ impl DiagramSession {
             "t",
             "1",
             text.title,
-            "shape=table;startSize=30;container=1;collapsible=1;childLayout=tableLayout;fixedRows=1;rowLines=0;fontStyle=1;align=center;resizeLast=1;whiteSpace=wrap;fillColor=#FFFFFF;",
+            &format!(
+                "shape=table;rosoomRtl={};startSize=30;container=1;collapsible=1;childLayout=tableLayout;fixedRows=1;rowLines=0;fontStyle=1;align=center;resizeLast=1;whiteSpace=wrap;fillColor=#FFFFFF;",
+                u8::from(text.rtl)
+            ),
             Box2::new(0., 0., width, height),
         );
         for (r, words) in text.rows.iter().enumerate() {
