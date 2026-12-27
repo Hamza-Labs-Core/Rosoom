@@ -967,6 +967,11 @@ impl Editor {
         } else {
             format!("Page «\u{2068}{title}\u{2069}»")
         };
+        let context = if page.description().is_empty() {
+            context
+        } else {
+            format!("{context}. \u{2068}{}\u{2069}", page.description())
+        };
         ui.set_page_context(context.into());
         ui.set_page(self.page as i32);
         ui.set_nodes(page.nodes.len() as i32);

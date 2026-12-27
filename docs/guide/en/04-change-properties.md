@@ -74,6 +74,16 @@ If you know draw.io, press <kbd>Ctrl+E</kbd> or choose **Edit style** to change 
 
 Pictures, icons and groups have no style to edit as text.
 
+## Descriptions and screen readers
+
+Select a shape, press <kbd>Ctrl+M</kbd>, choose **Description** and describe what the shape means. For example, “Rejects orders without a delivery address.” Choose **Page** then **Description** to explain the whole page. Press <kbd>Ctrl+Enter</kbd> to apply both. In draw.io these are custom fields named `description`. Clear a value to remove its description.
+
+Press <kbd>Shift+F9</kbd> to **Read diagram and check accessibility**. Each page lists visible shapes in rows, then connections with their source and destination. Arabic starts each row on the right. Use Up and Down to hear each item, Enter to go to it or Escape to close. Type **Missing description**, **Weak contrast** or **Small text** to filter the list.
+
+The check flags missing page and shape descriptions, labels below 12 px and contrast below 4.5 to 1 (3 to 1 at 24 px and above). It uses the main label style and solid fill, assuming white behind transparent pages. Check pictures, gradients and mixed formatting by eye too.
+
+SVG keeps separate descriptions. PNG stores a combined description in image metadata and PDF includes it as figure alternative text. Some viewers ignore these fields. Review descriptions before sharing a file.
+
 ## Data
 
 A shape, a connector, the page and the file can each hold data: names with values, such as `owner` and `Sara`. Press <kbd>Ctrl+M</kbd> or choose **Edit data**.

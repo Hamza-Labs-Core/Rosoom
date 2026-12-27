@@ -475,3 +475,54 @@ fn map_click_drag_and_outline_pan_keep_zoom_and_history() {
     assert_eq!(ui.get_zoom(), 4.);
     assert!(!ui.get_dirty() && !ui.get_can_undo());
 }
+
+#[test]
+fn reader_announces_steps_checks_and_connections_in_both_directions() {
+    for rtl in [false, true] {
+        let file = FILE
+            .replace(r#"label="Server""#, r#"label="Server" description="خادم""#)
+            .replacen(
+                "html=0;",
+                "html=0;fontSize=8;fontColor=#eeeeee;fillColor=#ffffff;",
+                1,
+            );
+        let hand = Hand::with_file(rtl, &file);
+        let ui = &hand.0;
+        hand.send(WindowEvent::KeyPressed {
+            text: Key::Shift.into(),
+        });
+        hand.key(Key::F9);
+        hand.send(WindowEvent::KeyReleased {
+            text: Key::Shift.into(),
+        });
+        let rows: Vec<_> = ui.get_found().iter().collect();
+        assert_eq!(rows.len(), 8);
+        assert!(rows[0].detail.contains(if rtl {
+            "الوصف مفقود"
+        } else {
+            "Missing description"
+        }));
+        assert!(
+            rows[1]
+                .title
+                .contains(if rtl { "Switch" } else { "Server" })
+        );
+        let server = &rows[if rtl { 2 } else { 1 }].detail;
+        assert!(server.contains("خادم"));
+        assert!(server.contains(if rtl {
+            "تباين ضعيف"
+        } else {
+            "Weak contrast"
+        }));
+        assert!(server.contains(if rtl { "نص صغير" } else { "Small text" }));
+        assert!(rows[5].title.contains("Cable"));
+        assert!(rows[5].detail.contains("Server") && rows[5].detail.contains("Switch"));
+        for _ in 0..5 {
+            hand.key(Key::DownArrow);
+        }
+        assert_eq!(ui.get_found_row(), 5);
+        hand.key(Key::Return);
+        assert!(ui.get_selection().edge);
+        assert!(!ui.get_dirty());
+    }
+}

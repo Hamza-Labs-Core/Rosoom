@@ -168,6 +168,130 @@ fn outline_rows(session: &DiagramSession, query: &str, rtl: bool) -> Vec<FoundRo
     rows
 }
 
+fn reader_rows(session: &DiagramSession, query: &str, rtl: bool) -> Vec<FoundRow> {
+    let query = fold(query);
+    let mut rows = Vec::new();
+    let missing = if rtl {
+        "الوصف مفقود"
+    } else {
+        "Missing description"
+    };
+    for index in 0..session.pages().len() {
+        let page = session.shown_page(index);
+        let name = line(&page.name);
+        let mut add = |id: String,
+                       title: String,
+                       description: &str,
+                       label: &str,
+                       size: f32,
+                       ratio: f64,
+                       connection: String| {
+            let mut detail = Vec::new();
+            if !connection.is_empty() {
+                detail.push(connection);
+            }
+            if !description.is_empty() {
+                detail.push(format!("\u{2068}{description}\u{2069}"));
+            } else if detail.is_empty() {
+                detail.push(missing.to_owned());
+            }
+            if !label.trim().is_empty() {
+                if size < 12. {
+                    detail.push(if rtl { "نص صغير" } else { "Small text" }.to_owned());
+                }
+                if ratio < if size >= 24. { 3. } else { 4.5 } {
+                    detail.push(
+                        if rtl {
+                            "تباين ضعيف"
+                        } else {
+                            "Weak contrast"
+                        }
+                        .to_owned(),
+                    );
+                }
+            }
+            let detail = detail.join(". ");
+            let text = fold(&format!("{name} {title} {detail}"));
+            if query.split_whitespace().all(|word| text.contains(word)) {
+                rows.push(FoundRow {
+                    key: format!("{index} {id}").into(),
+                    title: title.into(),
+                    detail: detail.into(),
+                    page: name.as_str().into(),
+                });
+            }
+        };
+        let number = index + 1;
+        add(
+            "page".into(),
+            if rtl {
+                format!("صفحة {number}")
+            } else {
+                format!("Page {number}")
+            },
+            page.description(),
+            "",
+            0.,
+            0.,
+            String::new(),
+        );
+        let mut nodes: Vec<_> = page.visible_nodes().collect();
+        nodes.sort_by(|a, b| {
+            let x = a.bounds.x.total_cmp(&b.bounds.x);
+            a.bounds
+                .y
+                .total_cmp(&b.bounds.y)
+                .then(if rtl { x.reverse() } else { x })
+                .then(a.id.cmp(&b.id))
+        });
+        let mut names = std::collections::HashMap::new();
+        for (i, node) in nodes.into_iter().enumerate() {
+            let number = i + 1;
+            let step = if rtl {
+                format!("خطوة {number}")
+            } else {
+                format!("Step {number}")
+            };
+            let title = format!("{step} {}", line(&node.label));
+            names.insert(node.id, title.clone());
+            add(
+                node.id.to_string(),
+                title,
+                node.description(),
+                &node.label,
+                node.font_size,
+                page.label_contrast(node.text_color, node.fill),
+                String::new(),
+            );
+        }
+        for edge in page.visible_edges() {
+            let end = |id: Option<u64>| {
+                id.and_then(|id| names.get(&id))
+                    .map(String::as_str)
+                    .unwrap_or(if rtl { "طرف حر" } else { "Free end" })
+            };
+            let from = end(edge.from_node.map(|t| t.0));
+            let to = end(edge.to_node.map(|t| t.0));
+            let connection = if rtl {
+                format!("من {from} إلى {to}")
+            } else {
+                format!("From {from} to {to}")
+            };
+            let kind = if rtl { "موصل" } else { "Connection" };
+            add(
+                edge.id.to_string(),
+                format!("{kind} {}", line(&edge.label)),
+                edge.description(),
+                &edge.label,
+                edge.font_size.unwrap_or(12.),
+                page.label_contrast(edge.label_color.unwrap_or([0, 0, 0, 255]), None),
+                connection,
+            );
+        }
+    }
+    rows
+}
+
 impl Editor {
     /// Open the search with what was asked for last.
     pub(super) fn open_find(&self, ui: &EditorWindow) {
@@ -185,6 +309,22 @@ impl Editor {
     pub(super) fn show_found(&self, ui: &EditorWindow, query: &str) {
         let rtl = ui.get_rtl();
         if ui.get_outline_open() && self.view.is_none() {
+            if ui.get_reader_open() {
+                let rows = reader_rows(&self.session, query, rtl);
+                let n = rows.len();
+                tracing::debug!(rows = n, "diagram accessibility check");
+                ui.set_found_count(
+                    if rtl {
+                        format!("فحص إمكانية الوصول: {n}")
+                    } else {
+                        format!("Accessibility check: {n} items")
+                    }
+                    .into(),
+                );
+                ui.set_found(model(rows.into_iter()));
+                ui.set_found_row(0);
+                return;
+            }
             let rows = outline_rows(&self.session, query, rtl);
             let n = rows.len();
             let count = if rtl {
@@ -215,7 +355,18 @@ impl Editor {
     /// Select what the list calls `key`, and bring it into view.
     pub(super) fn go_to(&mut self, ui: &EditorWindow, key: &str) -> Result<()> {
         let (index, id) = key.split_once(' ').context("key")?;
-        let (index, id): (usize, u64) = (index.parse()?, id.parse()?);
+        let index: usize = index.parse()?;
+        if id == "page" && self.view.is_none() {
+            let page = self.session.pages().get(index).context("page")?;
+            return self.show_place(
+                ui,
+                index,
+                Cursor::default(),
+                (page.width, page.height),
+                None,
+            );
+        }
+        let id: u64 = id.parse()?;
         if let Some(pages) = &self.view {
             let page = pages.get(index).context("page")?;
             let (place, _) = page.words().get(id as usize).context("no such words")?;

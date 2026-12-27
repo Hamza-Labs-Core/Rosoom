@@ -49,6 +49,7 @@ impl Default for Desktop {
 
 /// A page and the part of it that has something on it.
 struct Drawing {
+    description: String,
     id: Option<String>,
     page: Arc<Page>,
     area: Box2,
@@ -60,6 +61,7 @@ impl Drawing {
     fn new(page: Arc<Page>, area: Box2, mut links: Vec<(Box2, String)>) -> Self {
         links.extend(word_links(&page));
         Self {
+            description: String::new(),
             id: None,
             page,
             area,
@@ -97,6 +99,7 @@ impl Paper {
                 let p = &*session.shown_page(index);
                 let page = p.lower_with_frame_ink(Some(options.frame_ink(p))).ok()?;
                 let mut drawing = Drawing::new(Arc::new(page), p.picture_bounds(), p.links());
+                drawing.description = p.descriptions(drawing.area);
                 drawing.id = p.diagram_id().map(str::to_owned);
                 Some(drawing)
             })
@@ -517,9 +520,6 @@ impl Leaves<'_> {
                 targets.entry(id).or_insert(index);
             }
         }
-        if targets.is_empty() {
-            return Ok(());
-        }
         let mut document = None;
         for (index, leaf) in self.leaves.iter().enumerate() {
             let Some(drawing) = &self.paper.drawings[leaf.drawing] else {
@@ -545,7 +545,7 @@ impl Leaves<'_> {
                 }
                 destinations.push((target, [l, bottom, r, t]));
             }
-            if destinations.is_empty() {
+            if destinations.is_empty() && drawing.description.is_empty() {
                 continue;
             }
             if document.is_none() {
@@ -555,6 +555,20 @@ impl Leaves<'_> {
                 document = Some((pdf, ids));
             }
             let (pdf, ids) = document.as_mut().context("missing PDF")?;
+            if !drawing.description.is_empty() {
+                let id = ids[index];
+                let mut streams = pdf.get_page_contents(id);
+                let marker = |bytes| lopdf::Stream::new(dictionary! {}, bytes);
+                let start = rosoom_render::figure_start(&drawing.description);
+                streams.insert(0, pdf.add_object(marker(start.into_bytes())));
+                streams.push(pdf.add_object(marker(b"\nEMC\n".to_vec())));
+                let contents = streams.into_iter().map(Object::Reference).collect();
+                pdf.get_dictionary_mut(id)?
+                    .set("Contents", Object::Array(contents));
+            }
+            if destinations.is_empty() {
+                continue;
+            }
             let annotations = destinations
                 .into_iter()
                 .map(|(target, rect)| {
@@ -577,7 +591,7 @@ impl Leaves<'_> {
         if let Some((mut pdf, ids)) = document {
             bytes.clear();
             pdf.save_to(bytes)?;
-            tracing::debug!(sheets = ids.len(), "wrote PDF page links");
+            tracing::debug!(sheets = ids.len(), "wrote PDF descriptions and page links");
         }
         Ok(())
     }
@@ -723,9 +737,9 @@ impl Source for Paper {
                 missing.extend(failed);
                 continue;
             }
-            pages
-                .add_destinations(&mut printout.pdf)
-                .map_err(|_| Error::Document("could not write PDF page links".into()))?;
+            pages.add_destinations(&mut printout.pdf).map_err(|_| {
+                Error::Document("could not write PDF descriptions and links".into())
+            })?;
             printout.partial |= pages.partial.get() || !missing.is_empty();
             printout.notes.extend(self.left_out(&missing));
             let shown: BTreeSet<usize> = leaves.iter().map(|leaf| leaf.drawing).collect();

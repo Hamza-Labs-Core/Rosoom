@@ -149,6 +149,18 @@ fn a_page_is_the_drawing_on_screen() {
 
 /// `%name%` in a label is printed as the value it stands for.
 #[test]
+fn printed_figure_carries_shape_description() -> anyhow::Result<()> {
+    let xml = r#"<mxfile><diagram name="Plan"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><object id="a" label="A" description="رسم"><mxCell vertex="1" parent="1"><mxGeometry x="20" y="20" width="100" height="60" as="geometry"/></mxCell></object></root></mxGraphModel></diagram></mxfile>"#;
+    let drawing = DiagramSession::from_drawio(xml.as_bytes())?;
+    let paper = Paper::new(&drawing, 0, "Plan")?;
+    let job = build(&paper, &paper.config(false).setup);
+    let pdf = lopdf::Document::load_mem(&job.pdf)?;
+    let content = pdf.get_page_content(pdf.page_iter().next().unwrap());
+    assert!(String::from_utf8_lossy(&content).contains("/Alt <FEFF0041003A0020063106330645>"));
+    Ok(())
+}
+
+#[test]
 fn placeholders_are_printed_as_their_values() {
     let file = |label: &str| {
         let shape = format!(

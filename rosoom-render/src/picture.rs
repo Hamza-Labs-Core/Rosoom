@@ -109,6 +109,10 @@ pub fn picture_png(
     let mut encoder = png::Encoder::new(&mut file, w, h);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
+    let description = page.descriptions(view);
+    if !description.is_empty() {
+        encoder.add_itxt_chunk("Description".into(), description)?;
+    }
     let mut writer = encoder.write_header()?;
     let mut rows = writer.stream_writer()?;
     let strip = (PIXELS / u64::from(w)) as u32;
@@ -132,6 +136,37 @@ pub fn picture_png(
 mod tests {
     use super::*;
     use rosoom_core::{edit::DiagramSession, write::*};
+    #[test]
+    fn unicode_description_in_png_and_pdf() -> Result<()> {
+        use rosoom_core::edit::{CellData, DataChange};
+        let mut s = DiagramSession::new_blank(100., 100.)?;
+        s.set_data(
+            0,
+            DataChange {
+                page: Some(CellData {
+                    entries: vec![("description".into(), "رسم".into())],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )?;
+        let page = &s.pages()[0];
+        let bytes = picture_png(
+            page,
+            Default::default(),
+            page.picture_bounds(),
+            (100, 100),
+            &LocalText,
+        )?;
+        let reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info()?;
+        let chunk = &reader.info().utf8_text[0];
+        assert_eq!(chunk.keyword, "Description");
+        assert_eq!(chunk.get_text()?, "رسم");
+        let pdf = crate::export_pdf(page, Default::default(), &LocalText)?;
+        assert!(String::from_utf8_lossy(&pdf).contains("/Alt <FEFF063106330645>"));
+        Ok(())
+    }
+
     #[test]
     fn transparent_exports() -> Result<()> {
         for (lang, bytes) in [

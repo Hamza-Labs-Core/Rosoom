@@ -73,6 +73,26 @@ fn list(ui: &EditorWindow, tab: i32) -> ModelRc<DataRow> {
 pub(super) fn wire(ui: &EditorWindow) {
     ui.on_data_side(|text| side(&text));
     let weak = ui.as_weak();
+    ui.on_description_row(move |tab| {
+        let Some(w) = weak.upgrade() else { return -1 };
+        let model = list(&w, tab);
+        if let Some(index) = model
+            .iter()
+            .position(|row| row.name.trim() == "description")
+        {
+            return index as i32;
+        }
+        let Some(rows) = model.as_any().downcast_ref::<VecModel<DataRow>>() else {
+            return -1;
+        };
+        let index = rows.row_count();
+        rows.push(DataRow {
+            name: "description".into(),
+            value: Default::default(),
+        });
+        index as i32
+    });
+    let weak = ui.as_weak();
     ui.on_data_add(move |tab| {
         let Some(w) = weak.upgrade() else { return };
         if let Some(rows) = list(&w, tab).as_any().downcast_ref::<VecModel<DataRow>>() {

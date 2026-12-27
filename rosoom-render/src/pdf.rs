@@ -23,6 +23,17 @@ pub fn pdf_uri(target: &str) -> Option<&str> {
     }
 }
 
+/// Start a marked figure. Encode all user text as UTF-16BE hex.
+pub fn figure_start(description: &str) -> String {
+    use std::fmt::Write as _;
+    let mut prefix = String::from("/Figure << /Alt <FEFF");
+    for unit in description.encode_utf16() {
+        write!(prefix, "{unit:04X}").unwrap();
+    }
+    prefix.push_str("> >> BDC\n");
+    prefix
+}
+
 pub fn export_pdf(
     page: &rosoom_core::edit::DiagramPage,
     options: rosoom_core::picture::PictureOptions,
@@ -86,7 +97,11 @@ pub fn export_pdf(
             )?;
         }
     }
-    let content = format!("q {pw} 0 0 {ph} 0 0 cm /PageImage Do Q\n");
+    let mut content = format!("q {pw} 0 0 {ph} 0 0 cm /PageImage Do Q\n");
+    let description = page.descriptions(view);
+    if !description.is_empty() {
+        content = format!("{}{content}EMC\n", figure_start(&description));
+    }
     let mut out = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::new();
     for (i,dict) in [

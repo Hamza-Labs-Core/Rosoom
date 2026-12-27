@@ -18,6 +18,104 @@ pub struct CellData {
     pub entries: Vec<(String, String)>,
 }
 
+// Custom data on the draw.io object (cell 0 for a page). Never export
+// arbitrary data, comments or placeholders as alternative text.
+fn description(data: &Held) -> &str {
+    data.as_ref()
+        .and_then(|d| d.value("description"))
+        .unwrap_or_default()
+        .trim()
+}
+
+impl DiagramNode {
+    pub fn description(&self) -> &str {
+        description(&self.data)
+    }
+}
+
+impl DiagramEdge {
+    pub fn description(&self) -> &str {
+        description(&self.data)
+    }
+}
+
+impl DiagramPage {
+    pub fn description(&self) -> &str {
+        description(&self.data)
+    }
+
+    pub fn visible_edges(&self) -> impl Iterator<Item = Cow<'_, DiagramEdge>> {
+        let hidden = self.hidden();
+        self.edges.iter().filter_map(move |e| {
+            if self.layers[e.layer].hidden || e.hidden(&hidden) {
+                return None;
+            }
+            Some(e.to_folded(&hidden).map_or(Cow::Borrowed(e), Cow::Owned))
+        })
+    }
+
+    /// Contrast of a label against its solid fill, assuming white behind transparent paper.
+    pub fn label_contrast(&self, ink: Color, fill: Option<Color>) -> f64 {
+        use crate::picture::{contrast, over};
+        let paper = self.background_color().unwrap_or([255; 4]);
+        contrast(ink, fill.map_or(paper, |c| over(c, paper)))
+    }
+
+    /// Plain text for formats with one description per picture.
+    pub fn descriptions(&self, view: Box2) -> String {
+        let mut text = self.description().to_owned();
+        for node in self.visible_nodes() {
+            let b = node.bounds;
+            if node.description().is_empty()
+                || b.x >= view.x + view.w
+                || b.y >= view.y + view.h
+                || b.x + b.w <= view.x
+                || b.y + b.h <= view.y
+            {
+                continue;
+            }
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            if !node.label.trim().is_empty() {
+                text.push_str(&node.label);
+                text.push_str(": ");
+            }
+            text.push_str(node.description());
+        }
+        // Only resolve routes when there are descriptions on connectors.
+        let described: HashMap<_, _> = self
+            .visible_edges()
+            .filter(|e| !e.description().is_empty())
+            .map(|e| (e.id, e))
+            .collect();
+        if !described.is_empty() {
+            for route in resolve_page_connectors(self) {
+                let Some(edge) = route.edge.and_then(|id| described.get(&id)) else {
+                    continue;
+                };
+                if route.points.windows(2).any(|pair| {
+                    let [(x, y), (u, v)] = [pair[0], pair[1]];
+                    x.min(u) < view.x + view.w
+                        && x.max(u) > view.x
+                        && y.min(v) < view.y + view.h
+                        && y.max(v) > view.y
+                }) {
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
+                    if !edge.label.trim().is_empty() {
+                        text.push_str(&edge.label);
+                        text.push_str(": ");
+                    }
+                    text.push_str(edge.description());
+                }
+            }
+        }
+        text
+    }
+}
+
 impl CellData {
     pub fn is_empty(&self) -> bool {
         !self.fills && self.entries.is_empty()
