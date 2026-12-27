@@ -215,6 +215,35 @@ fn save_reopen_and_protect_input() {
 
 /// Exercise Slint focus and event dispatch as well as the Rust callbacks.
 #[test]
+fn mind_map_keys_and_inline_labels() {
+    use slint::platform::Key;
+    for rtl in [false, true] {
+        let ui = window();
+        ui.set_rtl(rtl);
+        ui.window().set_size(slint::LogicalSize::new(1360., 840.));
+        let key = |k: Key| keys(&ui, &char::from(k).to_string());
+        key(Key::F4);
+        assert!(ui.get_mind_mode());
+        keys(&ui, if rtl { "ف" } else { "P" });
+        assert!(ui.get_text_open());
+        key(Key::Tab);
+        assert_eq!(ui.get_nodes(), 2);
+        keys(&ui, "A");
+        key(Key::Return);
+        assert_eq!(ui.get_nodes(), 3);
+        key(Key::UpArrow);
+        key(if rtl { Key::RightArrow } else { Key::LeftArrow });
+        keys(&ui, " ");
+        assert!(
+            ui.get_selection_text()
+                .contains(if rtl { "مطوي" } else { "folded" })
+        );
+        key(Key::F4);
+        assert!(!ui.get_mind_mode());
+    }
+}
+
+#[test]
 fn keyboard_shortcuts_and_tools() {
     use slint::platform::{Key, WindowEvent};
     let ui = window();
