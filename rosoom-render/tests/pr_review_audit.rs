@@ -160,6 +160,11 @@ fn comparison_files_survive_editing() -> anyhow::Result<()> {
         let original = write_drawio(&doc)?;
         let id = doc.add_node(0, NodeKind::Rectangle, Box2::new(10., 10., 60., 30.), "New")?;
         let saved = write_drawio(&doc)?;
+        if let Some(output) = std::env::var_os("ROSOOM_COMPARE_SAVED") {
+            let output = std::path::PathBuf::from(output);
+            std::fs::create_dir_all(&output)?;
+            std::fs::write(output.join(path.file_name().unwrap()), &saved)?;
+        }
         for cell in roxmltree::Document::parse(&original)?
             .descendants()
             .filter(|n| n.has_tag_name("mxCell"))
