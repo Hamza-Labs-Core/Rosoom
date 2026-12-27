@@ -2,7 +2,7 @@
 use rosoom_core::{Transform, parse};
 use rosoom_render::{LocalText, viewport};
 
-fn pixels(style: &str, height: u32) -> impl Fn(u32, u32) -> u8 {
+fn pixels(style: &str, height: u32) -> impl Fn(u32, u32) -> u8 + use<> {
     let xml = format!(
         r#"<mxGraphModel pageWidth="400" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" vertex="1" parent="1" style="strokeColor=none;{style}"><mxGeometry x="20" y="20" width="120" height="{height}" as="geometry"/></mxCell></root></mxGraphModel>"#
     );
