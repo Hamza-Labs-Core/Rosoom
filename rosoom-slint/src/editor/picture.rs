@@ -93,7 +93,7 @@ pub(super) fn read_picture(path: &Path) -> Result<Photo> {
 }
 
 /// An SVG file with parts that diagrams cannot hold becomes a sharp picture.
-fn paint(tree: &rosoom_core::usvg::Tree, w: u32, h: u32) -> Option<Vec<u8>> {
+pub(super) fn paint(tree: &rosoom_core::usvg::Tree, w: u32, h: u32) -> Option<Vec<u8>> {
     use resvg::tiny_skia::{Pixmap, Transform};
     let mut map = Pixmap::new(w, h)?;
     let size = tree.size();

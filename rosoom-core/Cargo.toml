@@ -5,6 +5,8 @@ edition="2024"
 license = "MPL-2.0"
 publish=false
 [dependencies]
+csv="1.4"
+calamine={version="0.41",default-features=false}
 nosos-text={git="https://github.com/Hamza-Labs-Core/Nosos",rev="8ad9f051067a2a753cafa001ed0b2bd99e054d9d",default-features=false}
 html-escape="0.2.15"
 tiny-skia="0.12"
