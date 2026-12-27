@@ -10,6 +10,7 @@ use rosoom_slint::{EditorWindow, update::Action};
 use std::{
     cell::RefCell,
     path::Path,
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -87,6 +88,7 @@ struct Script {
     step: Option<Progress>,
     cancel: Option<Arc<AtomicBool>>,
     replaced: bool,
+    preparing: bool,
 }
 impl Drop for Script {
     fn drop(&mut self) {
@@ -107,6 +109,11 @@ impl Script {
                 },
                 step.message(cfg, lang),
             )
+        } else if self.preparing {
+            (
+                UpdatePhase::Closing,
+                cfg.format_status(&StatusState::Closing, lang),
+            )
         } else {
             (
                 UpdatePhase::from(&self.status),
@@ -123,8 +130,8 @@ impl Script {
                 .staged
                 .as_ref()
                 .map_or_else(String::new, |u| u.version.clone()),
-            busy: self.cancel.is_some(),
-            installing: self.step.is_some(),
+            busy: self.preparing || self.cancel.is_some(),
+            installing: self.preparing || self.step.is_some(),
             can_cancel: self.cancel.is_some() && self.step != Some(Progress::Installing),
         });
     }
@@ -139,14 +146,26 @@ pub fn editor_with_updater(
         input,
         config,
         Some(Box::new(move |cfg, host| {
+            let state = Rc::new(RefCell::new(Script::default()));
             let peer = host.clone();
+            let peer_state = state.clone();
+            let peer_config = cfg.clone();
+            // Match UpdateController::request. The host freezes edits after saving,
+            // while the controller renders Closing for peers and Waiting for the initiator.
             let window = peers::Window::register(&cfg, move |r| match r {
-                Request::Prepare(answer) => peer.prepare(answer),
-                Request::Release => peer.release(),
+                Request::Prepare(answer) => {
+                    peer_state.borrow_mut().preparing = true;
+                    peer_state.borrow().render(peer.as_ref(), &peer_config);
+                    peer.prepare(answer);
+                }
+                Request::Release => {
+                    peer_state.borrow_mut().preparing = false;
+                    peer.release();
+                    peer_state.borrow().render(peer.as_ref(), &peer_config);
+                }
                 Request::Close => peer.exit(),
             });
             let (tx, rx) = mpsc::channel();
-            let state = RefCell::new(Script::default());
             Box::new(move |action| {
                 let mut s = state.borrow_mut();
                 match action {
