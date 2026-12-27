@@ -501,6 +501,24 @@ impl Editor {
                 "inserted database shape"
             );
         }
+        if matches!(
+            entry.group,
+            "ArchiMate"
+                | "SysML"
+                | "Value stream"
+                | "Floor plan"
+                | "Electrical"
+                | "Pipes and P&ID"
+                | "Fluid power"
+        ) {
+            tracing::debug!(
+                group = entry.group,
+                shape = entry.key,
+                rtl = ui.get_rtl(),
+                on_wall = self.active().wall_host(id).is_some(),
+                "inserted specialist shape"
+            );
+        }
         self.select_new(id);
         Ok(())
     }

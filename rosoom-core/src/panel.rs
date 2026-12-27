@@ -131,6 +131,27 @@ fn aliases(key: &str) -> &'static str {
         "mxgraph.basic.document" => "document sheet dog ear مستند ورقة",
         "mxgraph.basic.layered_rect" => "layers copies طبقات نسخ",
         "mxgraph.basic.drop" => "water liquid ماء",
+        k if k.starts_with("arch") => {
+            "archimate archimate3 archimate 3 archimate 4 enterprise architecture معمارية المؤسسات أرشيميت"
+        }
+        k if k.starts_with("mxgraph.sysml.") => {
+            "sysml systems engineering mbse parametric requirement port هندسة النظم متطلبات منافذ"
+        }
+        k if k.starts_with("mxgraph.lean_mapping.") => {
+            "vsm lean value stream mapping kaizen kanban inventory supermarket timeline تدفق القيمة اللين كايزن كانبان مخزون سلم الزمن"
+        }
+        k if k.starts_with("mxgraph.floorplan.") => {
+            "floorplan architecture office room wall door window furniture stairs scale مسقط أفقي غرفة جدار باب نافذة أثاث درج أبعاد"
+        }
+        k if k.starts_with("mxgraph.electrical.") || k.starts_with("el") => {
+            "circuit schematic electronics resistor capacitor inductor diode transistor mosfet opamp source ground logic دائرة كهربائية إلكترونيات مقاومة مكثف ملف ثنائي ترانزستور تأريض"
+        }
+        k if k.starts_with("mxgraph.pid") || k.starts_with("pid") => {
+            "pid piping instrumentation valve pump compressor vessel tank column heat exchanger condenser أنابيب صمام مضخة ضاغط خزان برج تقطير مبادل حراري أجهزة قياس"
+        }
+        k if k.starts_with("mxgraph.fluid_power.") => {
+            "hydraulics pneumatics iso 1219 fluid power directional valve cylinder pump motor filter reservoir accumulator هيدروليك نيوماتيك قدرة الموائع صمام توجيهي أسطوانة هيدروليكية مرشح"
+        }
         _ => "",
     }
 }
@@ -139,6 +160,13 @@ pub fn group_name(group: &str, rtl: bool) -> &str {
         return group;
     }
     match group {
+        "ArchiMate" => "أرشيميت ArchiMate",
+        "SysML" => "نمذجة الأنظمة SysML",
+        "Value stream" => "تدفق القيمة اللين",
+        "Floor plan" => "المساقط الأفقية",
+        "Electrical" => "الدوائر الكهربائية",
+        "Pipes and P&ID" => "الأنابيب والأجهزة الدقيقة",
+        "Fluid power" => "قدرة الموائع",
         "BPMN" => "نمذجة العمليات BPMN",
         "Mockups" => "نماذج الواجهات",
         "Data flow" => "تدفق البيانات",
@@ -377,7 +405,20 @@ pub(crate) fn architecture(key: &str) -> Option<Architecture> {
 pub fn replacement(entry: &crate::shapes::Entry) -> bool {
     matches!(
         entry.group,
-        "General" | "Basic" | "Flowchart" | "BPMN" | "UML" | "Chen" | "Arrows"
+        "General"
+            | "Basic"
+            | "Flowchart"
+            | "BPMN"
+            | "UML"
+            | "Chen"
+            | "Arrows"
+            | "ArchiMate"
+            | "SysML"
+            | "Value stream"
+            | "Floor plan"
+            | "Electrical"
+            | "Pipes and P&ID"
+            | "Fluid power"
     ) && !matches!(
         entry.key,
         "table"
@@ -402,6 +443,12 @@ pub fn replacement(entry: &crate::shapes::Entry) -> bool {
 
 fn style(key: &str) -> String {
     if let Some(s) = crate::shapes::bpmn::style(key) {
+        return s;
+    }
+    if let Some(s) = crate::shapes::enterprise::archimate_style(key) {
+        return s;
+    }
+    if let Some(s) = crate::shapes::engineering::style(key) {
         return s;
     }
     if crate::network::builtin(key) {
@@ -476,6 +523,15 @@ fn style(key: &str) -> String {
         "mxgraph.flowchart.annotation_2" => "align=left;labelPosition=right;",
         "mxgraph.basic.roundRectCallout" => "dx=30;dy=15;size=5;boundedLbl=1;",
         "mxgraph.basic.octagon2" => "dx=15;",
+        "mxgraph.floorplan.dimension" | "mxgraph.floorplan.dimensionBottom" => "rosoomDimAuto=1;",
+        "mxgraph.sysml.port1"
+        | "mxgraph.sysml.port2"
+        | "mxgraph.sysml.port3"
+        | "mxgraph.sysml.itemFlow"
+        | "mxgraph.sysml.timeEvent"
+        | "mxgraph.lean_mapping.inventory_box"
+        | "mxgraph.lean_mapping.physical_pull"
+        | "mxgraph.lean_mapping.operator" => "verticalLabelPosition=bottom;verticalAlign=top;",
         // Nothing fits inside these, so the label goes below as in draw.io.
         "mxgraph.basic.donut" | "mxgraph.basic.no_symbol" => {
             "perimeter=ellipsePerimeter;verticalLabelPosition=bottom;verticalAlign=top;"
@@ -533,6 +589,15 @@ fn style(key: &str) -> String {
 }
 /// The size a new shape gets when its usual one is not that of a box.
 pub fn size(key: &str) -> Option<(f32, f32)> {
+    if let Some(sz) = crate::shapes::enterprise::size(key) {
+        return Some(sz);
+    }
+    if let Some(sz) = crate::shapes::floorplan::size(key) {
+        return Some(sz);
+    }
+    if let Some(sz) = crate::shapes::engineering::size(key) {
+        return Some(sz);
+    }
     if let Some(style) = crate::shapes::bpmn::style(key) {
         return Some(match crate::shapes::key(&style) {
             "mxgraph.bpmn.event" => (36., 36.),
@@ -730,6 +795,9 @@ impl Row<'_> {
         let b = match e.key {
             "umlActor" => Box2::new(22., 5., 20., 38.),
             "mxgraph.bpmn.event" | "mxgraph.bpmn.gateway2" | "star" => Box2::new(14., 6., 36., 36.),
+            "archJunctionAnd" | "archJunctionOr" | "mxgraph.electrical.abstract.node" => {
+                Box2::new(24., 16., 16., 16.)
+            }
             // Room for the tail, which leaves the shape.
             "wedgeCallout" => Box2::new(7., 6., 50., 24.),
             key => match size(key) {
@@ -773,6 +841,9 @@ impl Row<'_> {
             | "mxgraph.basic.plaque_frame"
             | "mxgraph.basic.frame_corner" => "dx=5;",
             "mxgraph.basic.diag_stripe" => "dx=5;",
+            "mxgraph.floorplan.wallCorner"
+            | "mxgraph.floorplan.wallU"
+            | "mxgraph.floorplan.room" => "wallThickness=5;",
             _ => "",
         });
         for (i, mut layer) in geometry(&preview, b)?.layers.into_iter().enumerate() {
@@ -787,6 +858,10 @@ impl Row<'_> {
                 if e.group == "BPMN" {
                     crate::shapes::bpmn::ink(&preview, i, &mut layer);
                 }
+                let k = crate::shapes::key(&preview);
+                crate::shapes::enterprise::ink(k, i, &mut layer);
+                crate::shapes::floorplan::ink(k, i, &mut layer);
+                crate::shapes::engineering::ink(k, i, &mut layer);
                 p.items.push(Item::Shape(layer))
             }
         }

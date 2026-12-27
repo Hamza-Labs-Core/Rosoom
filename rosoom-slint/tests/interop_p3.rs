@@ -13,6 +13,8 @@ use std::io::{Cursor, Write};
 use std::path::Path;
 use std::time::Duration;
 
+include!("support/speak.rs");
+
 fn wait() {
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
 }
@@ -20,9 +22,13 @@ fn wait() {
 fn start(file: Option<&Path>) -> EditorWindow {
     thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
     BACKEND.with(|()| ());
+    speak(false);
     let ui = editor(file).unwrap();
     ui.window().set_size(PhysicalSize::new(1360, 840));
     ui.show().unwrap();
+    if ui.get_rtl() {
+        ui.invoke_toggle_language();
+    }
     wait();
     finish_painting(&ui);
     ui
@@ -339,7 +345,12 @@ fn story_115_visio_stencils_and_templates_ui_keyboard_accessibility_and_macro_no
 
     // Opening .vssm opens the Shapes panel, announces unexecuted macros in EN & AR, and exposes accessible tiles!
     assert!(ui.get_cloud_open() && ui.get_library_open());
-    assert!(ui.get_route_status().contains("Macros were not run"));
+    let status = ui.get_route_status().to_string();
+    assert!(
+        status.contains("Macros were not run") || status.contains("لم تُشغّل وحدات الماكرو"),
+        "unexpected stencil route_status: {status}"
+    );
+    assert!(ui.get_policy_notice().contains("Visio VBA"));
     assert!(ui.get_unshown().contains("macros that were not run"));
     assert!(ui.get_unshown_ar().contains("وحدات ماكرو لم تُشغّل"));
 
@@ -377,6 +388,7 @@ fn story_115_visio_stencils_and_templates_ui_keyboard_accessibility_and_macro_no
     assert_eq!(ui.get_doc_name().as_str(), "");
     assert!(!ui.get_can_replace());
     assert_eq!(ui.get_nodes(), 1);
+    assert!(ui.get_policy_notice().contains("Visio VBA"));
     assert!(ui.get_unshown().contains("macros that were not run"));
     assert!(ui.get_unshown_ar().contains("وحدات ماكرو لم تُشغّل"));
 

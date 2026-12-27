@@ -34,6 +34,7 @@ mod ink;
 mod libraries;
 pub(crate) use cloud_window::kept;
 mod comments;
+mod compare;
 mod connect;
 #[path = "dark.rs"]
 mod dark;
@@ -550,6 +551,10 @@ struct Editor {
     shapes: shape_window::SharedShapes,
     /// Per-page `[en, ar]` notices of parts omitted during editable import.
     import_unshown: Vec<[String; 2]>,
+    /// Bilingual notice listing unsupported vendor widgets from a third-party import.
+    import_notice: Option<[String; 2]>,
+    /// Non-destructive multi-page comparison state (Story #122).
+    compare: compare::CompareState,
     /// The window reads from right to left.
     rtl: bool,
 }
@@ -717,11 +722,15 @@ impl Editor {
             copies: Default::default(),
             shapes: Default::default(),
             import_unshown: Vec::new(),
+            import_notice: None,
+            compare: Default::default(),
             rtl: false,
         }
     }
     pub(super) fn has_import_unshown(&self) -> bool {
-        self.saving.visio_missing > 0 || self.import_unshown.iter().any(|[en, _]| !en.is_empty())
+        self.saving.visio_missing > 0
+            || self.import_unshown.iter().any(|[en, _]| !en.is_empty())
+            || self.import_notice.is_some()
     }
     fn page_unshown(&self, page_at: usize, hides_group_label: bool) -> [String; 2] {
         let imported = self
@@ -729,19 +738,28 @@ impl Editor {
             .get(page_at)
             .cloned()
             .unwrap_or_default();
-        if !hides_group_label {
-            return imported;
-        }
-        let group_msg = [
-            "The label of a group is not shown here. It stays in the file, but not in copies or new groups.",
-            "لا تظهر هنا تسمية إحدى المجموعات. تبقى في الملف، ولا تنتقل إلى النسخ ولا إلى المجموعات الجديدة.",
-        ];
+        let group_msg = if hides_group_label {
+            [
+                "The label of a group is not shown here. It stays in the file, but not in copies or new groups.",
+                "لا تظهر هنا تسمية إحدى المجموعات. تبقى في الملف، ولا تنتقل إلى النسخ ولا إلى المجموعات الجديدة.",
+            ]
+        } else {
+            [""; 2]
+        };
         [0, 1].map(|i| {
-            if imported[i].is_empty() {
-                group_msg[i].to_owned()
-            } else {
-                format!("{} {}", imported[i], group_msg[i])
+            let mut parts = Vec::new();
+            if !imported[i].is_empty() {
+                parts.push(imported[i].as_str());
             }
+            if let Some(notice) = self.import_notice.as_ref()
+                && !notice[i].is_empty()
+            {
+                parts.push(notice[i].as_str());
+            }
+            if !group_msg[i].is_empty() {
+                parts.push(group_msg[i]);
+            }
+            parts.join(" · ")
         })
     }
     fn page_count(&self) -> usize {
@@ -1152,6 +1170,7 @@ impl Editor {
         self.show_offer(ui);
         self.show_typing(ui);
         self.show_writing(ui);
+        self.sync_compare_overlay(ui);
         ui.set_selection_text(self.describe_idea(ui).into());
         if let Some((frame, rendered)) = new_frame {
             ui.set_pages(model(
@@ -2295,7 +2314,9 @@ impl Editor {
             "html" if export => {
                 rosoom_render::interactive_html(&self.session, ui.get_rtl())?.into_bytes()
             }
-            "vsdx" => self.session.write_vsdx(self.saving.visio_source())?,
+            ext if rosoom_core::policy::is_visio_extension(ext) => {
+                self.session.write_vsdx(self.saving.visio_source())?
+            }
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
             "svg" | "png" | "jpg" | "jpeg" | "webp" if export => {
                 self.export_pictures(ui, path, &extension)?;
@@ -2321,6 +2342,7 @@ impl Editor {
             self.is_in_file(maktab_kit::recovery::stamp(&bytes));
             self.saving.saved(resolved.clone(), bytes, &self.session);
             self.import_unshown.clear();
+            self.import_notice = None;
             ui.set_can_replace(true);
             // Draw the page again only if a label shows the name of the file.
             if self.session.show_as(data::shown(Some(&resolved))) {
@@ -2524,6 +2546,13 @@ fn replace_document(
     editor.copies.other_document(None);
     ui.set_can_replace(false);
     ui.set_file_locked(false);
+    ui.set_script_notice(Default::default());
+    ui.set_script_notice_ar(Default::default());
+    ui.set_compare_open(false);
+    ui.set_compare_rows(Default::default());
+    ui.set_compare_boxes(Default::default());
+    ui.set_compare_header(Default::default());
+    ui.set_compare_announcement(Default::default());
     clear_drag(ui);
     ui.set_carrying(false);
     ui.set_doc_name(file.map(file_name).unwrap_or_default().into());
@@ -2586,6 +2615,23 @@ fn show_file(
 ) -> Result<OpenedKind> {
     let ext = output_extension(file);
     let bytes = read_file(file)?;
+    let script_notice = rosoom_core::policy::ScriptNotice::detect(
+        &bytes,
+        (!ext.is_empty()).then_some(ext.as_str()),
+    );
+    let apply_policy = |ui: &EditorWindow, view_only: bool| {
+        if !script_notice.is_empty() {
+            tracing::info!(
+                plugins = script_notice.plugins.len(),
+                scripts = script_notice.scripts,
+                vba_macros = script_notice.vba_macros,
+                view_only,
+                "detected inert plug-ins, scripts, or macros in opened file"
+            );
+            ui.set_script_notice(script_notice.message(false, view_only).into());
+            ui.set_script_notice_ar(script_notice.message(true, view_only).into());
+        }
+    };
     if matches!(ext.as_str(), "vssx" | "vssm") {
         let stem = file
             .file_stem()
@@ -2632,6 +2678,7 @@ fn show_file(
             ui.set_unshown(en.into());
             ui.set_unshown_ar(ar.into());
         }
+        apply_policy(ui, true);
         ui.set_shape_query(Default::default());
         ui.invoke_show_library(true);
         let status = match (ui.get_rtl(), has_macros) {
@@ -2674,6 +2721,7 @@ fn show_file(
             || rosoom_core::visio_has_macros(&bytes);
         let session = rosoom_render::edit_visio(doc.pages.iter())?;
         replace_document(ui, editor, session, None, None)?;
+        apply_policy(ui, true);
         editor.import_unshown = build_unshown_by_page(doc.pages.len(), &doc.unshown);
         editor.saving.visio_missing = doc.unshown.len();
         let [en, ar] = editor.page_unshown(
@@ -2704,6 +2752,7 @@ fn show_file(
             Ok((session, unshown)) => {
                 let page_count = session.pages().len();
                 replace_document(ui, editor, session, None, Some(file))?;
+                apply_policy(ui, true);
                 editor.import_unshown = build_unshown_by_page(page_count, &unshown);
                 editor.saving.visio_missing = unshown.len();
                 let [en, ar] = editor.page_unshown(
@@ -2733,7 +2782,6 @@ fn show_file(
             }
         }
     }
-
     let mut locked = false;
     let edited = DiagramSession::from_drawio(&bytes).and_then(|session| {
         locked = session.locked() && !edit;
@@ -2741,23 +2789,83 @@ fn show_file(
         replace_document(ui, editor, session, None, Some(file))
     });
     let Err(error) = edited else {
+        apply_policy(ui, false);
         let stamp = maktab_kit::recovery::stamp(&bytes);
         editor.copies.other_document(Some(stamp));
         editor.saving = saving::Saving::opened(file, bytes, ui.get_rtl());
         ui.set_can_replace(saving::replaceable(file));
         return Ok(OpenedKind::Document);
     };
+    if !locked {
+        match rosoom_core::import::import_diagram(&bytes, file.file_name().and_then(|s| s.to_str()))
+        {
+            Ok(Some(imported)) => {
+                let notice_pair = imported.has_unsupported().then(|| {
+                    [
+                        imported.unsupported_notice(false),
+                        imported.unsupported_notice(true),
+                    ]
+                });
+                let status = imported.status_summary(ui.get_rtl());
+                let source_name = imported.source.name_en();
+                let pages_len = imported.session.pages().len();
+                let omitted = imported.unsupported.len();
+                replace_document(ui, editor, imported.session, None, Some(file))?;
+                if let Some(pair) = notice_pair {
+                    ui.set_unshown(pair[0].as_str().into());
+                    ui.set_unshown_ar(pair[1].as_str().into());
+                    editor.import_notice = Some(pair);
+                }
+                if let Some(parent) = file.parent()
+                    && let Some(stem) = file.file_stem().and_then(|s| s.to_str())
+                    && !stem.is_empty()
+                {
+                    let candidate =
+                        crate::update::resolve_against_cwd(&parent.join(format!("{stem}.drawio")));
+                    let safe = editor
+                        .install_dir
+                        .as_deref()
+                        .is_none_or(|dir| !crate::update::path_is_inside_dir(&candidate, dir));
+                    if safe && !candidate.exists() {
+                        ui.set_default_save_path(candidate.to_string_lossy().as_ref().into());
+                    }
+                }
+                ui.set_can_replace(false);
+                ui.set_route_status(status.into());
+                apply_policy(ui, false);
+                tracing::info!(
+                    source = source_name,
+                    pages = pages_len,
+                    unsupported_categories = omitted,
+                    "imported third-party diagram offline"
+                );
+                return Ok(OpenedKind::NonReplaceableDocument);
+            }
+            Ok(None) => {}
+            Err(import_err)
+                if matches!(
+                    ext.as_str(),
+                    "excalidraw" | "graphml" | "gliffy" | "gon" | "lucid" | "rtb"
+                ) =>
+            {
+                return Err(import_err);
+            }
+            Err(_) => {}
+        }
+    }
     let (pages, unshown) = match rosoom_core::parse_as(&bytes, &data::shown(Some(file))) {
         Ok(doc) if !doc.pages.is_empty() => (doc.pages, doc.unshown),
-        Err(parse_err) if matches!(ext.as_str(), "vsd" | "vsdx") => return Err(parse_err),
+        Err(parse_err) if matches!(ext.as_str(), "vsd" | "vsdx" | "vsdm") => {
+            return Err(parse_err);
+        }
         _ => return Err(error),
     };
-    if matches!(ext.as_str(), "vsdx" | "vsd")
+    if (ext == "vsd" || rosoom_core::policy::is_visio_extension(&ext))
         && pages.iter().all(|p| p.visio.is_some())
         && let Ok(session) = rosoom_render::edit_visio(pages.iter())
         && replace_document(ui, editor, session, None, Some(file)).is_ok()
     {
-        let is_vsdx = ext == "vsdx";
+        let replaceable_visio = matches!(ext.as_str(), "vsdx" | "vsdm");
         editor.import_unshown = build_unshown_by_page(pages.len(), &unshown);
         let [en, ar] = editor.page_unshown(
             editor.page,
@@ -2765,7 +2873,8 @@ fn show_file(
         );
         ui.set_unshown(en.clone().into());
         ui.set_unshown_ar(ar.clone().into());
-        if is_vsdx {
+        if replaceable_visio {
+            apply_policy(ui, false);
             let stamp = maktab_kit::recovery::stamp(&bytes);
             editor.copies.other_document(Some(stamp));
             editor.saving = saving::Saving::opened(file, bytes, ui.get_rtl());
@@ -2778,6 +2887,7 @@ fn show_file(
             );
             return Ok(OpenedKind::Document);
         }
+        apply_policy(ui, true);
         editor.saving.visio_missing = unshown.len();
         ui.set_can_replace(false);
         let msg = if ui.get_rtl() { &ar } else { &en };
@@ -2807,6 +2917,7 @@ fn show_file(
     });
     let stand_in = DiagramSession::new_blank(1., 1.)?;
     replace_document(ui, editor, stand_in, Some(pages.collect()), Some(file))?;
+    apply_policy(ui, true);
     ui.set_file_locked(locked);
     let why = |rtl| Refusal::of(&error).map_or("", |why| why.reason(rtl));
     ui.set_refused(why(false).into());
@@ -2872,8 +2983,27 @@ fn with_composed(base: &str, preedit: &str, anchor: i32, cursor: i32) -> (String
 
 /// The files the picker offers. A flat .fodg drawing cannot be read.
 const OPEN_TYPES: &[&str] = &[
-    "drawio", "dio", "xml", "svg", "png", "vsdx", "vsd", "vstx", "vstm", "vssx", "vssm", "odg",
+    "drawio",
+    "dio",
+    "xml",
+    "svg",
+    "png",
+    "vsdx",
+    "vsdm",
+    "vsd",
+    "vstx",
+    "vstm",
+    "vssx",
+    "vssm",
+    "odg",
     "html",
+    "excalidraw",
+    "graphml",
+    "gliffy",
+    "gon",
+    "lucid",
+    "rtb",
+    "json",
 ];
 
 /// Open a file, optionally unlocking it or skipping backup recovery for a recent entry.
@@ -2982,6 +3112,8 @@ fn wire_open(
             unlock(&file, true, false);
         }
     });
+    let state_import = state.clone();
+    let open_import = open.clone();
     let weak = ui.as_weak();
     let state = state.clone();
     ui.on_pick_file(move || {
@@ -3024,6 +3156,34 @@ fn wire_open(
             open(&path, false, false);
         }
     });
+    {
+        let weak = ui.as_weak();
+        ui.on_pick_import_file(move || {
+            let Some(w) = weak.upgrade() else { return };
+            let folder = state_import.borrow().current_file.clone();
+            let mut dialog = rfd::FileDialog::new()
+                .set_parent(&w.window().window_handle())
+                .add_filter(
+                    if w.get_rtl() {
+                        "مخططات خارجية (Excalidraw, GraphML, Gliffy, Lucidchart, Miro)"
+                    } else {
+                        "Imported diagrams (Excalidraw, GraphML, Gliffy, Lucidchart, Miro)"
+                    },
+                    compare::IMPORT_PICKER_TYPES,
+                );
+            if let Some(folder) = folder.as_deref().and_then(Path::parent) {
+                dialog = dialog.set_directory(folder);
+            }
+            w.set_picking(true);
+            let picked = dialog.pick_file();
+            w.set_picking(false);
+            if let Some(path) = picked
+                && !w.get_confirm_close()
+            {
+                open_import(&path, false, false);
+            }
+        });
+    }
 }
 
 /// The print window, over the drawing as it is at that moment.
@@ -3200,12 +3360,16 @@ fn editor_internal(
 
     {
         let handle = update_handle.clone();
+        let state_lang = state.clone();
         let weak = ui.as_weak();
         ui.on_refresh_language(move || {
             if let Some(h) = handle.as_ref() {
                 h.refresh_language();
             }
             if let Some(w) = weak.upgrade() {
+                if let Ok(s) = state_lang.try_borrow() {
+                    s.populate_compare_ui(&w);
+                }
                 w.invoke_refresh_view();
             }
         });
@@ -4030,7 +4194,9 @@ fn editor_internal(
                     return;
                 }
                 let result = s.flush().and_then(|()| {
-                    if output_extension(target)=="vsdx" && !w.get_visio_approved(){
+                    if rosoom_core::policy::is_visio_extension(&output_extension(target))
+                        && !w.get_visio_approved()
+                    {
                         let report=s.visio_report(w.get_rtl());
                         if !report.is_empty(){
                             w.invoke_ask_visio(path.clone(),export,report.into());
@@ -4176,6 +4342,7 @@ fn editor_internal(
     }
     let rows = state.borrow().rows.clone();
     writing::wire(&ui, &state, &rows, &installing);
+    compare::install(&ui, &state, &installing);
     saving::install(&ui, &state, &installing);
     saving::offer(&ui, &state);
     // After it: what an interrupted save left is asked about first.
@@ -4467,6 +4634,20 @@ mod tests {
                 "svg",
                 r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>"#,
             ),
+            ("excalidraw", r#"{"type":"excalidraw","elements":[]}"#),
+            (
+                "graphml",
+                r#"<graphml xmlns="http://graphml.graphdrawing.org/xmlns"><graph id="G"/></graphml>"#,
+            ),
+            (
+                "gliffy",
+                r#"{"contentType":"application/gliffy+json","stage":{"objects":[]}}"#,
+            ),
+            (
+                "gon",
+                r#"{"contentType":"application/gliffy+json","stage":{"objects":[]}}"#,
+            ),
+            ("json", r#"{"type":"miro","items":[]}"#),
             (
                 "fodg",
                 r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><office:body><office:drawing/></office:body></office:document>"#,
@@ -4592,6 +4773,8 @@ mod tests {
             copies: Default::default(),
             shapes: Default::default(),
             import_unshown: Vec::new(),
+            import_notice: None,
+            compare: Default::default(),
             rtl: false,
         };
         editor
@@ -4644,6 +4827,8 @@ mod tests {
             copies: Default::default(),
             shapes: Default::default(),
             import_unshown: Vec::new(),
+            import_notice: None,
+            compare: Default::default(),
             rtl: false,
         };
         editor.sync(&ui).unwrap();
@@ -4835,6 +5020,8 @@ mod tests {
             copies: Default::default(),
             shapes: Default::default(),
             import_unshown: Vec::new(),
+            import_notice: None,
+            compare: Default::default(),
             rtl: false,
         };
         editor.sync(&ui).unwrap();

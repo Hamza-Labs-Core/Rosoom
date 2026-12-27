@@ -11,7 +11,7 @@ const PARTS: usize = 20_000;
 const UNPACKED: usize = 256 * 1024 * 1024;
 
 /// The parts of a package. Each one is unpacked when it is needed.
-pub(super) struct Package<'p> {
+pub(crate) struct Package<'p> {
     zip: RefCell<zip::ZipArchive<Cursor<&'p [u8]>>>,
     /// Where each part is, and how large it says it is.
     parts: BTreeMap<String, (usize, usize)>,
@@ -20,7 +20,7 @@ pub(super) struct Package<'p> {
 
 /// Why a part cannot be used.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Unread {
+pub(crate) enum Unread {
     Damaged,
     /// Larger than a part can be, or than what is left for the whole file.
     Large {

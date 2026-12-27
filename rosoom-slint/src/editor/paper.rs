@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Page setup is a draft until Apply or Fit. Never log paths or image data.
 use super::*;
-use rosoom_core::edit::{Paper, Unit};
+use rosoom_core::edit::{MAX_COORD, Paper, PlanUnit, Unit};
 use slint::SharedString;
 
 pub(super) fn show(ui: &EditorWindow, p: &Paper) {
@@ -66,6 +66,29 @@ fn optional(s: &str) -> Option<String> {
     let s = s.trim();
     (!s.is_empty()).then(|| s.to_owned())
 }
+fn parse_plan_scale(s: &str, old: f32) -> Result<f32> {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return Ok(old);
+    }
+    let ascii: String = trimmed
+        .chars()
+        .map(|c| match c {
+            '٠'..='٩' => (b'0' + (c as u32 - '٠' as u32) as u8) as char,
+            '٫' => '.',
+            _ => c,
+        })
+        .collect();
+    let v = if let Some(("1", denom)) = ascii.split_once(':') {
+        let ratio = denom.trim().parse::<f32>()?;
+        ensure!(ratio.is_finite() && ratio > 0., "invalid plan scale ratio");
+        5000. / ratio
+    } else {
+        ascii.parse::<f32>()?
+    };
+    ensure!((0.01..=MAX_COORD).contains(&v), "invalid plan scale");
+    Ok(v)
+}
 
 impl Editor {
     pub(super) fn paper_action(&mut self, ui: &EditorWindow, action: i32) -> Result<()> {
@@ -85,6 +108,12 @@ impl Editor {
                 grid_color: p.grid_color.as_deref().unwrap_or_default().into(),
                 background: page.background.as_deref().unwrap_or_default().into(),
                 unit: u.symbol().into(),
+                plan_scale: format!("{:.4}", p.plan_scale)
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+                    .into(),
+                plan_unit: p.plan_unit.symbol().into(),
+                arabic_digits: p.arabic_digits,
                 ruler: p.ruler,
                 right: p.right,
                 existing: p.has_photo(),
@@ -128,10 +157,23 @@ impl Editor {
                 d.unit = next.symbol().into();
             }
             6 => std::mem::swap(&mut d.w, &mut d.h),
+            8 => {
+                let next = match PlanUnit::from_symbol(&d.plan_unit) {
+                    PlanUnit::Meter => PlanUnit::Cm,
+                    PlanUnit::Cm => PlanUnit::Foot,
+                    PlanUnit::Foot => PlanUnit::Inch,
+                    PlanUnit::Inch => PlanUnit::Meter,
+                };
+                d.plan_unit = next.symbol().into();
+                tracing::debug!(plan_unit = next.symbol(), "cycled floor plan unit");
+            }
             0 | 7 => {
                 let w = single(&d.w, unit, page.width)?;
                 let h = single(&d.h, unit, page.height)?;
                 p.unit = unit;
+                p.plan_scale = parse_plan_scale(&d.plan_scale, p.plan_scale)?;
+                p.plan_unit = PlanUnit::from_symbol(&d.plan_unit);
+                p.arabic_digits = d.arabic_digits;
                 p.ruler = d.ruler;
                 p.right = d.right;
                 p.grid = single(&d.spacing, unit, p.grid)?;
@@ -167,7 +209,12 @@ impl Editor {
                     self.sync(ui)?;
                     return Err(err);
                 }
-                tracing::debug!(fit = action == 7, "page setup applied");
+                tracing::debug!(
+                    fit = action == 7,
+                    plan_unit = self.active().paper.plan_unit.symbol(),
+                    arabic_digits = self.active().paper.arabic_digits,
+                    "page setup applied"
+                );
                 return Ok(());
             }
             _ => bail!("unknown page action"),

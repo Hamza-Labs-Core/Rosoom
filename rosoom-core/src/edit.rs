@@ -1081,6 +1081,55 @@ impl DiagramSession {
         Ok(session)
     }
 
+    /// Construct a clean, history-free session from offline-imported diagram pages.
+    pub(crate) fn from_imported_pages(pages: Vec<DiagramPage>, next_id: u64) -> Result<Self> {
+        ensure!(!pages.is_empty(), "invalid page count");
+        ensure!(pages.len() <= MAX_PAGES, Refusal::Large);
+        ensure!(
+            session_text_bytes(&pages) <= MAX_SESSION_TEXT_BYTES,
+            Refusal::Large
+        );
+        let mut session = Self::new_blank(1., 1.)?;
+        for page in &pages {
+            ensure!(validate_size(page.width, page.height).is_ok(), Refusal::Far);
+            ensure!(
+                page.name.len() <= 128
+                    && page.nodes.len() + page.edges.len() + page.layers.len()
+                        <= MAX_CELLS_PER_PAGE,
+                Refusal::Large
+            );
+            page.parent_first()?;
+            for node in &page.nodes {
+                ensure!(validate_box(node.bounds).is_ok(), Refusal::Far);
+                ensure!(
+                    node.label.len() <= MAX_LABEL_BYTES
+                        && (1.0..=512.).contains(&node.font_size)
+                        && (0.0..=64.).contains(&node.stroke_width),
+                    Refusal::Unusual
+                );
+            }
+            for edge in &page.edges {
+                ensure!(
+                    edge.label.len() <= MAX_LABEL_BYTES && (0.0..=64.).contains(&edge.stroke.width),
+                    Refusal::Unusual
+                );
+            }
+        }
+        session.next_id = next_id.max(2);
+        session.pages = pages;
+        Ok(session)
+    }
+
+    /// Drop any layout undo steps taken while preparing a freshly imported session.
+    pub(crate) fn reset_imported_history(&mut self) {
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.history_bytes = 0;
+        self.revision = 0;
+        self.next_revision = 1;
+        self.saved_revision = 0;
+    }
+
     /// True while an edit that required plain text is present.
     pub fn lost_label_formatting(&self) -> bool {
         self.pages.iter().any(|p| {
@@ -1527,21 +1576,56 @@ impl DiagramSession {
         let style = row
             .style()
             .ok_or_else(|| anyhow::anyhow!("install the set first"))?;
-        let style = crate::shapes::retain(&style)?;
-        let bounds = self
+        let mut style = crate::shapes::retain(&style)?;
+        let label = label.into();
+        let k = crate::shapes::key(&style);
+        let is_wall_or_open = label.is_empty()
+            && (crate::shapes::floorplan::is_wall_key(k)
+                || crate::shapes::floorplan::is_opening_key(k));
+        let (mut bounds, snapped_rot) = if is_wall_or_open {
+            let p_ref = self.pages.get(page).context("missing page")?;
+            let walls: Vec<_> = p_ref
+                .nodes
+                .iter()
+                .filter(|n| {
+                    n.layer == layer && n.source_style.is_wall() && n.rotation_deg.abs() < 0.1
+                })
+                .map(|n| (n.id, n.bounds, n.source_style.as_ref()))
+                .collect();
+            let (nb, nr, _) = crate::shapes::floorplan::snap_on_walls(&style, bounds, 0., &walls);
+            (nb, nr)
+        } else {
+            (bounds, 0.)
+        };
+        bounds = self
             .pages
             .get(page)
             .context("missing page")?
             .rack_drop(&style, layer, None, bounds)?;
+        if crate::shapes::floorplan::is_dimension_key(k) && !label.is_empty() {
+            set_style(&mut style, "rosoomDimAuto", None);
+        }
         let id = self.insert_node(page, layer, NodeKind::Rectangle, bounds, label)?;
         let node = self.pages[page].nodes.last_mut().unwrap();
+        if snapped_rot.abs() > 0.01 {
+            node.rotation_deg = snapped_rot;
+        }
         if matches!(
             style_value(&style, "rosoomUml"),
             Some("umlInitial" | "umlJunction" | "umlFork" | "umlJoin" | "endState")
         ) {
             node.fill = Some(node.stroke);
         }
-        if crate::shapes::key(&style).starts_with("mxgraph.signs.") {
+        if let Some(arch_fill) = crate::shapes::enterprise::default_fill(&style) {
+            node.fill = Some(arch_fill);
+        }
+        let k = crate::shapes::key(&style);
+        if let Some(fp_fill) = crate::shapes::floorplan::default_fill(k) {
+            node.fill = Some(fp_fill);
+        } else if crate::shapes::floorplan::is_dimension_key(k) {
+            node.fill = None;
+        }
+        if k.starts_with("mxgraph.signs.") {
             node.fill = Some(node.stroke);
             node.stroke[3] = 0;
         }
@@ -2405,7 +2489,29 @@ impl DiagramSession {
         validate_box(next)?;
         let page = &self.pages[page_idx];
         let node = &page.nodes[pos];
-        let next = page.rack_drop(&node.source_style, node.layer, Some(node_id), next)?;
+        let mut next = page.rack_drop(&node.source_style, node.layer, Some(node_id), next)?;
+        if node.source_style.is_wall() || node.source_style.is_opening() {
+            let walls: Vec<_> = page
+                .nodes
+                .iter()
+                .filter(|n| {
+                    n.id != node_id
+                        && n.layer == node.layer
+                        && n.source_style.is_wall()
+                        && n.rotation_deg.abs() < 0.1
+                })
+                .map(|n| (n.id, n.bounds, n.source_style.as_ref()))
+                .collect();
+            let (snapped, nr, _) = crate::shapes::floorplan::snap_on_walls(
+                &node.source_style,
+                next,
+                node.rotation_deg,
+                &walls,
+            );
+            if (nr - node.rotation_deg).abs() < 0.1 {
+                next = snapped;
+            }
+        }
         validate_box(next)?;
         let mut movement = self.pages[page_idx].movement(pos, next)?;
         let bytes = movement.swap(&mut self.pages[page_idx]);
@@ -2543,6 +2649,11 @@ impl DiagramSession {
         if node.is_mute() && has_text {
             // Where draw.io puts the label of a group.
             node.source_style = "group;".to_owned().into();
+        }
+        if node.source_style.is_dimension() {
+            let mut st = node.source_style.to_string();
+            set_style(&mut st, "rosoomDimAuto", (!has_text).then_some("1"));
+            node.source_style = st.into();
         }
         node.html_edited |= !matches!(edit, LabelEdit::Same);
         update_label(
@@ -3663,8 +3774,18 @@ impl DiagramPage {
         dp.paper.paint(&mut page.items);
         let hidden = dp.hidden();
         let mut table_lines = dp.table_lines(&hidden);
+        let has_schematic = dp.has_schematic_nodes();
         for (nodes, lines) in dp.paint_layers() {
+            let mut layer_walls: Vec<(Box2, &str, Color, f32)> = Vec::new();
             for node in nodes.filter(|n| !hidden.contains(&n.id)) {
+                if node.source_style.is_wall() && node.rotation_deg.abs() < 0.1 {
+                    layer_walls.push((
+                        node.bounds,
+                        &node.source_style,
+                        node.fill.unwrap_or(crate::shapes::floorplan::WALL_FILL),
+                        node.stroke_width,
+                    ));
+                }
                 if let Some(owners) = &mut owners {
                     owners.push((page.items.len(), Lettering::Shape(node.id)));
                 }
@@ -3747,7 +3868,20 @@ impl DiagramPage {
                         ),
                     ));
                 }
-                let label = if node.label.is_empty()
+                let computed_dim = if node.label.is_empty() && node.source_style.is_dimension() {
+                    crate::shapes::floorplan::dimension_label_for(
+                        &node.source_style,
+                        node.bounds,
+                        dp.paper.plan_scale,
+                        dp.paper.plan_unit,
+                        dp.paper.arabic_digits,
+                    )
+                } else {
+                    None
+                };
+                let label = if let Some(dim) = computed_dim.as_deref() {
+                    dim
+                } else if node.label.is_empty()
                     && node.cloud_style.is_none()
                     && node.picture.is_none()
                 {
@@ -3796,6 +3930,18 @@ impl DiagramPage {
                 let lines = table_lines.remove(&node.id).into_iter().flatten();
                 page.items.extend(lines.map(Item::Shape));
             }
+            if layer_walls.len() >= 2 {
+                page.items.extend(
+                    crate::shapes::floorplan::wall_seam_patches(&layer_walls)
+                        .into_iter()
+                        .map(Item::Shape),
+                );
+            }
+            let junction_dots = if has_schematic {
+                dp.junction_shapes_for(&lines)
+            } else {
+                Vec::new()
+            };
             // 2. Render connectors & edge labels using the shared high-craft connector resolver
             //    (same geometry serves screen, PNG, SVG, and PDF).
             for conn in lines {
@@ -3830,8 +3976,111 @@ impl DiagramPage {
                     });
                 }
             }
+            page.items
+                .extend(junction_dots.into_iter().map(Item::Shape));
         }
         Ok(page)
+    }
+
+    /// Return the ID of the floorplan wall that door/window `id` sits on, if any.
+    pub fn wall_host(&self, id: u64) -> Option<u64> {
+        let node = self.nodes.iter().find(|n| n.id == id)?;
+        if !node.source_style.is_opening() {
+            return None;
+        }
+        let walls: Vec<_> = self
+            .nodes
+            .iter()
+            .filter(|n| {
+                n.layer == node.layer && n.source_style.is_wall() && n.rotation_deg.abs() < 0.1
+            })
+            .map(|n| (n.id, n.bounds, n.source_style.as_ref()))
+            .collect();
+        crate::shapes::floorplan::find_wall_host(
+            &node.source_style,
+            node.bounds,
+            node.rotation_deg,
+            &walls,
+        )
+    }
+
+    /// Return the displayed physical size label for a floor-plan dimension shape.
+    pub fn dimension_text(&self, id: u64) -> Option<String> {
+        let node = self.nodes.iter().find(|n| n.id == id)?;
+        if !node.source_style.is_dimension() {
+            return None;
+        }
+        if !node.label.is_empty() {
+            return Some(node.label.clone());
+        }
+        crate::shapes::floorplan::dimension_label_for(
+            &node.source_style,
+            node.bounds,
+            self.paper.plan_scale,
+            self.paper.plan_unit,
+            self.paper.arabic_digits,
+        )
+    }
+
+    pub(crate) fn has_schematic_nodes(&self) -> bool {
+        self.nodes.iter().any(|n| n.source_style.is_schematic())
+    }
+
+    pub(crate) fn junction_dots_for(
+        &self,
+        lines: &[ResolvedConnector],
+    ) -> Vec<(f32, f32, f32, Color)> {
+        if lines.len() < 2 {
+            return Vec::new();
+        }
+        let edge_map: HashMap<u64, &DiagramEdge, ById> =
+            self.edges.iter().map(|e| (e.id, e)).collect();
+        let inputs: Vec<_> = lines
+            .iter()
+            .filter(|c| c.points.len() >= 2 && c.stroke.width > 0.)
+            .map(|c| {
+                let (free, oval) = if let Some(e) = c.edge.and_then(|id| edge_map.get(&id)) {
+                    (
+                        [e.from_node.is_none(), e.to_node.is_none()],
+                        [
+                            c.stroke.start_arrow
+                                && c.stroke.start_kind == crate::Arrow::Oval
+                                && c.stroke.start_fill,
+                            c.stroke.end_arrow
+                                && c.stroke.end_kind == crate::Arrow::Oval
+                                && c.stroke.end_fill,
+                        ],
+                    )
+                } else {
+                    ([false, false], [false, false])
+                };
+                crate::shapes::engineering::WireSegment {
+                    pts: c.points.as_slice(),
+                    free,
+                    oval,
+                    color: c.stroke.color,
+                    width: c.stroke.width,
+                }
+            })
+            .collect();
+        crate::shapes::engineering::detect_junctions(&inputs)
+    }
+
+    pub(crate) fn junction_shapes_for(&self, lines: &[ResolvedConnector]) -> Vec<crate::Shape> {
+        let dots = self.junction_dots_for(lines);
+        crate::shapes::engineering::junction_shapes(&dots)
+    }
+
+    /// Return the `(x, y)` coordinates of all schematic wire/pipe solder junction dots on this page.
+    pub fn schematic_junctions(&self) -> Vec<(f32, f32)> {
+        if !self.has_schematic_nodes() {
+            return Vec::new();
+        }
+        let resolved = resolve_connectors(self, None, false);
+        self.junction_dots_for(&resolved)
+            .into_iter()
+            .map(|(x, y, ..)| (x, y))
+            .collect()
     }
 }
 
@@ -4631,7 +4880,13 @@ pub(crate) fn validate_box(b: Box2) -> Result<()> {
 
 impl DiagramNode {
     /// A new shape as Rosoom makes it, without a style someone has set.
-    fn fresh(id: u64, kind: NodeKind, bounds: Box2, label: String, layer: usize) -> Self {
+    pub(crate) fn fresh(
+        id: u64,
+        kind: NodeKind,
+        bounds: Box2,
+        label: String,
+        layer: usize,
+    ) -> Self {
         let text = kind == NodeKind::TextBox;
         Self {
             local_position: None,
@@ -5112,7 +5367,7 @@ mod orth;
 mod outline;
 mod pages;
 mod paper;
-pub use paper::{Paper, Unit};
+pub use paper::{Paper, PlanUnit, Unit};
 mod layers;
 mod photo;
 mod route;

@@ -147,3 +147,38 @@ From File choose **Export interactive web page**, enter a new .html path and cho
 Choose a page and switch layers or tags on and off. Drag or use the arrow keys to pan. Use the wheel, <kbd>+</kbd> or <kbd>-</kbd> to zoom, <kbd>0</kbd> to fit and <kbd>1</kbd> for actual size. Press <kbd>Ctrl+F</kbd> to search all pages. Use <kbd>Enter</kbd> or <kbd>Shift+Enter</kbd> to jump between matches. Search reveals filtered results. Hover over a shape for details. Following a web link may require a connection.
 
 Use **Open** in Rosoom to edit the exported page. Save the drawing as .drawio or export a new web page. Browser view changes stay in the browser.
+
+## Import from other diagram tools
+
+Rosoom imports standard export files offline on your computer without sending anything over the network:
+
+- **Excalidraw** (`.excalidraw` and `.json`): rectangles, rounded rectangles, ellipses, diamonds, frames, text, bound labels, arrows and lines with shape bindings, freehand polylines, groups, colors and Arabic right-to-left text.
+- **GraphML** (`.graphml`): yEd shape nodes, group containers, polyline and curved edges, colors and labels, plus standard GraphML nodes and edges with automatic layered layout when coordinates are absent.
+- **Gliffy** (`.gliffy` and `.gon`): stages, layers, shapes, formatted labels, styles and constrained orthogonal or curved connectors.
+- **Lucidchart** (`.lucid` packages and standard JSON or GraphML exports): pages, flowchart shapes, sticky notes, containers and connected lines with waypoints and labels.
+- **Miro** (board `.json`, `.rtb` backups and Miro `.svg` exports with board metadata): frames, sticky notes, cards, shapes, text and connectors.
+
+To bring a diagram in:
+
+1. Press <kbd>Ctrl+O</kbd>, drag the file onto the window, or press <kbd>Ctrl+K</kbd> and choose **Import from Lucidchart, Gliffy, Miro, GraphML or Excalidraw**.
+2. Edit the imported shapes, labels and connectors as usual. If the source file contained vendor-specific widgets such as web embeds, hosted videos or external smart tables, Rosoom lists the omitted items honestly in the status bar.
+3. Press <kbd>Ctrl+S</kbd> or <kbd>Ctrl+Shift+S</kbd> to save your diagram as a standard `.drawio` file that opens in both Rosoom and draw.io. Your original export file on disk is never overwritten.
+
+## Compare two versions of a diagram
+
+Compare your open diagram against an earlier or newer `.drawio` or `.vsdx` file on disk without modifying either file:
+
+1. Open an editable diagram, then press <kbd>Ctrl+Shift+B</kbd>, click **Compare versions** in the status bar, or run **Compare diagram versions** from <kbd>Ctrl+K</kbd>.
+2. Choose the other diagram file on disk. Neither the open diagram nor the file on disk is altered, and your undo history stays untouched.
+3. Inspect the visual highlights on the canvas and the change list: **Added** (`+`), **Removed** (`−`, shown at its former position), **Moved / resized** (`⇄`, showing both old and new bounds) and **Text / style** (`✎`).
+4. Click any row or press <kbd>↑</kbd>, <kbd>↓</kbd>, <kbd>Page Up</kbd>, <kbd>Page Down</kbd>, <kbd>Home</kbd>, <kbd>End</kbd> and <kbd>Enter</kbd> to jump directly to that shape or connector, even on another page. Screen readers announce the position, page name and exact change summary.
+5. Choose **Choose file…** in the panel to compare against another version, or press <kbd>Esc</kbd> to close the comparison overlay.
+
+## Plug-ins, macros and safe automation
+
+When you open a `.drawio` file that requests draw.io plug-ins (`plugins`, `customPlugins`, `<plugin>`, HTML `<script>` tags or `javascript:` links) or a Visio package (`.vsdm`, `.vssm`, `.vstm` or `.vsdx` with `vbaProject.bin`) that contains VBA macros, Rosoom displays a security notice under the title bar.
+
+- **Never executed.** Rosoom never loads external plug-in scripts, never runs JavaScript inside labels or links, and never executes Visio VBA macros. Nothing is fetched over the network.
+- **Kept untouched on save.** When you edit the diagram and save it, Rosoom preserves the plug-in attributes, `<plugin>` tags and `vbaProject.bin` macro streams intact so colleagues who open the file in draw.io or Visio lose nothing.
+- **Keyboard access.** Press <kbd>F6</kbd> to focus the notice bar, and press <kbd>Esc</kbd> or choose **Dismiss notice** to hide it while you work.
+- **Safe built-in automation.** Instead of running arbitrary scripts, use Rosoom's offline built-in tools: **Diagram from text · SQL, PlantUML, Mermaid** from <kbd>Ctrl+K</kbd>, `%name%` placeholders in **Edit data** (<kbd>Ctrl+M</kbd>), **Find and replace** (<kbd>Ctrl+H</kbd>), **Auto layout** (<kbd>Ctrl+Shift+A</kbd>) and **Compare diagram versions** (<kbd>Ctrl+Shift+B</kbd>).

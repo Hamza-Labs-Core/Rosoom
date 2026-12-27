@@ -215,3 +215,32 @@ Search Shapes for **BPMN**. Add a start event, a user task, a gateway and an end
 Select a BPMN shape and press <kbd>Ctrl+E</kbd>. Press <kbd>Shift+Tab</kbd> from the style field to reach **BPMN kind**. Use the arrow keys to choose a kind, then <kbd>Ctrl+Enter</kbd> to apply or <kbd>Esc</kbd> to cancel. The label and connections stay in place. For a timer, choose **Non-interrupting boundary** and place it on the activity border. For a user task, choose **Toggle parallel instances**. Reopen the list to add a compensation mark.
 
 Select a connector and use the same list for sequence flow, message flow between participants, or an association with a data object. Save as draw.io to keep the editable settings. SVG exports the visible paths and marks.
+
+## Enterprise, systems and value streams
+
+In **All shapes**, search in English or Arabic for **ArchiMate**, **SysML** or **Value stream**.
+
+- **ArchiMate** covers strategy, business, application, technology, physical, motivation and implementation elements with their standard layer fills and corner badges, plus grouping, location and AND or OR junctions.
+- **SysML** includes blocks, interface and constraint blocks, requirements, packages, diagram frames, flow ports, item flows, activities and state boxes.
+- **Value stream** includes manufacturing and shared processes, data boxes, supplier or customer icons, inventory triangles, supermarkets, safety stock, FIFO lanes, kanban cards and posts, push and pull arrows, Kaizen bursts, Heijunka boxes and timeline ladders.
+
+Select an ArchiMate or SysML connector, or a flow port, and press <kbd>Ctrl+E</kbd>. Press <kbd>Shift+Tab</kbd> from the style field to choose a relationship or port direction, then press <kbd>Ctrl+Enter</kbd> to apply or <kbd>Esc</kbd> to cancel. Save as `.drawio` to keep the draw.io styles and relationship heads unchanged.
+
+## Draw a floor plan
+
+In **All shapes**, search for **Floor plan**.
+
+- Add **Wall**, **Corner wall**, **U wall** or **Room** shapes. When a wall meets another at a corner or T-junction, it snaps flush and hides the seam between them.
+- Move **Left door**, **Right door**, **Double door**, **Sliding door**, **Window** or **Bay window** onto a horizontal or vertical wall. The opening aligns with the wall thickness and shows the door swing arc. A screen reader announces when an opening sits on a wall.
+- Furnish rooms with **Desk**, **Workstation**, **Chair**, **Office chair**, **Table**, **Conference table**, **Sofa**, **Bookcase**, **Stairs**, **Spiral stairs**, **Elevator** and **Plant**.
+- Add **Dimension line** or **Bottom dimension line** with an empty label to show live physical measurements as you resize it. Set the scale, unit and digits in [Page setup and ruler](07-arrange-and-theme.md#page-setup-and-ruler). Press <kbd>F2</kbd> to type a fixed label, or clear the label to return to automatic measurement.
+
+## Circuits, pipes and fluid power
+
+In **All shapes**, search for **Electrical**, **Pipes and P&ID** or **Fluid power**.
+
+- **Electrical** provides resistors, capacitors, inductors, transformers, diodes, Zener diodes, LEDs, NPN, PNP and MOSFET transistors, operational amplifiers, AC, DC and battery sources, earth and chassis grounds, switches, fuses and logic gates.
+- **Pipes and P&ID** provides flanged pipes, reducers, gate, globe, ball, check and diaphragm control valves, centrifugal and gear pumps, compressors, pressure vessels, storage tanks, distillation columns, shell-and-tube heat exchangers, condensers and field, control-room and PLC instruments.
+- **Fluid power** provides ISO 1219 directional valves, hydraulic check, relief and throttle valves, single-acting and double-acting cylinders, fixed and variable hydraulic pumps, pneumatic compressors, hydraulic motors, filters, reservoirs and accumulators.
+
+Every symbol exposes fixed perimeter terminal points and starts new connectors at right angles. When a wire or pipe ends on another wire or pipe in a T-junction, or three or more branches meet at one point, Rosoom draws a filled junction dot automatically and leaves plain four-way crossings unmarked. Select a logic gate or process valve and press <kbd>Ctrl+E</kbd> to switch its variant while keeping attached lines. Save as `.drawio` to preserve ports, orthogonal routes and junction dots in draw.io.
