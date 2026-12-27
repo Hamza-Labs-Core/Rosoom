@@ -767,8 +767,10 @@ fn change_shape_searches_both_languages_and_announces_without_inserting() {
         hand.key(Key::DownArrow);
         let name = if rtl { "معين" } else { "Diamond" };
         assert_eq!(field.accessible_description().as_deref(), Some(name));
+        // key advances the mock clock by two seconds. Read the live message
+        // before its four-second timer clears it.
         hand.key(Key::Return);
-        hand.wait();
+        assert_eq!(ui.get_error(), "");
         assert!(!ui.get_cloud_open());
         assert_eq!(
             ui.get_route_status(),
@@ -783,6 +785,8 @@ fn change_shape_searches_both_languages_and_announces_without_inserting() {
                 .next()
                 .is_some()
         );
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_secs(5));
+        assert_eq!(ui.get_route_status(), "");
         let page = hand.page();
         assert_eq!(page.nodes.len(), 1);
         assert_eq!(page.nodes[0].kind, rosoom_core::edit::NodeKind::Diamond);
