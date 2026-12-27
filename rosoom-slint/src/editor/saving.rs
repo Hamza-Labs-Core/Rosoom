@@ -61,12 +61,11 @@ impl Saving {
     }
 }
 
-/// Files that hold the diagram as text the editor writes itself.
+/// Files that hold the diagram as text or package parts the editor writes itself.
 pub(super) fn replaceable(file: &Path) -> bool {
-    matches!(
-        output_extension(file).as_str(),
-        "drawio" | "dio" | "xml" | "vsdx"
-    )
+    let ext = output_extension(file);
+    matches!(ext.as_str(), "drawio" | "dio" | "xml")
+        || rosoom_core::policy::is_visio_extension(&ext)
 }
 
 pub(super) fn install(
@@ -186,7 +185,7 @@ impl Editor {
         {
             return Err(Some(crate::update::install_dir_save_error(rtl).into()));
         }
-        let visio = output_extension(&path) == "vsdx";
+        let visio = rosoom_core::policy::is_visio_extension(&output_extension(&path));
         let packed = self.flush().and_then(|()| {
             if visio {
                 self.session.write_vsdx(self.saving.visio_source())

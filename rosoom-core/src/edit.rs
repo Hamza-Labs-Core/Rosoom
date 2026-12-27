@@ -1081,6 +1081,55 @@ impl DiagramSession {
         Ok(session)
     }
 
+    /// Construct a clean, history-free session from offline-imported diagram pages.
+    pub(crate) fn from_imported_pages(pages: Vec<DiagramPage>, next_id: u64) -> Result<Self> {
+        ensure!(!pages.is_empty(), "invalid page count");
+        ensure!(pages.len() <= MAX_PAGES, Refusal::Large);
+        ensure!(
+            session_text_bytes(&pages) <= MAX_SESSION_TEXT_BYTES,
+            Refusal::Large
+        );
+        let mut session = Self::new_blank(1., 1.)?;
+        for page in &pages {
+            ensure!(validate_size(page.width, page.height).is_ok(), Refusal::Far);
+            ensure!(
+                page.name.len() <= 128
+                    && page.nodes.len() + page.edges.len() + page.layers.len()
+                        <= MAX_CELLS_PER_PAGE,
+                Refusal::Large
+            );
+            page.parent_first()?;
+            for node in &page.nodes {
+                ensure!(validate_box(node.bounds).is_ok(), Refusal::Far);
+                ensure!(
+                    node.label.len() <= MAX_LABEL_BYTES
+                        && (1.0..=512.).contains(&node.font_size)
+                        && (0.0..=64.).contains(&node.stroke_width),
+                    Refusal::Unusual
+                );
+            }
+            for edge in &page.edges {
+                ensure!(
+                    edge.label.len() <= MAX_LABEL_BYTES && (0.0..=64.).contains(&edge.stroke.width),
+                    Refusal::Unusual
+                );
+            }
+        }
+        session.next_id = next_id.max(2);
+        session.pages = pages;
+        Ok(session)
+    }
+
+    /// Drop any layout undo steps taken while preparing a freshly imported session.
+    pub(crate) fn reset_imported_history(&mut self) {
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.history_bytes = 0;
+        self.revision = 0;
+        self.next_revision = 1;
+        self.saved_revision = 0;
+    }
+
     /// True while an edit that required plain text is present.
     pub fn lost_label_formatting(&self) -> bool {
         self.pages.iter().any(|p| {
@@ -4831,7 +4880,13 @@ pub(crate) fn validate_box(b: Box2) -> Result<()> {
 
 impl DiagramNode {
     /// A new shape as Rosoom makes it, without a style someone has set.
-    fn fresh(id: u64, kind: NodeKind, bounds: Box2, label: String, layer: usize) -> Self {
+    pub(crate) fn fresh(
+        id: u64,
+        kind: NodeKind,
+        bounds: Box2,
+        label: String,
+        layer: usize,
+    ) -> Self {
         let text = kind == NodeKind::TextBox;
         Self {
             local_position: None,

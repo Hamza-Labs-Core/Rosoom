@@ -25,7 +25,7 @@ On macOS, the system may warn before the first launch. The archive is not signed
 
 Rosoom says: “Could not open ‘name’. The current diagram is unchanged.”
 
-- Check that the file is a `.drawio`, `.dio`, `.xml`, `.svg`, `.png`, `.vsdx` or `.odg` file.
+- Check that the file is a `.drawio`, `.dio`, `.xml`, `.svg`, `.png`, `.vsdx`, `.vsdm`, `.vssm`, `.vstm`, `.odg`, `.excalidraw`, `.graphml`, `.gliffy`, `.gon`, `.lucid`, `.rtb` or supported diagram `.json` file.
 - A file larger than 80 MB is not opened.
 - A damaged file is not opened.
 
@@ -63,6 +63,14 @@ The message is: “Could not complete the action. Check the values or choose a n
 - Rosoom does not save inside its own program folder. Choose a folder such as Documents.
 - An SVG or PNG path works in **Export** only, not in **Save as**.
 - Check that the folder exists and that you may write in it.
+
+## A file mentions plug-ins or macros
+
+A notice under the title bar says that the file includes draw.io plug-ins, embedded scripts or Visio VBA macros. Rosoom never runs code from diagram files and never fetches remote plug-ins. You can safely view, compare, edit and save the diagram; the original plug-in attributes and VBA macro streams stay untouched in the saved file. See [Plug-ins, macros and safe automation](02-open-and-save.md#plug-ins-macros-and-safe-automation).
+
+## Some widgets were skipped during import
+
+When you import a file from Excalidraw, GraphML, Gliffy, Lucidchart or Miro, the status bar lists any unsupported vendor-specific widgets such as web embeds, hosted videos or external images. Rosoom never downloads external links. Replace any omitted embed with a standard shape or local picture, then save as `.drawio`.
 
 ## Nothing helps
 
