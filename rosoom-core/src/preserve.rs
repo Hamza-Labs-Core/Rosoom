@@ -431,9 +431,12 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node, mark: Mar
     {
         delta.insert("html", Some("0"));
     }
+    let source = style_parts(input);
+    if delta.contains_key("fontFamily") && source.contains_key("fontSource") {
+        delta.insert("fontSource", None);
+    }
     // One opacity for the whole connector would still count for its line, and
     // draw.io multiplies the two.
-    let source = style_parts(input);
     if cell.attribute("edge") == Some("1")
         && !b.contains_key("opacity")
         && source.contains_key("opacity")

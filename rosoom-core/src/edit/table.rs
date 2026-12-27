@@ -244,6 +244,23 @@ impl DiagramPage {
         }
     }
 
+    // For removal a nested list is also a row. A swimlane list can look
+    // like a pool just because one of its rows is itself a swimlane.
+    pub(super) fn list_parent(&self, id: u64) -> Option<u64> {
+        let parent = self.node(self.node(id)?.group_id?)?;
+        if parent.holds() != Holds::List {
+            return None;
+        }
+        let rows = || self.nodes.iter().filter(|n| n.group_id == Some(parent.id));
+        let list = self.holds(parent) == Holds::List
+            || lane::is_list_style(&parent.source_style)
+            || (rows().any(|n| !is_lane(n) && n.bounds.w >= parent.bounds.w - 1.)
+                && rows()
+                    .filter(|n| is_lane(n))
+                    .all(|n| n.holds() == Holds::List));
+        list.then_some(parent.id)
+    }
+
     /// Visible tables and lists in page order, excluding pools.
     pub fn visible_tables(&self) -> impl Iterator<Item = &DiagramNode> {
         self.visible_nodes()
@@ -1054,8 +1071,28 @@ impl DiagramSession {
         let mut wiped = Vec::new();
         let mut removed = Vec::new();
         let mut shorter: Vec<u64> = Vec::new();
+        // Cut includes descendants in the selection. Only their outermost
+        // selected list takes up space in a surviving stack.
+        let lists = p
+            .nodes
+            .iter()
+            .filter(|n| chosen.contains(&n.id) && n.holds() == Holds::List)
+            .map(|n| n.id)
+            .collect();
+        let inside = p.below(lists);
         for &id in ids {
-            match p.table_part(id) {
+            if inside.contains(&id) {
+                continue;
+            }
+            let part = p
+                .list_parent(id)
+                .map(|table| TablePart {
+                    table,
+                    row: Some(id),
+                    cell: None,
+                })
+                .or_else(|| p.table_part(id));
+            match part {
                 Some(TablePart {
                     table,
                     row: Some(row),
@@ -1104,8 +1141,27 @@ impl DiagramSession {
                 lines.insert(e.id);
             }
         }
+        // Size each stack before its parent. Two removals in different
+        // branches must contribute to the same outer layout exactly once.
+        let mut levels = HashMap::new();
+        for mut table in shorter {
+            for level in 0..64 {
+                let depth = levels.entry(table).or_insert(0);
+                *depth = (*depth).max(level);
+                let Some(parent) = p.list_parent(table) else {
+                    break;
+                };
+                if chosen.contains(&parent) {
+                    break;
+                }
+                table = parent;
+            }
+        }
+        let mut order: Vec<_> = levels.into_iter().collect();
+        order.sort_unstable_by_key(|&(table, level)| (level, table));
         let mut plans = Vec::new();
-        for table in shorter {
+        let mut resized = HashMap::new();
+        for (table, _) in order {
             let rows = p.table_rows(table);
             let gap = p.row_gap(table);
             let mut height = p.box_of(table)?.h;
@@ -1115,10 +1171,14 @@ impl DiagramSession {
                 if gone.contains(&id) {
                     height -= h + gap;
                 } else {
-                    kept.push((id, h));
+                    let now = resized.get(&id).copied().unwrap_or(h);
+                    height += now - h;
+                    kept.push((id, now));
                 }
             }
-            plans.push((table, p.box_of(rows[0])?.y, kept, height.max(1.)));
+            let height = height.max(1.);
+            resized.insert(table, height);
+            plans.push((table, p.box_of(rows[0])?.y, kept, height));
         }
         let mut edits = std::collections::HashMap::new();
         for n in p

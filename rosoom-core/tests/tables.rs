@@ -950,3 +950,61 @@ fn spreadsheet_expands_at_the_last_cell_as_one_edit() {
         assert_eq!(texts(&s.pages()[0], t), before);
     }
 }
+
+#[test]
+fn deleting_or_cutting_a_nested_list_closes_each_stack() {
+    for (shape, dir, cut) in [("", "ltr", false), ("swimlane;", "rtl", true)] {
+        let list = format!(
+            "{shape}childLayout=stackLayout;horizontalStack=0;resizeParent=1;startSize=20;resizeLast=0;textDirection={dir};"
+        );
+        let cell = |id: &str, parent: &str, y: i32, h: i32, style: &str| {
+            format!(
+                r#"<mxCell id="{id}" parent="{parent}" value="{id}" vertex="1" style="{style}"><mxGeometry y="{y}" width="120" height="{h}" as="geometry"/></mxCell>"#
+            )
+        };
+        let xml = format!(
+            "<mxGraphModel>\n  <root>\n    <mxCell id=\"0\"/><mxCell id=\"1\" parent=\"0\"/>{}{}{}{}{}{}\n  </root>\n</mxGraphModel>",
+            cell("outer", "1", 10, 120, &list),
+            cell("middle", "outer", 20, 80, &list),
+            cell("inner", "middle", 20, 40, &list),
+            cell("child", "inner", 20, 20, "text;"),
+            cell("next", "middle", 60, 20, "text;"),
+            cell("last", "outer", 100, 20, "text;")
+        );
+        let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let before = write_drawio(&s).unwrap();
+        let id = s.pages()[0]
+            .nodes
+            .iter()
+            .find(|n| n.label == "inner")
+            .unwrap()
+            .id;
+        if cut {
+            s.cut_selection(0, &[id], [], |fragment| {
+                assert!(fragment.contains(r#"value="child""#));
+                Ok(())
+            })
+            .unwrap();
+        } else {
+            s.remove_selection(0, &[id]).unwrap();
+        }
+        let check = |s: &DiagramSession| {
+            let nodes = &s.pages()[0].nodes;
+            assert_eq!(nodes.len(), 4);
+            let bounds = |label: &str| nodes.iter().find(|n| n.label == label).unwrap().bounds;
+            assert_eq!((bounds("outer").h, bounds("middle").h), (80., 40.));
+            assert_eq!((bounds("next").y, bounds("last").y), (50., 70.));
+        };
+        check(&s);
+        let after = write_drawio(&s).unwrap();
+        assert!(after.contains("<mxGraphModel>\n  <root>\n    "));
+        check(&DiagramSession::from_drawio(after.as_bytes()).unwrap());
+        assert!(s.undo());
+        assert_eq!(write_drawio(&s).unwrap(), before);
+        assert!(s.redo());
+        assert_eq!(write_drawio(&s).unwrap(), after);
+        assert!(s.undo());
+        s.delete_node(0, id).unwrap();
+        check(&s);
+    }
+}

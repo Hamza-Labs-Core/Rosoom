@@ -2700,7 +2700,22 @@ impl DiagramSession {
 
     /// Validate the entire selection before creating a single undo checkpoint.
     pub fn delete_nodes(&mut self, page_idx: usize, node_ids: &[u64]) -> Result<()> {
-        ensure!(page_idx < self.pages.len(), "page index out of bounds");
+        let page = self
+            .pages
+            .get(page_idx)
+            .context("page index out of bounds")?;
+        if page.nodes.iter().any(|n| {
+            n.group_id.is_some()
+                && n.source_style.holds() == table::Holds::List
+                && node_ids.contains(&n.id)
+                && page.list_parent(n.id).is_some()
+        }) {
+            return self.remove_selection(page_idx, node_ids);
+        }
+        self.delete_nodes_raw(page_idx, node_ids)
+    }
+
+    fn delete_nodes_raw(&mut self, page_idx: usize, node_ids: &[u64]) -> Result<()> {
         if node_ids.is_empty() {
             return Ok(());
         }

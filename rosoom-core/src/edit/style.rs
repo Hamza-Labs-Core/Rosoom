@@ -481,11 +481,14 @@ impl DiagramNode {
         }
         if letters.font.is_empty() {
             self.font_family.clear();
-            if self.cloud_style.is_none() && style_value(&self.source_style, "fontFamily").is_some()
-            {
-                let mut style = self.source_style.to_string();
+            if style_value(self.own_style(), "fontFamily").is_some() {
+                let mut style = self.own_style().to_owned();
                 set_style(&mut style, "fontFamily", None);
-                self.source_style = style.into();
+                if self.cloud_style.is_some() {
+                    self.cloud_style = Some(style.into());
+                } else {
+                    self.source_style = style.into();
+                }
             }
         }
         Ok(())
@@ -602,7 +605,7 @@ impl DiagramEdge {
             self.set_type(&change);
         }
         if letters.font.is_empty() {
-            self.font_family.clear();
+            self.set_font("");
         }
     }
 
@@ -1318,12 +1321,15 @@ impl DiagramSession {
     pub fn set_style_text(&mut self, page: usize, cell: Cell, text: &str) -> Result<bool> {
         let sheet = self.pages.get(page).context("page index out of bounds")?;
         let before = sheet.style_text(cell).context("no style to edit")?;
-        let text = tidy(text);
+        let mut text = tidy(text);
         ensure!(text.len() <= MAX_STYLE, "style limit");
         if text == before {
             return Ok(false);
         }
         check(&text, &before)?;
+        if style_value(&before, "fontFamily") != style_value(&text, "fontFamily") {
+            set_style(&mut text, "fontSource", None);
+        }
         match cell {
             Cell::Shape(id) => {
                 let at = sheet.nodes.iter().position(|n| n.id == id);

@@ -86,7 +86,7 @@ fn put(b: Box2, down: bool, (at, len): (f32, f32)) -> Box2 {
 }
 
 /// What draw.io gives its lists of rows, and no pool.
-fn is_list_style(raw: &str) -> bool {
+pub(super) fn is_list_style(raw: &str) -> bool {
     let has = |key| style_value(raw, key).is_some();
     has("marginBottom") || has("resizeLast")
 }
@@ -1291,7 +1291,10 @@ impl DiagramSession {
             let Some(&part) = parts.get(id) else {
                 continue;
             };
-            if ids.contains(&part.pool) || plans.iter().any(|c| c.part.pool == part.pool) {
+            if ids.contains(&part.pool)
+                || plans.iter().any(|c| c.part.pool == part.pool)
+                || p.list_parent(*id) == Some(part.pool)
+            {
                 continue;
             }
             let (start, lanes) = p.lane_sizes(part)?;

@@ -181,3 +181,48 @@ fn wrong_values_change_nothing() {
     assert!(s.retype(5, &all, &[Retype::Bold(true)]).is_err());
     assert_eq!(s.revision(), before);
 }
+
+#[test]
+fn web_fonts_follow_only_the_original_family() {
+    let xml = r#"<mxGraphModel>
+  <root>
+    <mxCell id="0"/><mxCell id="1" parent="0"/>
+    <mxCell id="box" parent="1" vertex="1" value="Box" style="childLayout=stackLayout;horizontalStack=0;FONT"><mxGeometry width="120" height="60" as="geometry"/></mxCell>
+    <mxCell id="row" parent="box" vertex="1" value="Row" style="text;FONT"><mxGeometry y="30" width="120" height="30" as="geometry"/></mxCell>
+    <mxCell id="line" parent="1" edge="1" value="Line" style="FONT"><mxGeometry relative="1" as="geometry"><mxPoint x="10" y="100" as="sourcePoint"/><mxPoint x="250" y="100" as="targetPoint"/></mxGeometry></mxCell>
+    <mxCell id="more" parent="line" vertex="1" value="More" style="edgeLabel;FONT"><mxGeometry x="0.5" relative="1" as="geometry"/></mxCell>
+  </root>
+</mxGraphModel>"#.replace("FONT", "fontFamily=Web;fontSource=https://example.org/font.woff;custom=keep;");
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let labels = opened(&s);
+    assert_eq!(labels.len(), 4);
+    s.retype(0, &labels, &[Retype::Font("Web".into()), Retype::Size(19.)])
+        .unwrap();
+    let before = write_drawio(&s).unwrap();
+    assert_eq!(before.matches("fontSource=").count(), 4);
+    for label in &labels {
+        s.retype(0, &[*label], &[Retype::Font("Local".into())])
+            .unwrap();
+        assert_eq!(write_drawio(&s).unwrap().matches("fontSource=").count(), 3);
+        assert!(s.undo());
+    }
+    s.retype(0, &labels, &[Retype::Font("Local".into())])
+        .unwrap();
+    let after = write_drawio(&s).unwrap();
+    assert!(!after.contains("fontSource="));
+    assert_eq!(after.matches("custom=keep").count(), 4);
+    assert!(after.contains("<mxGraphModel>\n  <root>\n    "));
+    let again = reopen(&s);
+    assert_eq!(
+        again.pages()[0]
+            .typefaces(&opened(&again))
+            .iter()
+            .filter(|t| t.font == "Local")
+            .count(),
+        4
+    );
+    assert!(s.undo());
+    assert_eq!(write_drawio(&s).unwrap(), before);
+    assert!(s.redo());
+    assert_eq!(write_drawio(&s).unwrap(), after);
+}
