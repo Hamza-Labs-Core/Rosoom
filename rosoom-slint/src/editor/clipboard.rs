@@ -339,6 +339,52 @@ mod tests {
     }
 
     #[test]
+    fn paste_back_into_an_emptied_pool_three_levels_deep() {
+        i_slint_backend_testing::init_no_event_loop();
+        TEST_TEXT.set(Some(String::new()));
+        let ui = editor(None).unwrap();
+        let stack = "childLayout=stackLayout;horizontalStack=0;container=1;";
+        let mut xml =
+            String::from(r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#);
+        for (id, parent, style, h) in [
+            ("outer", "1", stack, 216),
+            ("middle", "outer", stack, 184),
+            ("inner", "middle", stack, 152),
+            ("lane", "inner", "horizontal=0;flipH=1;", 120),
+        ] {
+            xml.push_str(&format!(r#"<mxCell id="{id}" value="{id}" parent="{parent}" vertex="1" style="swimlane;startSize=32;{style}"><mxGeometry y="32" width="640" height="{h}" as="geometry"/></mxCell>"#));
+        }
+        xml.push_str("</root></mxGraphModel>");
+        let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let mut e = Editor::new(session, None, None, None);
+        e.rtl = true;
+        let lane = e
+            .active()
+            .nodes
+            .iter()
+            .find(|n| n.label == "lane")
+            .unwrap()
+            .id;
+        let inner = e.shape(lane).unwrap().group_id.unwrap();
+        e.cursor.nodes = vec![lane];
+        e.transfer(&ui, Command::Copy).unwrap();
+        assert!(e.lane_command(Command::RowRemove).unwrap());
+        assert_eq!(e.cursor.nodes, [inner]);
+        let empty = e.active().clone();
+        e.transfer(&ui, Command::Paste).unwrap();
+        let made = e.cursor.nodes[0];
+        assert_eq!(e.active().pool_lanes(inner), [made]);
+        assert_eq!(e.shape(made).unwrap().label, "lane");
+        let filled = e.active().clone();
+        e.command(Command::Undo).unwrap();
+        assert_eq!(e.cursor.nodes, [inner]);
+        assert_eq!(*e.active(), empty);
+        e.command(Command::Redo).unwrap();
+        assert_eq!(e.cursor.nodes, [made]);
+        assert_eq!(*e.active(), filled);
+    }
+
+    #[test]
     fn cut_paste_and_undo_between_windows_offline() {
         i_slint_backend_testing::init_no_event_loop();
         TEST_TEXT.set(Some(String::new()));

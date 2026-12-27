@@ -1177,6 +1177,10 @@ fn a_pool_without_lanes_is_still_a_pool() {
 
 /// A pool with a pool in it, and a lane below that one, which is `more` lower.
 fn with_inner(cells: &str, more: i32) -> DiagramSession {
+    nested(cells, more, false)
+}
+
+fn nested(cells: &str, more: i32, three: bool) -> DiagramSession {
     let stack = "childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontalStack=0;";
     let cell = |id: &str, parent: &str, style: &str, y: i32, h: i32| {
         format!(
@@ -1185,13 +1189,78 @@ fn with_inner(cells: &str, more: i32) -> DiagramSession {
     };
     let file = format!(
         r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{}{}{}{}{}{cells}</root></mxGraphModel>"#,
-        cell("outer", "1", stack, 0, 424 + more),
+        if three {
+            cell("root", "1", stack, 0, 576 + more)
+                + &cell("outer", "root", stack, 32, 424 + more)
+                + &cell("tail", "root", "horizontal=0;", 456 + more, 120)
+        } else {
+            cell("outer", "1", stack, 0, 424 + more)
+        },
         cell("inner", "outer", stack, 32, 272),
         cell("a", "inner", "horizontal=0;", 32, 120),
         cell("b", "inner", "horizontal=0;", 152, 120),
         cell("B", "outer", "horizontal=0;", 304 + more, 120),
     );
     DiagramSession::from_drawio(file.as_bytes()).unwrap()
+}
+
+#[test]
+fn refilling_an_inner_pool_keeps_its_place_in_every_ancestor() {
+    for three in [false, true] {
+        let mut s = nested("", 0, three);
+        let ids = ["a", "b"].map(|name| named(&s, name));
+        s.remove_selection(0, &ids).unwrap();
+        let mut s = reopened(&s);
+        let [outer, inner, sibling] = ["outer", "inner", "B"].map(|name| named(&s, name));
+        let empty = page(&s).clone();
+        assert_eq!(page(&s).lane_target(inner).unwrap().pool, inner);
+        assert_eq!(page(&s).pool_part(inner).unwrap().pool, outer);
+        // At three levels "outer" is itself a lane of "root".
+        for target in [sibling, outer].into_iter().take(if three { 1 } else { 2 }) {
+            let added = s.add_lane(0, target, true, "beside").unwrap();
+            assert_eq!(page(&s).pool_lanes(outer), [inner, sibling, added]);
+            assert!(page(&s).pool_lanes(inner).is_empty());
+            assert!(s.undo());
+            assert_eq!(*page(&s), empty);
+        }
+
+        // A copy longer than the available room moves every following lane.
+        let (source, pool) = with_pool(true, true);
+        let xml = page(&source)
+            .clipboard_xml(&page(&source).pool_lanes(pool), None)
+            .unwrap();
+        let copy = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        for paste in [false, true] {
+            let made = if paste {
+                s.paste_in_pool(0, inner, page(&copy)).unwrap().unwrap()
+            } else {
+                s.add_lane(0, inner, true, "المسار 1").unwrap()
+            };
+            assert_eq!(node(&s, made).group_id, Some(inner));
+            assert!(node(&s, made).source_style.contains("flipH=1"));
+            assert_eq!(page(&s).pool_lanes(inner).len(), if paste { 3 } else { 1 });
+            let filled = page(&s).clone();
+            let again = reopened(&s);
+            for doc in [&s, &again] {
+                let inner = named(doc, "inner");
+                assert_eq!(names(doc, named(doc, "outer")), ["inner", "B"]);
+                assert_eq!(names(doc, inner), names(&s, named(&s, "inner")));
+                let path = page(doc).pool_path(inner);
+                assert_eq!(path.len(), if three { 3 } else { 2 });
+                for pool in path {
+                    check(doc, pool, true);
+                    let n = node(doc, pool);
+                    let old = empty.nodes.iter().find(|v| v.label == n.label).unwrap();
+                    assert_eq!(n.bounds.h, old.bounds.h + if paste { 120. } else { 0. });
+                }
+            }
+            assert!(s.undo());
+            assert_eq!(*page(&s), empty);
+            assert!(s.redo());
+            assert_eq!(*page(&s), filled);
+            assert!(s.undo());
+        }
+    }
 }
 
 #[test]

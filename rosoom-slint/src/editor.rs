@@ -1527,6 +1527,8 @@ impl Editor {
         match cmd {
             Undo | Redo => {
                 let count = self.session.pages().len();
+                let lane = self.chosen_lane().filter(|(_, part)| part.lane.is_some());
+                let empty = lane.is_some_and(|(id, _)| self.empty_inner_pool(id));
                 if cmd == Undo {
                     self.session.undo();
                 } else {
@@ -1540,6 +1542,8 @@ impl Editor {
                 self.cursor.pick = None;
                 if count != self.session.pages().len() {
                     self.cursor = Cursor::default();
+                } else if let Some((id, part)) = lane {
+                    self.restore_lane_selection(id, part.pool, empty);
                 }
             }
             Select | Connect => {

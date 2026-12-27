@@ -157,6 +157,24 @@ impl DiagramPage {
         })
     }
 
+    /// Where Add lane and Paste insert. An emptied pool still acts as a lane
+    /// of its parent for layout, navigation and removal.
+    pub fn lane_target(&self, id: u64) -> Option<PoolPart> {
+        let part = self.pool_part(id)?;
+        if part.lane.is_some()
+            && let Some(n) = self.boxed(id)
+            && let Lanes::Stack { down } = n.source_style.lanes()
+            && self.is_empty_pool(n)
+        {
+            return Some(PoolPart {
+                pool: id,
+                lane: None,
+                down,
+            });
+        }
+        Some(part)
+    }
+
     /// A pool that has lost its last lane. A list of rows has the same layout, so
     /// this needs something that only pools have.
     pub(super) fn is_empty_pool(&self, n: &DiagramNode) -> bool {
@@ -920,10 +938,15 @@ impl DiagramSession {
     fn pool_of(&self, page: usize, id: u64) -> Result<(&DiagramPage, PoolPart)> {
         let p = self.pages.get(page).context("page")?;
         let part = p.pool_part(id).context("not in a pool")?;
-        let n = p.boxed(part.pool).context("pool")?;
+        Self::check_pool(p, part.pool)?;
+        Ok((p, part))
+    }
+
+    fn check_pool(p: &DiagramPage, pool: u64) -> Result<()> {
+        let n = p.boxed(pool).context("pool")?;
         ensure!(!n.locked && p.layers[n.layer].editable(), "node is locked");
         ensure!(!n.state.folded(), "a folded pool");
-        Ok((p, part))
+        Ok(())
     }
 
     /// Put a pool with lanes on the page.
@@ -985,7 +1008,9 @@ impl DiagramSession {
     /// Add an empty lane after this one, or before it. For the pool itself it
     /// comes at that end. Returns the new lane.
     pub fn add_lane(&mut self, page: usize, id: u64, after: bool, name: &str) -> Result<u64> {
-        let (p, part) = self.pool_of(page, id)?;
+        let p = self.pages.get(page).context("page")?;
+        let part = p.lane_target(id).context("not in a pool")?;
+        Self::check_pool(p, part.pool)?;
         let there = p.pool_lanes(part.pool);
         let end = if after { there.last() } else { there.first() };
         let Some(like) = part.lane.or(end.copied()) else {
@@ -1170,7 +1195,7 @@ impl DiagramSession {
         id: u64,
         source: &DiagramPage,
     ) -> Result<Option<u64>> {
-        let Some(part) = self.pages.get(page).and_then(|p| p.pool_part(id)) else {
+        let Some(part) = self.pages.get(page).and_then(|p| p.lane_target(id)) else {
             return Ok(None);
         };
         let place = part.lane.and_then(|lane| {
@@ -1227,7 +1252,7 @@ impl DiagramSession {
         if !own && p.boxed(part.pool).is_some_and(|n| n.state.folded()) {
             return self.paste_beside(page, part.pool, source);
         }
-        self.pool_of(page, part.pool)?;
+        Self::check_pool(p, part.pool)?;
 
         let (layer, to) = match like {
             Some(lane) => (lane.layer, lane.bounds),
