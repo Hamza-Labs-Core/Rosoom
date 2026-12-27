@@ -44,6 +44,23 @@ fn kind(part: &Part, rtl: bool) -> String {
         Part::Theme => ("theme colors", "ألوان السمة"),
         Part::Rest => ("shapes over the limit", "أشكال زائدة على الحد"),
         Part::Shadows => ("shadows over the limit", "ظلال زائدة على الحد"),
+        Part::Macros => ("macros that were not run", "وحدات ماكرو لم تُشغّل"),
+        Part::ThreeD => ("3D scenes", "مشاهد ثلاثية الأبعاد"),
+        Part::Animation => ("animations and media", "حركات ووسائط"),
+        Part::FormControl => ("form controls", "عناصر تحكّم النماذج"),
+        Part::ExternalPicture => ("external pictures", "صور خارجية"),
+        Part::CustomGeometry => ("custom shape formulas", "معادلات أشكال مخصّصة"),
+        Part::SkewTransform => ("skewed transforms", "تحويلات إمالة"),
+        Part::BinaryRecord(code) if code.is_empty() => {
+            ("unreadable binary records", "سجلات ثنائية تعذّرت قراءتها")
+        }
+        Part::BinaryRecord(code) => {
+            return if rtl {
+                format!("سجلات ثنائية تعذّرت قراءتها ({code})")
+            } else {
+                format!("unreadable binary records ({code})")
+            };
+        }
     };
     if rtl { ar } else { en }.into()
 }
@@ -62,7 +79,10 @@ pub(super) fn line(parts: &[&Unshown], rtl: bool) -> String {
         .into_iter()
         .map(|(part, names)| {
             let kind = kind(part, rtl);
-            if matches!(part, Part::Rest | Part::Shadows | Part::Theme) {
+            if matches!(
+                part,
+                Part::Rest | Part::Shadows | Part::Theme | Part::Macros
+            ) {
                 kind
             } else if names.len() > 2 || names.iter().any(|name| name.trim().is_empty()) {
                 format!("{kind} ({})", names.len())
@@ -123,5 +143,17 @@ mod tests {
         let cycle = one(Part::Background, "8");
         assert!(line(&[&cycle], false).contains("background references"));
         assert!(line(&[&cycle], true).contains("خلفيات"));
+        let macros = one(Part::Macros, "");
+        assert_eq!(
+            line(&[&macros], false),
+            "Not shown: macros that were not run"
+        );
+        assert_eq!(line(&[&macros], true), "لا يظهر هنا: وحدات ماكرو لم تُشغّل");
+        let scene3d = one(Part::ThreeD, "Cube");
+        assert!(line(&[&scene3d], false).contains("3D scenes"));
+        assert!(line(&[&scene3d], true).contains("ثلاثية الأبعاد"));
+        let binary = one(Part::BinaryRecord("0xFE".into()), "Shape 4");
+        assert!(line(&[&binary], false).contains("unreadable binary records (0xFE)"));
+        assert!(line(&[&binary], true).contains("سجلات ثنائية تعذّرت قراءتها (0xFE)"));
     }
 }

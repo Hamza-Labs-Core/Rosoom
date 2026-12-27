@@ -19,8 +19,10 @@ use std::{
 mod budget;
 mod copy;
 mod metadata;
+pub(crate) mod stencil;
 mod writer;
 pub use metadata::{VisioLayer, VisioPage, VisioShape};
+pub use stencil::{VisioMaster, VisioStencil, read_visio_stencil, visio_has_macros};
 mod outline;
 mod shade;
 mod sheet;
@@ -121,6 +123,7 @@ struct PageInfo<'a> {
     name: String,
     /// Its part, when the package has it.
     part: Option<&'a str>,
+    has_rel: bool,
     rels: &'a HashMap<String, String>,
     width: f64,
     height: f64,
@@ -141,6 +144,7 @@ impl<'a> PageInfo<'a> {
         Self {
             name: name.into(),
             part,
+            has_rel: part.is_some(),
             rels,
             width: 816.,
             height: 1056.,
@@ -434,6 +438,9 @@ fn read(d: &mut Document, files: &Package) -> Result<(State, Left)> {
             pages.push(PageInfo::plain(part, Some(part), rels(part)));
         }
     }
+    if pages.is_empty() && files.names().any(|name| name == "visio/document.xml") {
+        pages.push(PageInfo::plain("Page-1", None, &none));
+    }
     let mut themes = Themes::default();
     let mut room = THEME_NODES;
     let is_theme = |name: &&str| name.starts_with("visio/theme/") && name.ends_with(".xml");
@@ -461,6 +468,13 @@ fn read(d: &mut Document, files: &Package) -> Result<(State, Left)> {
         loose: !files.names().any(|name| name == "visio/document.xml"),
     };
     let state = draw(d, &file, &mut left, docs.get("visio/comments.xml"))?;
+    if super::office::has_opc_macros(files) {
+        d.unshown.push(Unshown {
+            page: 0,
+            part: Part::Macros,
+            name: String::new(),
+        });
+    }
     Ok((state, left))
 }
 
@@ -547,6 +561,7 @@ fn page_info<'a>(
             .unwrap_or("Page")
             .to_owned(),
         part,
+        has_rel: page.children().any(|n| tag(n) == "Rel"),
         rels,
         width,
         height,
@@ -690,6 +705,9 @@ fn draw(d: &mut Document, file: &File, left: &mut Left, comments: Option<&Xml>) 
                     out.comments
                         .push((*id, (author.clone(), date.clone(), body.clone())));
                 }
+            }
+            if info.part.is_none() && !info.has_rel {
+                continue;
             }
             let part = info.part.unwrap_or("");
             // A background is needed again and again, any other page once.

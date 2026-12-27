@@ -10,13 +10,15 @@ Rosoom follows the language and the theme of your computer. To choose your own, 
 
 ## What Rosoom can open
 
-The **Open** dialog offers native and imported diagram files: `.drawio`, `.dio`, `.xml`, `.svg`, `.png`, `.vsdx`, `.vsdm`, `.vssm`, `.vstm`, `.odg`, `.excalidraw`, `.graphml`, `.gliffy`, `.gon`, `.lucid`, `.rtb` and `.json`.
+The **Open** dialog offers native and imported diagram files: `.drawio`, `.dio`, `.xml`, `.svg`, `.png`, `.vsdx`, `.vsdm`, `.vsd`, `.vstx`, `.vstm`, `.vssx`, `.vssm`, `.odg`, `.html`, `.excalidraw`, `.graphml`, `.gliffy`, `.gon`, `.lucid`, `.rtb` and `.json`.
 
 - Most `.drawio` diagrams open for editing.
+- Open a Visio drawing (`.vsdx`, `.vsdm` or legacy binary `.vsd`) to edit pages, layers, shapes, Arabic and English labels, and connectors. Pressing <kbd>Ctrl+S</kbd> on a `.vsdx` or `.vsdm` saves in place, while pressing <kbd>Ctrl+S</kbd> on a `.vsd` opens **Save as** to write a new `.drawio` file and leaves the original `.vsd` unchanged.
+- Open a Visio template (`.vstx` or `.vstm`) to start an untitled diagram, or open a Visio stencil (`.vssx` or `.vssm`) to load its masters as a reusable custom shape library in **All shapes**.
+- Open an OpenDocument drawing (`.odg`) to edit its pages, layers, shapes, connectors, styles and bilingual or right-to-left text, then save your work as a new `.drawio` file without overwriting the `.odg`.
 - Diagrams exported from Excalidraw, GraphML (including yEd), Gliffy, Lucidchart and Miro open offline as editable diagrams that you can save as `.drawio`. See [Import from other diagram tools](02-open-and-save.md#import-from-other-diagram-tools).
 - If a `.drawio` file requests plug-ins or scripts, or a Visio file contains VBA macros, Rosoom shows a notice at the top: plug-ins and macros are never executed, and remain untouched in the file when you save. See [Plug-ins, macros and safe automation](02-open-and-save.md#plug-ins-macros-and-safe-automation).
 - A drawing that Rosoom can show but not edit, such as an SVG file without a diagram or a `.drawio` file with a shape tied to a connector, opens **view only**. A line at the top says: “View only: this diagram has parts Rosoom cannot edit.” You can zoom, change page and open another file, but you cannot change or save the drawing. See [A file opens view only](11-fix-problems.md#a-file-opens-view-only).
-- Open a Visio drawing (`.vsdx` or `.vsdm`) to edit shapes, labels and connectors. If conversion fails, Rosoom opens the drawing for viewing only.
 
 ## The window
 
@@ -50,8 +52,8 @@ Use the controls beside zoom in the status bar. These view changes leave the fil
 
 ## Edit and save a Visio drawing
 
-1. Open a `.vsdx` file. Select a shape to resize it or change its label. Drag a connector end to reconnect it. A complex shape may appear as a picture that you can move, resize and relabel.
+1. Open a `.vsdx`, `.vsd`, `.vstx` or `.vstm` file. Select a shape to resize it or change its label. Drag a connector end to reconnect it. A complex shape may appear as a picture that you can move, resize and relabel. Legacy `.vsd` files decode both Unicode and Arabic Windows-1256 text.
 2. Switch pages and edit layers. Backgrounds appear on locked layers. Unlock a layer before editing its shapes.
 3. Press <kbd>Ctrl+M</kbd> to edit data and links. The first field uses `visioLabel1` for its name and `visioValue1` for its value. Press <kbd>F8</kbd> for comments.
-4. Press <kbd>Ctrl+S</kbd> to save in place. To keep the original, choose **Save as** or **Export a copy** and enter a new path ending in `.vsdx`.
+4. Press <kbd>Ctrl+S</kbd> on a `.vsdx` file to save in place. On a `.vsd` drawing or a `.vstx` or `.vstm` template, pressing <kbd>Ctrl+S</kbd> opens **Save as** to write a new `.drawio` file without modifying the original Visio file. To export a new `.vsdx`, choose **Save as** or **Export a copy** and enter a fresh path ending in `.vsdx`.
 5. Check the counts in any warning before you save. Formulas can become fixed values and labels can lose formatting. Use <kbd>Tab</kbd> to move between choices or <kbd>Esc</kbd> to cancel without writing. Keep the original if you need the formulas.

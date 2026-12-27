@@ -61,7 +61,10 @@ impl Editor {
         // The drag image needs a vertex. Use the library arrow for the
         // temporary copy only. Dropping it creates an editable connector.
         let preview = match &item {
-            Item::Shape(key) if matches!(key.as_str(), "c4Relation" | "dfdFlow") => {
+            Item::Shape(key)
+                if matches!(key.as_str(), "c4Relation" | "dfdFlow")
+                    || self.is_1d_stencil_shape(key) =>
+            {
                 &Item::Shape("singleArrow".into())
             }
             other => other,

@@ -18,7 +18,7 @@ pub enum Row<'a> {
     Cloud(&'a Icon),
     GetOfficialSet(&'a AvailableSet<'a>),
 }
-fn normalize(s: &str) -> String {
+pub(crate) fn normalize(s: &str) -> String {
     s.trim()
         .chars()
         .take(4096)

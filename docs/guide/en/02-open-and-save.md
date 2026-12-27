@@ -24,13 +24,15 @@ Press <kbd>P</kbd> to pin a file at the top or unpin it. Use **Remove** or <kbd>
 2. If you have unsaved changes, Rosoom asks whether to save them first. The answers are the same as when you [close with unsaved changes](02-open-and-save.md#close-with-unsaved-changes).
 3. Choose the file.
 
+Visio stencils (`.vssx` and `.vssm`) open directly into **All shapes** while keeping your current diagram open. Visio templates (`.vstx` and `.vstm`) open as an untitled new diagram. OpenDocument drawings (`.odg`) and legacy binary Visio files (`.vsd`) open as editable diagrams that save to a new `.drawio` file. Rosoom never runs embedded macros and displays a notice whenever unexecuted macros or omitted parts are present.
+
 If Rosoom cannot read the file, your diagram stays as it was. A message says: “Could not open ‘name’. The current diagram is unchanged.” A file larger than 80 MB is not opened.
 
 ## Save
 
-Press <kbd>Ctrl+S</kbd>, or choose **File** > **Save**. Rosoom writes the whole diagram, with all its pages, to the open file. It writes the new version beside the file, checks it, and only then puts it in place of the old one.
+Press <kbd>Ctrl+S</kbd>, or choose **File** > **Save**. Rosoom writes the whole diagram, with all its pages, to the open `.drawio` or `.vsdx` file. It writes the new version beside the file, checks it, and only then puts it in place of the old one.
 
-A new diagram has no file yet, so the **Save as · .drawio** dialog opens.
+A new diagram, a diagram started from a `.vstx` or `.vstm` template, or an imported `.odg` or `.vsd` drawing does not overwrite its source file: pressing <kbd>Ctrl+S</kbd> opens the **Save as · .drawio** dialog instead.
 
 Rosoom asks before it saves in two cases:
 

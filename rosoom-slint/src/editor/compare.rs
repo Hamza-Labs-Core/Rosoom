@@ -15,8 +15,10 @@ const COMPARE_TYPES: &[&str] = &[
     "xml",
     "vsdx",
     "vsdm",
-    "vssm",
+    "vsd",
+    "vstx",
     "vstm",
+    "odg",
     "excalidraw",
     "graphml",
     "gliffy",
@@ -54,6 +56,11 @@ impl CompareState {
 
 fn load_baseline_session(path: &Path) -> Result<DiagramSession> {
     let bytes = read_file(path)?;
+    if output_extension(path) == "odg"
+        && let Ok((session, _)) = DiagramSession::from_odg(&bytes)
+    {
+        return Ok(session);
+    }
     if let Ok(session) = DiagramSession::from_drawio(&bytes) {
         return Ok(session);
     }
