@@ -6,7 +6,7 @@ use super::*;
 use crate::formats::drawio;
 
 /// What shapes give each other besides colours and letters, by draw.io's names.
-const PAINT: [&str; 22] = [
+const PAINT: [&str; 23] = [
     "shadow",
     "dashed",
     "dashPattern",
@@ -17,6 +17,7 @@ const PAINT: [&str; 22] = [
     "glass",
     "labelBackgroundColor",
     "labelBorderColor",
+    "math",
     "comic",
     "sketch",
     "fillWeight",
@@ -43,11 +44,12 @@ const SIDES: [&str; 7] = [
 ];
 
 /// Connector paint keys stored alongside the structured stroke.
-const LINE_PAINT: [&str; 14] = [
+const LINE_PAINT: [&str; 15] = [
     "arcSize",
     "shadow",
     "labelBackgroundColor",
     "labelBorderColor",
+    "math",
     "comic",
     "sketch",
     "jiggle",
@@ -980,6 +982,7 @@ fn check(text: &str, before: &str) -> Result<()> {
             | "entryDy" => number().is_some_and(|v| v.abs() <= 1000.),
             "points" => super::connect::custom_ports(value).is_some(),
             "exitPerimeter" | "entryPerimeter" => matches!(value, "0" | "1"),
+            "math" => matches!(value, "0" | "1" | "true" | "false"),
             "fontStyle" => value.parse::<u8>().is_ok(),
             "edgeStyle" => matches!(
                 value,

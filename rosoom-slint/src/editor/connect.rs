@@ -1491,9 +1491,15 @@ impl Editor {
 
     /// What the selection is, for a screen reader.
     pub(super) fn describe(&self, rtl: bool) -> String {
+        let page_math = self.active().paper.math;
         let name = |id: u64| {
             self.shape(id).map_or_else(String::new, |n| {
-                let label = n.label.split_whitespace().collect::<Vec<_>>().join(" ");
+                let raw_label = if n.cell_math(page_math) && rosoom_core::math::has_math(&n.label) {
+                    rosoom_core::math::spoken_label(&n.label, rtl)
+                } else {
+                    n.label.clone()
+                };
+                let label = raw_label.split_whitespace().collect::<Vec<_>>().join(" ");
                 let label = match (label.is_empty(), n.description()) {
                     (_, "") => label,
                     (true, description) => description.to_owned(),
@@ -1588,12 +1594,25 @@ impl Editor {
                 format!("{count} connectors selected")
             };
         }
-        if let Some(text) = self
+        if let Some((e, label, text)) = self
             .drawn_edge()
             .zip(self.cursor.label)
-            .and_then(|(e, label)| e.label_text(label))
+            .and_then(|(e, label)| Some((e, label, e.label_text(label)?)))
         {
-            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let has_math = match label {
+                None => e.cell_math(page_math),
+                Some(lid) => e
+                    .labels
+                    .iter()
+                    .find(|l| l.id == lid)
+                    .is_some_and(|l| l.cell_math(e, page_math)),
+            };
+            let spoken = if has_math && rosoom_core::math::has_math(text) {
+                rosoom_core::math::spoken_label(text, rtl)
+            } else {
+                text.to_owned()
+            };
+            let text = spoken.split_whitespace().collect::<Vec<_>>().join(" ");
             return if rtl {
                 format!("تسمية الموصل «\u{2068}{text}\u{2069}»")
             } else {

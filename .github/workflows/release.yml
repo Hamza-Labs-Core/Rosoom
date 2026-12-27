@@ -40,6 +40,7 @@ jobs:
         LICENSE
         packaging/KUBERNETES-LICENSE.txt
         packaging/TABLER-LICENSE.txt
+        packaging/DICTIONARY-LICENSES.txt
         docs/font-licenses/Alexandria-OFL.txt
         docs/font-licenses/Caladea-OFL.txt
         docs/font-licenses/Cantarell-OFL.txt

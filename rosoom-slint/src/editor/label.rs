@@ -25,10 +25,10 @@ pub(super) struct Held {
 #[derive(Clone)]
 pub(super) struct Typing {
     /// The connector, or the cell of a table.
-    edge: u64,
-    cell: bool,
+    pub(super) edge: u64,
+    pub(super) cell: bool,
     /// The label that is there already, or the place for a new one.
-    label: Option<Option<u64>>,
+    pub(super) label: Option<Option<u64>>,
     place: Place,
     pub(super) at: Point,
     pub(super) text: String,

@@ -15,4 +15,5 @@ Rosoom does not have these features in this version.
 - **A list of recent files.**
 - **Change the words of a very long label with formatting.** Rosoom reads the first 4,096 bytes of its text. The label stays as it is in the file.
 - **Format only some words in the label of a connector or in a table cell.** The whole text changes.
+- **Checking the spelling of languages other than Arabic and English, and grammar.** Only Arabic and English words are checked.
 - **Accessibility tags in a PDF.** A PDF made from the print window has none.

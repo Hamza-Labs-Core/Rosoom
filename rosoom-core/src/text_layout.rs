@@ -23,7 +23,7 @@ pub(crate) struct Natural {
     down: f32,
 }
 
-fn face(font: &str, bold: bool, italic: bool) -> Font {
+pub(crate) fn face(font: &str, bold: bool, italic: bool) -> Font {
     if font == "Alexandria" {
         nosos_text::FontRegistry::default().resolve(font, if bold { 700 } else { 400 }, italic)
     } else {
@@ -32,6 +32,19 @@ fn face(font: &str, bold: bool, italic: bool) -> Font {
 }
 
 impl Natural {
+    fn from_math(layout: &crate::math::MathBoxLayout) -> Self {
+        Self {
+            width: layout.max_width.max(1.),
+            sizes: layout
+                .lines
+                .iter()
+                .map(|l| (l.ascent + l.descent) / 1.3)
+                .collect(),
+            up: layout.lines.first().map_or(0., |l| l.ascent),
+            down: layout.lines.last().map_or(0., |l| l.descent),
+        }
+    }
+
     fn of(text: &TextBox, lines: &[Line]) -> Option<Self> {
         // The highest and the lowest place of the letters of a line.
         let reach = |line: &Line| {
@@ -66,6 +79,11 @@ impl TextBox {
 
     /// Its size with the lines that it is broken into.
     pub(crate) fn drawn(&self) -> Natural {
+        if self.has_math()
+            && let Some(layout) = crate::math::layout_math_box(self)
+        {
+            return Natural::from_math(&layout);
+        }
         let natural = self.natural();
         if self.no_wrap || natural.width <= self.content_box().w {
             return natural;
@@ -102,6 +120,12 @@ impl TextBox {
 
     /// The highest and the lowest place of its letters.
     pub(crate) fn letters_reach(&self) -> (f32, f32) {
+        if self.has_math()
+            && let Some(layout) = crate::math::layout_math_box(self)
+        {
+            let top = layout.first_baseline(self) - layout.lines.first().map_or(0., |l| l.ascent);
+            return (top, top + layout.total_height);
+        }
         let drawn = self.drawn();
         let first = self.first_baseline(&drawn.sizes);
         let last = first + drawn.sizes.iter().skip(1).sum::<f32>() * 1.3;
@@ -143,6 +167,18 @@ impl TextBox {
 
     /// Its size without wrapping.
     fn natural(&self) -> Natural {
+        if self.has_math() {
+            let free = TextBox {
+                bounds: Box2::new(0., 0., 100000., 100000.),
+                insets: [0.; 4],
+                no_wrap: true,
+                ellipsize: false,
+                ..self.clone()
+            };
+            if let Some(layout) = crate::math::layout_math_box(&free) {
+                return Natural::from_math(&layout);
+            }
+        }
         let measure = || {
             let free = TextBox {
                 bounds: Box2::new(0., 0., 100000., 100000.),

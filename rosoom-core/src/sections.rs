@@ -111,13 +111,22 @@ impl Sections {
                         let size = tallest(&row);
                         row.rtl = Some(rtl);
                         row.align = align.unwrap_or(t.align);
-                        row.bounds = Box2::new(area.x, y - size * ABOVE, area.w, size * 2.2);
+                        let step = if row.has_math() {
+                            let mut probe = row.clone();
+                            probe.bounds = Box2::new(0., 0., room.max(1.), 100000.);
+                            probe.insets = [0.; 4];
+                            probe.lines_height().max(size * LINE)
+                        } else {
+                            size * LINE
+                        };
+                        row.bounds =
+                            Box2::new(area.x, y - size * ABOVE, area.w, step.max(size * 2.2));
                         row.insets = [left, size * (ABOVE + BASELINE - 1.), right, 0.];
                         if !flow.cut {
                             widen(&mut row, room);
                         }
                         texts.push(row);
-                        y += size * LINE;
+                        y += step;
                     }
                 }
             }
@@ -254,7 +263,7 @@ fn tallest(row: &TextBox) -> f32 {
 
 /// Make the box of a line as wide as the line, since text is cut there.
 fn widen(row: &mut TextBox, room: f32) {
-    if row.text.chars().count() as f32 * tallest(row) * 1.1 <= room {
+    if !row.has_math() && row.text.chars().count() as f32 * tallest(row) * 1.1 <= room {
         return;
     }
     let more = row.natural_width() + 0.5 - room;

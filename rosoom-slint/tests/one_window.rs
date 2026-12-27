@@ -749,7 +749,9 @@ fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
     let ids: Vec<_> = offered.iter().map(|c| c.id).collect();
     assert_eq!(
         ids,
-        [24, 27, 28, 29, 32, 33, 34, 36, 39, 40, 48, 98, 99, 200, 201]
+        [
+            24, 27, 28, 29, 32, 33, 34, 36, 39, 40, 48, 98, 99, 173, 200, 201
+        ]
     );
 
     // Find (98) opens the search, which goes to a result.

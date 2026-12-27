@@ -15,6 +15,7 @@ pub mod import;
 pub mod label;
 pub mod layout;
 pub mod libraries;
+pub mod math;
 mod network;
 #[cfg(not(target_arch = "wasm32"))]
 mod new_name;
@@ -343,6 +344,14 @@ pub struct TextBox {
     pub paragraphs: Vec<Paragraph>,
     /// The file names no colour for it. Lowering a page settles this.
     pub plain_ink: bool,
+    /// Render draw.io LaTeX and AsciiMath delimiters (`$$...$$`, `\(...\)`, `\[...\]`, `` `...` ``).
+    pub math: bool,
+}
+impl TextBox {
+    #[inline]
+    pub fn has_math(&self) -> bool {
+        self.math && math::may_contain_math(&self.text)
+    }
 }
 /// How the lines of a part of a label stand, from the byte `start` on.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -372,6 +381,7 @@ impl Default for TextBox {
             rtl: None,
             paragraphs: vec![],
             plain_ink: false,
+            math: false,
         }
     }
 }

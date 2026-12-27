@@ -14,7 +14,8 @@ import { AboutSlint, Button, CheckBox, ComboBox, Palette, Slider, TextEdit, Line
 import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, DataField, Preset, DragSource, DragStep, HeadButton, PickButton, BrushButton, TextOps, ListEdit, Part } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
-export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit, Part, FileNames, RecoveredAnswer, PrintState, PrintRow, PrintRowKind }
+import { SpellCard, Spelling, SpellingState } from "spelling.slint";
+export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit, Part, FileNames, RecoveredAnswer, PrintState, PrintRow, PrintRowKind, Spelling, SpellingState }
 // The Settings and help windows of the Kit, and what fills them.
 export { CaretKeys, MaktabSettings, SettingsWindow, PageView, PageSample, MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
 
@@ -43,7 +44,7 @@ export struct ShapeTile { key:string, label:string, art:image, top:int, col:int 
 export struct CloudTile { pinnable:bool, starred:bool, label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, rename-page, copy-page, page-up, page-down, replace-one, replace-all, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, select-kind, select-connected, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, reroute, next-start, next-end, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, row-sort, column-add, column-remove, column-left, column-right, cell-merge, cell-split, row-header, row-fill, column-fill, uml-association, uml-directed, uml-aggregation, uml-composition, uml-generalization, uml-realization, uml-dependency, uml-call, uml-async, uml-reply, uml-transition, uml-flow, uml-link, uml-containment, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, paint-style, keep-painting, give-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find, comments, create-subpage }
+export enum Command { undo, redo, select, connect, add-page, delete-page, rename-page, copy-page, page-up, page-down, replace-one, replace-all, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, select-kind, select-connected, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, reroute, next-start, next-end, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, row-sort, column-add, column-remove, column-left, column-right, cell-merge, cell-split, row-header, row-fill, column-fill, uml-association, uml-directed, uml-aggregation, uml-composition, uml-generalization, uml-realization, uml-dependency, uml-call, uml-async, uml-reply, uml-transition, uml-flow, uml-link, uml-containment, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, paint-style, keep-painting, give-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find, comments, create-subpage, toggle-math }
 /// Where a shape is dragged from, and which one it is there.
 export enum DragFrom { preset, shape, cloud }
 export struct DragItem { from:DragFrom, key:string, index:int }
@@ -1395,7 +1396,7 @@ export struct PaperDraft {
     w:string, h:string, margin:string, spacing:string, unit:string,
     plan-scale:string, plan-unit:string, arabic-digits:bool,
     background:string, grid-color:string, vertical:string, horizontal:string,
-    path:string, existing:bool, ruler:bool, right:bool,
+    path:string, existing:bool, ruler:bool, right:bool, math:bool,
 }
 
 component PaperEntry inherits Rectangle {
@@ -2404,6 +2405,7 @@ export component EditorWindow inherits Window {
         root.find-open = false;
         root.replace-mode = false;
         root.outline-open = false;
+        if Spelling.card.shown { Spelling.run("close", ""); }
         if root.compare-open {
             root.close-compare();
             root.focus-editor();
@@ -3226,6 +3228,7 @@ export component EditorWindow inherits Window {
     private property <float> first-vertical: max(0,floor(-sheet.y / root.ruler-step));
     in-out property <PaperDraft> paper-draft;
     in-out property <bool> paper-error;
+    in property <bool> page-math;
     out property <bool> paper-open;
     // 0 apply, 1 load, 2 A4, 3 A3, 4 Letter, 5 units, 6 swap, 7 fit.
     callback paper-action(int) -> bool;
@@ -3983,6 +3986,10 @@ export component EditorWindow inherits Window {
         { id: 208, ar: "فحص قواعد المخطط", en: "Check diagram rules", keys: "Ctrl+F9" },
         { id: 108, ar: "رسم من نص SQL أو PlantUML أو Mermaid", en: "Diagram from text · SQL, PlantUML, Mermaid", keys: "" },
         { id: 142, ar: "قراءة الرسم وفحص إمكانية الوصول", en: "Read diagram and check accessibility", keys: "Shift+F9" },
+        { id: 170, ar: "التدقيق الإملائي", en: "Check spelling", keys: "F7" },
+        { id: 171, ar: Spelling.marking ? "إيقاف علامات التدقيق الإملائي أثناء الكتابة" : "التدقيق الإملائي أثناء الكتابة", en: Spelling.marking ? "Hide spelling marks while typing" : "Check spelling as you type", keys: "" },
+        { id: 172, ar: root.page-math ? "إيقاف تنضيد المعادلات الرياضية" : "تنضيد المعادلات الرياضية", en: root.page-math ? "Turn off mathematical typesetting" : "Mathematical typesetting", keys: "" },
+        { id: 173, ar: "خريطة عامة", en: "Overview map", keys: root.view-only ? "F7" : "Alt+F7" },
         { id: 99, ar: "التعليقات", en: "Comments", keys: "F8" },
         { id: 169, ar: "بحث واستبدال", en: "Find and replace", keys: "Ctrl+H" },
         { id: 165, ar: "تغيير اسم الصفحة", en: "Rename page", keys: "" },
@@ -4156,6 +4163,16 @@ export component EditorWindow inherits Window {
             if root.settle-fields() { root.open-source(); }
         }
         else if id == 142 { root.show-outline(true); }
+        else if id == 170 && !root.view-only {
+            root.finish-composing();
+            if root.flush() {
+                if root.text-open { root.stop-writing(); }
+                Spelling.run("next", "");
+            }
+        }
+        else if id == 171 && !root.view-only { Spelling.run("mark", ""); }
+        else if id == 172 && !root.view-only { root.command(Command.toggle-math); }
+        else if id == 173 { root.toggle-map(); }
         else if id == 99 { root.command(Command.comments); }
         else if id == 98 { root.replace-mode = false; root.command(Command.find); }
         else if id == 169 && !root.view-only { root.replace-mode = true; root.command(Command.find); }
@@ -4201,7 +4218,7 @@ export component EditorWindow inherits Window {
     // Credits and licenses.
     about := PopupWindow {
         x: (root.width - self.width)/2; y: (root.height - self.height)/2;
-        width: min(460px,root.width); height: min(488px,root.height);
+        width: min(460px,root.width); height: min(524px,root.height);
         // Stays open after a click inside, to show that the version was copied.
         close-policy: close-on-click-outside;
         Rectangle { background: Tokens.popover; border-width: 1px; border-color: Tokens.border-control; border-radius: 10px; }
@@ -4250,6 +4267,11 @@ export component EditorWindow inherits Window {
             }
             Text {
                 text: Tokens.rtl ? "أيقونات من Tabler Icons · رخصة MIT" : "Icons from Tabler Icons · MIT License";
+                horizontal-alignment: Tokens.rtl ? right : left;
+                color: Tokens.ink;
+            }
+            Text {
+                text: Tokens.rtl ? "قواميس الإنجليزية والعربية (SCOWL وAyaspell)" : "English and Arabic dictionaries (SCOWL and Ayaspell)";
                 horizontal-alignment: Tokens.rtl ? right : left;
                 color: Tokens.ink;
             }
@@ -4418,7 +4440,7 @@ export component EditorWindow inherits Window {
                     if e.text == Key.Tab || e.text == Key.Backtab {return accept;}
                     return reject;
                 }
-                if root.compare-open && !root.dialog-open && !root.file-menu && !root.templates-open && !root.design-open && !root.cloud-open && !root.asking {
+                if root.compare-open && !root.dialog-open && !root.file-menu && !root.templates-open && !root.design-open && !root.cloud-open && !root.asking && !Spelling.card.shown && !root.text-open && !root.typing-open {
                     if e.text == Key.Escape {
                         root.close-compare();
                         root.focus-editor();
@@ -4517,7 +4539,7 @@ export component EditorWindow inherits Window {
                     if e.text == Key.Escape { root.close-cloud(); return accept; }
                     return reject;
                 }
-                if root.steps-open && !root.dialog-open {
+                if root.steps-open && !root.dialog-open && !Spelling.card.shown && !root.text-open && !root.typing-open {
                     if e.text == Key.Escape || (e.text == Key.F5 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift) {
                         if !e.repeat { root.close-steps(); }
                         return accept;
@@ -4703,6 +4725,27 @@ export component EditorWindow inherits Window {
                         else if e.text == Key.End { root.font-row = last; }
                         return accept;
                     }
+                    // Close the spelling card on Escape before anything behind it.
+                    if Spelling.card.shown && e.text == Key.Escape {
+                        Spelling.run("close", "");
+                        return accept;
+                    }
+                    if !root.confirm-close && !root.dialog-open && !root.has-composition && e.text == Key.F7 && !e.modifiers.control && !e.modifiers.meta {
+                        if e.modifiers.alt && !e.modifiers.shift {
+                            if !e.repeat { root.toggle-map(); }
+                            return accept;
+                        }
+                        if !e.modifiers.alt && !e.modifiers.shift && !root.view-only {
+                            if !e.repeat {
+                                root.finish-composing();
+                                if root.flush() {
+                                    if root.text-open { root.stop-writing(); }
+                                    Spelling.run("next", "");
+                                }
+                            }
+                            return accept;
+                        }
+                    }
                     // A field of the inspector goes back to what it was.
                     if e.text == Key.Escape && !root.confirm-close && !root.dialog-open && root.inspector-shown && inspector.has-inline-focus && root.drop-draft(inspector.focused-field) {
                         if root.text-open { root.back-to-words(); } else { self.focus(); }
@@ -4754,7 +4797,7 @@ export component EditorWindow inherits Window {
                                 if !e.repeat {root.change-picker();}
                                 return accept;
                             }
-                            if e.text == Key.F7 {
+                            if e.text == Key.F7 && root.view-only {
                                 if !e.repeat { root.toggle-map(); }
                                 return accept;
                             }
@@ -5638,6 +5681,15 @@ export component EditorWindow inherits Window {
                                     width: 10px; height: 10px; border-radius: 2px; border-width: 1.5px; border-color: Tokens.accent; background: white;
                                 }
                             }
+                            if Spelling.marking && Spelling.wave != "" && !root.view-only: PageLine {
+                                line: {
+                                    commands: Spelling.wave,
+                                    box: { left: -250, top: -250, w: root.doc-width + 500, h: root.doc-height + 500, angle: 0 },
+                                };
+                                zoom: root.scale; page-x: sheet.x; page-y: sheet.y;
+                                room-width: stage.width; room-height: stage.height;
+                                stroke: root.page-dark ? #f87171 : #dc2626; stroke-width: 1.5px;
+                            }
                             if root.ink-line.commands != "": PageLine {
                                 line: root.ink-line; zoom: root.scale; page-x: sheet.x; page-y: sheet.y;
                                 room-width: stage.width; room-height: stage.height; stroke: Tokens.accent; stroke-width: 2px;
@@ -5810,6 +5862,11 @@ export component EditorWindow inherits Window {
                                             // The menu is for what is under the pointer, so the brush goes first.
                                             if root.painting > 0 { root.command(Command.cancel); }
                                             if root.painting > 0 { self.button = PointerEventButton.other; return; }
+                                            if !root.connecting && Spelling.at(self.px, self.py) {
+                                                root.duplicate-drag = false;
+                                                self.button = PointerEventButton.other;
+                                                return;
+                                            }
                                             if !root.connecting {
                                                 root.pointer(Gesture.down,self.px,self.py,false);
                                                 // Right-click keeps an existing multi-selection intact.
@@ -5940,6 +5997,16 @@ export component EditorWindow inherits Window {
                                 height: clamp(label-input.preferred-height + 12px,32px,max(32px,parent.height - 16px));
                                 background: Tokens.popover; border-radius: 6px; border-width: 2px; border-color: Tokens.focus; clip: true;
                                 TouchArea { mouse-cursor: text; }
+                                if Spelling.marking && Spelling.typing-wave != "": Path {
+                                    x: 0px; y: 0px; width: parent.width; height: parent.height;
+                                    viewbox-x: 0; viewbox-y: 0;
+                                    viewbox-width: parent.width / 1px;
+                                    viewbox-height: parent.height / 1px;
+                                    commands: Spelling.typing-wave;
+                                    stroke: Tokens.dark ? #f87171 : #dc2626;
+                                    stroke-width: 1.5px;
+                                    fill: transparent;
+                                }
                                 label-input := TextField {
                                     x: 12px; width: parent.width - 24px; height: parent.height;
                                     single-line: false; wrap: no-wrap; font-size: 13px; color: Tokens.ink;
@@ -5995,6 +6062,15 @@ export component EditorWindow inherits Window {
                                 written(text,caret) => { return root.words-written(text,caret); }
                                 done => { root.stop-writing(); keys.focus(); }
                                 focused(there) => { root.wrote(4,there); }
+                            }
+                            if Spelling.card.shown && !root.view-only: SpellCard {
+                                property <length> anchor-x: sheet.x + (Spelling.card.x + Spelling.card.w / 2) * root.scale * 1px - self.width / 2;
+                                property <length> below-y: sheet.y + (Spelling.card.y + Spelling.card.h) * root.scale * 1px + 10px;
+                                property <length> above-y: sheet.y + Spelling.card.y * root.scale * 1px - self.height - 10px;
+                                property <length> max-y: max(8px, parent.height - self.height - 8px);
+                                x: clamp(self.anchor-x, 8px, max(8px, parent.width - self.width - 8px));
+                                y: self.below-y > self.max-y && self.above-y >= 8px ? min(self.above-y, self.max-y) : clamp(self.below-y, 8px, self.max-y);
+                                enabled: !root.update-installing;
                             }
                             if root.text-open && root.address-open: Rectangle {
                                 x: clamp(sheet.x + (root.text-area.left + root.text-area.w / 2) * root.scale * 1px - self.width / 2,8px,max(8px,parent.width - self.width - 8px));
@@ -6208,7 +6284,16 @@ export component EditorWindow inherits Window {
                                 IconButton { icon: AppIcons.zoom-in; text: root.rtl ? "تكبير العرض" : "Zoom in"; clicked => { root.step-zoom(1); } }
                             }
                             Rectangle { horizontal-stretch: 1; }
-                            IconButton { size:28px; icon:NavIcons.thumbnails; checked:root.map-open; shortcut:"F7";
+                            if !root.view-only: IconButton { size:28px; icon:DiagramIcons.spelling; checked:Spelling.card.shown; shortcut:"F7";
+                                text:root.rtl ? "التدقيق الإملائي" : "Check spelling";
+                                clicked => {
+                                    root.finish-composing();
+                                    if root.flush() {
+                                        if root.text-open { root.stop-writing(); }
+                                        Spelling.run("next", "");
+                                    }
+                                } }
+                            IconButton { size:28px; icon:NavIcons.thumbnails; checked:root.map-open; shortcut:root.view-only ? "F7" : "Alt+F7";
                                 text:root.rtl ? "خريطة عامة" : "Overview map"; clicked => { root.toggle-map(); } }
                             if !root.view-only: IconButton { size:28px; icon:DiagramIcons.find; shortcut:"F9";
                                 text:root.outline-title; clicked => { root.show-outline(false); } }
@@ -7068,7 +7153,7 @@ export component EditorWindow inherits Window {
                 background:Tokens.scrim;
                 TouchArea {}
                 Rectangle {
-                    width:650px; height:542px; x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+                    width:650px; height:572px; x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
                     background:Tokens.popover; border-radius:10px; border-color:Tokens.border-control; border-width:1px;
                     init => { paper-width.take-focus(); }
                     Text {
@@ -7145,35 +7230,38 @@ export component EditorWindow inherits Window {
                     CheckBox { x:root.rtl ? 22px : 320px; y:344px; width:308px;
                         text:root.rtl ? "بدء القياس من اليمين" : "Measure from the right"; checked:root.paper-draft.right;
                         toggled => {root.paper-draft.right=self.checked;} }
+                    CheckBox { x:root.rtl ? 280px : 22px; y:374px; width:348px;
+                        text:root.rtl ? "تنضيد المعادلات الرياضية" : "Mathematical typesetting"; checked:root.paper-draft.math;
+                        toggled => {root.paper-draft.math=self.checked;} }
                     PaperEntry {
-                        x:root.rtl ? 408px : 22px; y:376px; width:220px; rtl:root.rtl;
+                        x:root.rtl ? 408px : 22px; y:406px; width:220px; rtl:root.rtl;
                         label:root.rtl ? "مقياس المسقط (بكسل لكل متر)" : "Floor plan scale (px per m)";
                         value:root.paper-draft.plan-scale;
                         edited(v) => {root.paper-draft.plan-scale=v;}
                     }
                     Tool {
-                        x:root.rtl ? 250px : 254px; y:399px; width:146px; ghost:true;
+                        x:root.rtl ? 250px : 254px; y:429px; width:146px; ghost:true;
                         label:(root.rtl ? "وحدة المسقط " : "Plan unit ") + root.paper-draft.plan-unit;
                         clicked => {root.paper-action(8);}
                     }
                     CheckBox {
-                        x:root.rtl ? 22px : 412px; y:399px; width:216px;
+                        x:root.rtl ? 22px : 412px; y:429px; width:216px;
                         text:root.rtl ? "الأرقام العربية (٠–٩)" : "Arabic digits (٠–٩)";
                         checked:root.paper-draft.arabic-digits;
                         toggled => {root.paper-draft.arabic-digits=self.checked;}
                     }
                     Text {
-                        x:22px; y:440px; width:606px; height:44px; color:Tokens.ink; wrap:word-wrap;
+                        x:22px; y:470px; width:606px; height:44px; color:Tokens.ink; wrap:word-wrap;
                         horizontal-alignment:root.rtl ? right : left;
                         accessible-role:text; accessible-label:self.text; accessible-live-region:AccessibleLiveness.assertive;
                         text:root.paper-error ? (root.rtl ? "تحقق من الأبعاد والهوامش والألوان ومسار الصورة." : "Check dimensions, margins, colours, guides and the picture path.")
                             : (root.rtl ? "افصل الأدلة بفواصل. اترك اللون فارغًا لاستعادة اللون التلقائي." : "Separate guides with commas. Clear a colour to restore the default.");
                     }
-                    Tool { x:root.rtl ? 428px : 22px; y:492px; width:200px; ghost:true;
+                    Tool { x:root.rtl ? 428px : 22px; y:522px; width:200px; ghost:true;
                         label:root.rtl ? "ملاءمة الصفحة للرسم" : "Fit page to drawing"; clicked => {root.apply-paper(true);} }
-                    Tool { x:root.rtl ? 134px : 416px; y:492px; width:100px; ghost:true;
+                    Tool { x:root.rtl ? 134px : 416px; y:522px; width:100px; ghost:true;
                         label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-paper();} }
-                    Tool { x:root.rtl ? 22px : 528px; y:492px; width:100px; primary:true;
+                    Tool { x:root.rtl ? 22px : 528px; y:522px; width:100px; primary:true;
                         label:root.rtl ? "تطبيق" : "Apply"; clicked => {root.apply-paper(false);} }
                 }
             }
