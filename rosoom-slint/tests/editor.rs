@@ -573,6 +573,10 @@ fn keys(ui: &EditorWindow, text: &str) {
     }
 }
 
+// In the Arabic window the inspector is on the left. Aim halfway through
+// its 10 px footer padding, outside the Insert, Arrange and Theme buttons.
+const EMPTY_RAIL: (&str, f32, f32) = ("rail", 5., 700.);
+
 /// A place without a control, on the toolbar and in the side rail, does not take
 /// the shortcuts away from the drawing.
 #[test]
@@ -581,11 +585,7 @@ fn clicks_on_an_empty_place_leave_the_keys_to_the_drawing() {
     let ui = window();
     ui.window().set_size(slint::LogicalSize::new(1360., 840.));
     let control: slint::SharedString = Key::Control.into();
-    for (place, x, y) in [
-        ("toolbar", 700., 60.),
-        ("rail", 90., 700.),
-        ("caption", 32., 455.),
-    ] {
+    for (place, x, y) in [("toolbar", 700., 60.), EMPTY_RAIL, ("caption", 32., 455.)] {
         // The first click and the ones after it can end differently.
         for time in 0..4 {
             ui.invoke_insert(0);
@@ -612,11 +612,7 @@ fn clicks_on_an_empty_place_leave_the_keys_to_a_label() {
     let ui = window();
     ui.window().set_size(slint::LogicalSize::new(1360., 840.));
     ui.invoke_insert(0);
-    for (place, x, y) in [
-        ("toolbar", 700., 60.),
-        ("rail", 90., 700.),
-        ("caption", 32., 455.),
-    ] {
+    for (place, x, y) in [("toolbar", 700., 60.), EMPTY_RAIL, ("caption", 32., 455.)] {
         // The caption above the field has the same words.
         let field = ElementHandle::find_by_accessible_label(&ui, "تسمية الشكل")
             .find(|e| e.accessible_role() != Some(AccessibleRole::None))
