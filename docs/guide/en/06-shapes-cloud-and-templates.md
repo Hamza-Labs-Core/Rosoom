@@ -21,6 +21,14 @@ With the keyboard, use <kbd>↑</kbd> and <kbd>↓</kbd> in the search field and
 
 Search for **Wireless**, **Phone**, **Printer** or **Cloud** to finish the network diagram. The new network and rack drawings are original Rosoom artwork under MPL 2.0. They travel with the draw.io file. Downloadable sets such as Cisco have separate terms shown with each set.
 
+## Sketch a screen
+
+In **All shapes**, search for **Mockups**. Start with a desktop window, web page or phone frame. Enlarge it and add a button, text field, dropdown field, item list, tab strip, data table or menu bar on top.
+
+Use the arrow keys in the search field to hear each result’s name with a screen reader. Press <kbd>Enter</kbd> to insert it. Return to the drawing and press <kbd>F2</kbd> to replace its label. Each mockup has one editable label. Add separate text boxes for additional rows or tabs.
+
+The Arabic interface mirrors new controls and keeps the text readable. Save as `.drawio` to keep the outlines and editable labels, or export SVG to share a picture.
+
 ## Describe a software system
 
 - In **All shapes**, search for **C4**. Use the arrow keys to hear the result names and press <kbd>Enter</kbd> to add one. Start with a person and a system. Add a relation and drag its ends onto the two shapes.

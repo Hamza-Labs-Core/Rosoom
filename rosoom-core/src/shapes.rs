@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! draw.io style keys mapped to our existing ECMA geometry and local line work.
 use super::*;
+pub(crate) mod mockups;
 use anyhow::Context;
 
 pub struct Entry {
@@ -698,6 +699,41 @@ pub static LIBRARY: &[Entry] = &[
         ar: "جدول",
         preset: "rect",
     },
+    drawn("mxgraph.mockup.buttons.button", "Mockups", "Button", "زر"),
+    drawn(
+        "mxgraph.mockup.text.textBox",
+        "Mockups",
+        "Text field",
+        "حقل نص",
+    ),
+    drawn(
+        "mxgraph.mockup.forms.comboBox",
+        "Mockups",
+        "Dropdown field",
+        "حقل منسدل",
+    ),
+    drawn(
+        "mxgraph.mockup.text.bulletedList",
+        "Mockups",
+        "Item list",
+        "قائمة عناصر",
+    ),
+    drawn("mockupTabs", "Mockups", "Tab strip", "شريط تبويبات"),
+    drawn("mockupTable", "Mockups", "Data table", "جدول بيانات"),
+    drawn("mockupMenu", "Mockups", "Menu bar", "شريط القوائم"),
+    drawn(
+        "mxgraph.mockup.containers.window",
+        "Mockups",
+        "Desktop window",
+        "نافذة سطح المكتب",
+    ),
+    drawn(
+        "mxgraph.mockup.containers.browserWindow",
+        "Mockups",
+        "Web page",
+        "صفحة ويب",
+    ),
+    drawn("mockupPhone", "Mockups", "Phone frame", "إطار هاتف"),
     drawn("mxgraph.er.entity", "Chen", "Entity", "كيان"),
     drawn("mxgraph.er.weak_entity", "Chen", "Weak entity", "كيان ضعيف"),
     drawn("mxgraph.er.attribute", "Chen", "Attribute", "صفة"),
@@ -1012,9 +1048,14 @@ pub fn key(raw: &str) -> &str {
         stencil if stencil.starts_with("stencil(") => {
             crate::formats::drawio::said(raw, "rosoomNetwork")
                 .filter(|k| crate::network::builtin(k))
+                .or_else(|| {
+                    crate::formats::drawio::said(raw, "rosoomMockup")
+                        .filter(|k| mockups::lines(k).is_some())
+                })
                 .unwrap_or(stencil)
         }
         "" | "rect" => "rectangle",
+        "mxgraph.mockup.forms.pwField" => "mxgraph.mockup.text.textBox",
         "cylinder" => "cylinder3",
         "mxgraph.basic.star" => "star",
         "mxgraph.er.entity" | "mxgraph.basic.rect" | "mxgraph.basic.patternFillRect" => "rectangle",
@@ -1233,6 +1274,11 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
             }
         }
     };
+    if let Some(lines) = mockups::lines(k) {
+        for points in lines {
+            line(points);
+        }
+    }
     match k {
         "triangle" | "note" | "note2" => {
             let mut outline = PathBuilder::new();

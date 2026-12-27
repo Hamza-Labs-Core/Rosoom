@@ -1447,6 +1447,33 @@ impl DiagramSession {
             .ok_or_else(|| anyhow::anyhow!("layer unavailable"))?;
         self.insert_panel_node(page, layer, row, bounds, label)
     }
+    /// Insert a localized control as one undoable, editable cell.
+    pub fn insert_mockup(
+        &mut self,
+        page: usize,
+        layer: usize,
+        key: &str,
+        bounds: Box2,
+        rtl: bool,
+    ) -> Result<u64> {
+        let entry = crate::shapes::LIBRARY
+            .iter()
+            .find(|e| e.group == "Mockups" && e.key == key)
+            .ok_or_else(|| anyhow::anyhow!("unknown mockup"))?;
+        let id = self.insert_panel_node(
+            page,
+            layer,
+            &crate::panel::Row::Shape(entry),
+            bounds,
+            if rtl { entry.ar } else { entry.en },
+        )?;
+        let node = self.pages[page].nodes.last_mut().unwrap();
+        if rtl {
+            node.source_style = format!("{}flipH=1;", node.source_style).into();
+        }
+        node.rtl = Some(rtl);
+        Ok(id)
+    }
     /// Insert on the layer selected by the window.
     pub fn insert_panel_node(
         &mut self,
