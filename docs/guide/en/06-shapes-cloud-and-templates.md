@@ -175,3 +175,11 @@ Search **UML** in Shapes. Each entry has an English and Arabic name. Select a sh
 - For **components**, use ports and provided or required interfaces. For **deployment**, use deployment nodes, artifacts and communication paths.
 
 Select a connector, press **Ctrl+K**, type **UML** and choose a relationship. Aggregation puts a hollow diamond at the source and composition fills it. Generalization points a hollow triangle at the parent. Realization uses a dashed line. Use **Undo** or **Redo** to change the whole relationship in one step. Save as **.drawio** to keep the shapes, member rows and message ends editable.
+
+## Draw a BPMN process
+
+Search Shapes for **BPMN**. Add a start event, a user task, a gateway and an end event. Use **Horizontal lanes** for participants in rows or **Vertical lanes** for columns. In Arabic the first column is on the right. Start your process there and draw toward the left. Event symbols keep their orientation.
+
+Select a BPMN shape and press **Ctrl+E**. Press **Shift+Tab** from the style field to reach **BPMN kind**. Use the arrow keys to choose a kind, then **Ctrl+Enter** to apply or **Esc** to cancel. The label and connections stay in place. For a timer, choose **Non-interrupting boundary** and place it on the activity border. For a user task, choose **Toggle parallel instances**. Reopen the list to add a compensation mark.
+
+Select a connector and use the same list for sequence flow, message flow between participants, or an association with a data object. Save as draw.io to keep the editable settings. SVG exports the visible paths and marks.

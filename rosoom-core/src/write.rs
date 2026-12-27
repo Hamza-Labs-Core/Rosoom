@@ -89,8 +89,9 @@ fn svg_connector(
     stroke: &crate::Stroke,
     color: &str,
     alpha: f32,
+    native_dash: bool,
 ) -> Result<()> {
-    let built = crate::arrow::build_geometry(pts, stroke, None, true, 1)?;
+    let built = crate::arrow::build_geometry(pts, stroke, None, native_dash, 1)?;
     let cap = match built.shaft_cap {
         crate::LineCap::Round => "round",
         crate::LineCap::Square => "square",
@@ -521,6 +522,36 @@ fn svg_view(
                 }
                 if let Some(st) = layer.stroke {
                     let (h, a) = hex_rgba(st.color);
+                    // Keep the closed fill intact. Only the border is split into
+                    // subpaths, so the gaps stay transparent on any background.
+                    if !st.dash.is_empty() {
+                        let bounds = layer.path.bounds();
+                        let cycle = st.dash.iter().sum::<f32>();
+                        let repeats = 2. * (bounds.width() + bounds.height()) / cycle;
+                        if repeats * st.dash.len() as f32
+                            <= 2. * crate::arrow::MAX_DASH_SUBPATHS as f32
+                            && let Some(dash) = usvg::tiny_skia_path::StrokeDash::new(
+                                st.dash.clone(),
+                                st.dash_offset,
+                            )
+                            && let Some(border) = layer.path.dash(&dash, 2.)
+                        {
+                            ensure!(out.len() <= 16 * 1024 * 1024, "SVG path budget");
+                            if layer.fill.is_some() {
+                                out.push_str(r#"<path d=""#);
+                                write_svg_path_d(&layer.path, &mut out);
+                                write!(out, r#"" {attrs}/>"#)?;
+                            }
+                            out.push_str(r#"<path d=""#);
+                            write_svg_path_d(&border, &mut out);
+                            write!(
+                                out,
+                                r#"" fill="none" stroke="{h}" stroke-opacity="{a:.3}" stroke-width="{}"/>"#,
+                                st.width
+                            )?;
+                            continue;
+                        }
+                    }
                     write!(
                         attrs,
                         r#" stroke="{h}" stroke-opacity="{a:.3}" stroke-width="{}""#,
@@ -664,6 +695,12 @@ fn svg_view(
         .filter(|e| !e.description().is_empty())
         .map(|e| (e.id, e.description()))
         .collect();
+    // The standalone SVG reader accepts paths but rejects CSS dash arrays.
+    // Use the bounded connector path builder for message and association flows.
+    let native_dash = !page
+        .nodes
+        .iter()
+        .any(|node| crate::shapes::key(&node.source_style).starts_with("mxgraph.bpmn."));
     for conn in crate::edit::resolve_page_connectors(page) {
         if conn.points.len() < 2 {
             continue;
@@ -675,7 +712,7 @@ fn svg_view(
         }
         let (sh, sa) = hex_rgba(conn.stroke.color);
         if conn.stroke.width > 0. {
-            svg_connector(&mut out, &conn.points, &conn.stroke, &sh, sa)?;
+            svg_connector(&mut out, &conn.points, &conn.stroke, &sh, sa, native_dash)?;
         }
         for caption in conn.labels {
             let lbl = caption.text;

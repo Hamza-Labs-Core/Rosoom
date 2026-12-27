@@ -10,7 +10,7 @@ import {
     MaktabSettings, SettingsWindow, PageView, PageSample,
     MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit, Tooltip, SettingsSwitch, CaretKeys, Field as TextField,
 } from "@maktab-kit/kit.slint";
-import { AboutSlint, Button, CheckBox, Palette, Slider, TextEdit } from "std-widgets.slint";
+import { AboutSlint, Button, CheckBox, ComboBox, Palette, Slider, TextEdit } from "std-widgets.slint";
 import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, DataField, Preset, DragSource, DragStep, HeadButton, PickButton, BrushButton, TextOps, ListEdit, Part } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
@@ -1148,6 +1148,8 @@ export component EditorWindow inherits Window {
     in-out property <bool> replacing-page;
     callback open-source();
     in-out property <bool> style-open;
+    in property <[string]> bpmn-labels;
+    in property <[string]> bpmn-styles;
     in-out property <string> style-text;
     in-out property <string> style-problem;
     callback apply-style(string) -> bool;
@@ -4452,6 +4454,12 @@ export component EditorWindow inherits Window {
                                 ? (root.rtl ? "إعادة الإنشاء تستبدل كل الأشكال والتعديلات في هذه الصفحة." : "Regenerating replaces all shapes and edits on this page.")
                                 : (root.rtl ? "ألصق نص SQL أو PlantUML أو Mermaid لإنشاء صفحة جديدة. يُحفظ النص في الملف." : "Paste SQL, PlantUML or Mermaid to create a new page. The file will contain your source."))
                                 : root.rtl ? "هذا هو النمط كما يكتبه draw.io. افصل بين الأجزاء بفاصلة منقوطة (;)." : "This is the style as draw.io writes it. Separate the parts with semicolons (;)."; }
+                        if !root.diagram-mode && root.bpmn-labels.length > 0: ComboBox {
+                            accessible-label: root.rtl ? "نوع BPMN" : "BPMN kind";
+                            model: root.bpmn-labels;
+                            enabled: !root.update-installing;
+                            selected(value) => { root.style-text = root.bpmn-styles[self.current-index]; }
+                        }
                         style-field := TextEdit {
                             accessible-label:style-title.text;
                             text <=> root.style-text;

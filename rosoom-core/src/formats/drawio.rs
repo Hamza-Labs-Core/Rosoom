@@ -1472,6 +1472,9 @@ fn model(
                     }
                 }
                 crate::figures::dot(form, raw, &mut s);
+                if form.starts_with("mxgraph.bpmn.") {
+                    crate::shapes::bpmn::ink(raw, i, &mut s);
+                }
                 if let Some(border) = &mut s.stroke {
                     border.preserve_border = st.get("rounded") == Some(&"1");
                 }
