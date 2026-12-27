@@ -541,3 +541,50 @@ fn comments_by_keyboard_in_both_languages() {
         );
     }
 }
+
+#[test]
+fn link_and_hint_are_editable_and_announced_in_both_languages() {
+    for rtl in [false, true] {
+        let hand = Hand::new(rtl);
+        hand.click(A);
+        hand.open("m");
+        let link = if rtl {
+            "عنوان الرابط"
+        } else {
+            "Link address"
+        };
+        let tip = if rtl { "تلميح" } else { "Hint" };
+        hand.press(link);
+        assert!(hand.has_field(link));
+        hand.write("https://example.org/help");
+        hand.press(tip);
+        assert!(hand.has_field(tip));
+        hand.write("خطوات الطلب");
+        hand.apply();
+        hand.draw();
+        let ui = &hand.0;
+        assert_eq!(ui.invoke_hint_at(A.0, A.1), "خطوات الطلب");
+        assert_eq!(ui.get_focus_hint(), "خطوات الطلب");
+        assert_eq!(ui.invoke_data_side(ui.get_focus_hint()), 1);
+        assert_eq!(ui.invoke_data_side("123 English".into()), -1);
+        assert_eq!(ui.get_focus_link(), "https://example.org/help");
+        hand.with(&[Key::Alt], Key::Return);
+        assert_eq!(ui.get_link_prompt(), "https://example.org/help");
+        hand.key(Key::Escape);
+        assert_eq!(ui.get_link_prompt(), "");
+        hand.open("m");
+        hand.press(if rtl {
+            "حذف البيان 2"
+        } else {
+            "Delete entry 2"
+        });
+        hand.press(if rtl {
+            "حذف البيان 1"
+        } else {
+            "Delete entry 1"
+        });
+        hand.apply();
+        assert_eq!(ui.invoke_hint_at(A.0, A.1), "");
+        assert_eq!(ui.get_focus_link(), "");
+    }
+}

@@ -148,3 +148,13 @@ Select one shape and press <kbd>F8</kbd> or choose **Comments**. With no selecti
 Filter by **All**, **Open** or **Resolved**. Select a message or use **Previous** and **Next**. **Reply** reopens a resolved discussion. **Edit** keeps the original author and UTC creation time. **Resolve** hides the badge when no open discussions remain. **Reopen** brings it back. **Delete thread** removes the first comment and its replies. **Delete reply** removes just that reply. <kbd>Tab</kbd> moves between controls. <kbd>Escape</kbd> closes the window and discards unposted text. Use Undo or Redo after closing.
 
 Names and messages travel with the file. In draw.io they are custom data, visible in Edit data. Rosoom writes the `rosoomCommentsV1` attribute on the shape’s object or the page root object (cell 0). Its JSON is a list of `[resolved, messages]` pairs. Each message is `[name, UTC timestamp, plain text]`, oldest first. Keep this field intact when editing data. The limit is 16 KiB per shape or page, including JSON. In a Visio (.vsdx) drawing, press <kbd>F8</kbd> to read page and shape comments by shape number.
+
+## Links, hints and sub-pages
+
+Select a shape or connector and press <kbd>Ctrl+M</kbd>. Choose **Link address** or **Hint**. Choose the same button again to edit the value, or delete its row to remove it. Press <kbd>Ctrl+Enter</kbd> to apply. Hover over the item or select it with the keyboard to read its hint. Arabic hints start on the right.
+
+Use a web address such as https://example.org, a mail address such as mailto:team@example.org, a document path such as notes/plan.pdf, or a local file URL. Save the drawing first to follow a relative path. For a draw.io page use «data:page/id,review» with its page ID. For a shape on this page use «#step2» with its cell ID.
+
+Press <kbd>Alt+Enter</kbd> on the selection or hold <kbd>Ctrl</kbd> and click the item. In a view-only drawing, click it or use <kbd>Alt+F8</kbd> to move between hints and links. Review the full destination before opening. Press <kbd>Esc</kbd> to cancel. Scripts and executable files are blocked.
+
+Select one or more shapes, press <kbd>Ctrl+K</kbd> and choose **Create sub-page**. Rosoom copies the selection and its internal connectors to a new page. The first selected shape links there, replacing its previous link. **Back to parent page** returns to the original page. Press <kbd>Ctrl+Z</kbd> once to undo the whole operation.
