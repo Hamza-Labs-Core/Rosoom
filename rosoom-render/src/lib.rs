@@ -315,6 +315,32 @@ pub fn render(p: &Page, w: u32, h: u32, text: &dyn TextEngine) -> Result<Pixmap>
     );
     viewport(p, w, h, tr, text)
 }
+/// Convert the viewer's Visio pages without painting paper behind each shape.
+pub fn visio_copy<'a>(pages: impl Iterator<Item = &'a Page>) -> Result<edit::DiagramSession> {
+    let mut room = 32 * 1024 * 1024u64;
+    edit::DiagramSession::from_visio(pages, |part, fallback| {
+        let Some(r) = ink_bounds(part, &LocalText) else {
+            return Ok((fallback, vec![]));
+        };
+        let x = r.left().floor() - 1.;
+        let y = r.top().floor() - 1.;
+        let width = r.right().ceil() + 1. - x;
+        let height = r.bottom().ceil() + 1. - y;
+        let scale = (2048. / width.max(height)).min(1.);
+        let w = (width * scale).ceil() as u32;
+        let h = (height * scale).ceil() as u32;
+        room = room
+            .checked_sub(u64::from(w) * u64::from(h))
+            .context("picture limit")?;
+        let tr = Transform::from_row(scale, 0., 0., scale, -x * scale, -y * scale);
+        let pixels = render_whole(part, w, h, tr, &LocalText, &|| false)?;
+        Ok((
+            Box2::new(x, y, w as f32 / scale, h as f32 / scale),
+            pixels.encode_png()?,
+        ))
+    })
+}
+
 /// Render a transformed view without allocating the full zoomed document.
 pub fn viewport(p: &Page, w: u32, h: u32, tr: Transform, text: &dyn TextEngine) -> Result<Pixmap> {
     viewport_cancellable(p, w, h, tr, text, &|| false)

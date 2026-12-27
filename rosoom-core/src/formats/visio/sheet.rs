@@ -47,7 +47,7 @@ pub(super) struct Sheet<'a, 'b> {
     sections: Sections<'a>,
     /// The shape, its shape in the master, and so on, with the links of the
     /// part that each of them is in.
-    chain: Vec<(Node<'a, 'b>, &'a HashMap<String, String>)>,
+    pub(super) chain: Vec<(Node<'a, 'b>, &'a HashMap<String, String>)>,
     pub ids: Vec<&'a str>,
     pub name: &'a str,
     pub kind: Option<&'a str>,

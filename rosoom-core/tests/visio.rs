@@ -1604,3 +1604,134 @@ fn comments_use_page_ids_and_keep_author_time_and_shape() {
         )]
     );
 }
+
+#[test]
+fn background_chain_layers_and_shape_records_survive_a_copy() {
+    let pages = r#"<Pages><Page ID="1" Name="أولى" BackPage="8"><PageSheet>
+    <Cell N="PageWidth" V="20"/><Cell N="PageHeight" V="12"/><Cell N="PageScale" V="1"/><Cell N="DrawingScale" V="2"/>
+    <Section N="Layer"><Row IX="0"><Cell N="Name" V="مخفية"/><Cell N="Visible" V="0"/><Cell N="Print" V="0"/></Row>
+    <Row IX="3"><Cell N="Name" V="Lines"/><Cell N="Lock" V="1"/></Row></Section></PageSheet></Page>
+    <Page ID="2" Name="ثانية" NameU="Next"/><Page ID="8" Name="Frame" Background="1" BackPage="9"/>
+    <Page ID="9" Name="Base" Background="1" BackPage="8"/></Pages>"#;
+    let part = |id, x, body: &str| {
+        shape(
+            &format!("ID='{id}'"),
+            (x, 3.),
+            (1., 1.),
+            &(outline(0, &[], BOX) + body),
+        )
+    };
+    let first = part(1, 2., "<Cell N='LayerMember' V='0'/>")
+        + &part(
+            2,
+            4.,
+            "<Cell N='LayerMember' V='0;3'/><Section N='Hyperlink'><Row><Cell N='Description' V='انتقل'/><Cell N='SubAddress' V='Next'/></Row></Section><Section N='Property'><Row N='Cost'><Cell N='Label' V='السعر الإجمالي'/><Cell N='Prompt' V='عملة'/><Cell N='Value' V='خمسة &amp; ستة'/></Row></Section>",
+        )
+        + &part(
+            3,
+            6.,
+            "<Hyperlinks><Hyperlink Address='https://example.org/' Description='افتح'/></Hyperlinks>",
+        );
+    let wrap = |s: &str| format!("<PageContents><Shapes>{s}</Shapes></PageContents>");
+    let notes = "<Comments><CommentEntry PageID='9' ShapeID='2'>خلفية</CommentEntry><CommentEntry PageID='1'>صفحة</CommentEntry><CommentEntry PageID='1' ShapeID='2'>شكل</CommentEntry></Comments>";
+    let doc = parse(&zip(&[
+        ("visio/pages/pages.xml", pages.as_bytes()),
+        ("visio/pages/page1.xml", wrap(&first).as_bytes()),
+        ("visio/pages/page2.xml", wrap("").as_bytes()),
+        ("visio/pages/page3.xml", wrap(&part(4, 1., "")).as_bytes()),
+        ("visio/pages/page4.xml", wrap(&part(2, 2., "")).as_bytes()),
+        ("visio/comments.xml", notes.as_bytes()),
+    ]))
+    .unwrap();
+    assert_eq!(doc.pages.len(), 2);
+    let page = &doc.pages[0];
+    assert_eq!((page.width, page.height), (960., 576.));
+    assert_eq!(page.items.len(), 4);
+    let info = page.visio.as_ref().unwrap();
+    assert_eq!(info.backgrounds, ["Base", "Frame"]);
+    assert_eq!(
+        doc.unshown
+            .iter()
+            .filter(|u| u.part == Part::Background)
+            .count(),
+        1
+    );
+    assert!(
+        !doc.unshown
+            .iter()
+            .any(|u| matches!(u.part, Part::VisioData | Part::VisioLink))
+    );
+    assert_eq!(page.targets[0].hint, "انتقل");
+    assert_eq!(
+        page.targets[0].link,
+        format!("data:page/id,{}", doc.pages[1].diagram_id.as_ref().unwrap())
+    );
+    assert_eq!(page.targets[1].link, "https://example.org/");
+    let session =
+        edit::DiagramSession::from_visio(doc.pages.iter(), |_, bounds| Ok((bounds, vec![])))
+            .unwrap();
+    let xml = write::write_drawio(&session).unwrap();
+    for s in [
+        "السعر الإجمالي",
+        "خمسة &amp; ستة",
+        "عملة",
+        "0;3",
+        "visioPrint=\"0\"",
+        "انتقل",
+        "https://example.org/",
+    ] {
+        assert!(xml.contains(s), "{s}");
+    }
+    let mut copy = edit::DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let p = &copy.pages()[0];
+    assert!(p.layers.iter().any(|l| l.name == "Lines" && l.locked));
+    let at = p.layers.iter().position(|l| l.name == "مخفية").unwrap();
+    assert!(p.layers[at].hidden);
+    assert_eq!(p.visible_nodes().count(), 4);
+    assert_eq!(copy.comments(0, None).unwrap()[0].1[0].2, "صفحة");
+    assert_eq!(
+        copy.comments(0, Some(p.nodes[0].id)).unwrap()[0].1[0].2,
+        "خلفية"
+    );
+    let links = p.links();
+    assert!(links.iter().any(|(_, url)| url == "https://example.org/"));
+    assert!(links.iter().any(|(_, url)| url == "data:page/id,visio-1"));
+    assert!(p.nodes.iter().any(|n| {
+        copy.comments(0, Some(n.id))
+            .unwrap()
+            .iter()
+            .any(|t| t.1[0].2 == "شكل")
+    }));
+    let mut layer = p.layers[at].clone();
+    layer.hidden = false;
+    copy.change_layer(0, at, layer).unwrap();
+    assert_eq!(copy.pages()[0].visible_nodes().count(), 5);
+}
+
+#[test]
+fn orphan_background_and_unresolved_link_are_distinguished() {
+    let part = shape(
+        "ID='3'",
+        (2., 2.),
+        (1., 1.),
+        &(outline(0, &[], BOX)
+            + "<Hyperlinks><Hyperlink><SubAddress>Missing</SubAddress><Description>مفقود</Description></Hyperlink></Hyperlinks>"),
+    );
+    let d = open(&Drawing::default().page(
+        "ID='7' Background='true' Name='خلفية'",
+        "<Layer IX='2' Name='ملاحظات' Print='0' Lock='true'/>",
+        &part,
+    ));
+    let info = d.pages[0].visio.as_ref().unwrap();
+    assert!(info.background);
+    assert!(info.layers[1].locked && !info.layers[1].print);
+    assert_eq!(d.pages[0].targets[0].hint, "مفقود");
+    assert!(d.pages[0].targets[0].link.is_empty());
+    assert_eq!(
+        d.unshown
+            .iter()
+            .filter(|u| u.part == Part::VisioLink)
+            .count(),
+        1
+    );
+}
