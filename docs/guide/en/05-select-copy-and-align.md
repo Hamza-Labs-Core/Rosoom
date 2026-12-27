@@ -24,7 +24,7 @@ Press <kbd>Ctrl+F</kbd> again to go on with the same words, or <kbd>Esc</kbd> to
 - A shape on a locked layer is found, but not selected. Unlock the layer first.
 - A locked shape in a group or a table selects that group or table.
 
-In a [view-only drawing](11-fix-problems.md#a-file-opens-view-only), such as a Visio drawing, <kbd>Ctrl+F</kbd> or **Find** on the toolbar searches the text on the pages, not the data. A box marks the result until you press <kbd>Esc</kbd>.
+In a [view-only drawing](11-fix-problems.md#a-file-opens-view-only), <kbd>Ctrl+F</kbd> or **Find** on the toolbar searches the text on the pages, not the data. A box marks the result until you press <kbd>Esc</kbd>.
 
 ## Move a selection
 

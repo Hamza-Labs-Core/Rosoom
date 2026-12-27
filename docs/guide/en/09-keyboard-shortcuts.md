@@ -20,7 +20,6 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Ctrl+Shift+O</kbd> | Recent files |
 | <kbd>Ctrl+S</kbd> | Save |
 | <kbd>Ctrl+Shift+S</kbd> or <kbd>F12</kbd> | Save as |
-| <kbd>F12</kbd> | Make a draw.io copy of an open Visio drawing |
 | <kbd>Ctrl+P</kbd> | Print or save as PDF |
 | <kbd>Ctrl+Z</kbd> | Undo |
 | <kbd>Ctrl+Y</kbd> or <kbd>Ctrl+Shift+Z</kbd> | Redo |

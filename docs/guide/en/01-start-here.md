@@ -13,8 +13,8 @@ Rosoom follows the language and the theme of your computer. To choose your own, 
 The **Open** dialog offers these files: `.drawio`, `.dio`, `.xml`, `.svg`, `.png`, `.vsdx` and `.odg`.
 
 - Most `.drawio` diagrams open for editing.
-- A drawing that Rosoom can show but not edit, such as an SVG file without a diagram, a Visio drawing or a `.drawio` file with a shape tied to a connector, opens **view only**. A line at the top says: “View only: this diagram has parts Rosoom cannot edit.” You can zoom, change page and open another file, but you cannot change or save the drawing. See [A file opens view only](11-fix-problems.md#a-file-opens-view-only).
-- A Visio drawing (`.vsdx`) shows its real shapes with their patterns and shadows, connectors, groups, pictures and text. Colors come from the drawing’s palette, theme or individual shapes. Lines keep their weight, dashes, caps and arrows. Text keeps its position, angle and margins. Words keep their own size, color and style, and each paragraph its own alignment and direction. Press <kbd>Ctrl+F</kbd> to find text, including saved field values. A screen reader reads the matching labels. Words also keep their font if Rosoom has it, and otherwise show in a similar one. Rosoom never changes the file. If a page has something that Rosoom cannot show, the status bar names it.
+- A drawing that Rosoom can show but not edit, such as an SVG file without a diagram or a `.drawio` file with a shape tied to a connector, opens **view only**. A line at the top says: “View only: this diagram has parts Rosoom cannot edit.” You can zoom, change page and open another file, but you cannot change or save the drawing. See [A file opens view only](11-fix-problems.md#a-file-opens-view-only).
+- Open a Visio drawing (`.vsdx`) to edit shapes, labels and connectors. If conversion fails, Rosoom opens the drawing for viewing only.
 
 ## The window
 
@@ -45,14 +45,10 @@ Use the controls beside zoom in the status bar. These view changes leave the fil
 - **Shape outline** (<kbd>F9</kbd>) lists visible shapes by page, layer and container in editable diagrams. Type part of a name to filter the list. Use <kbd>↑</kbd> and <kbd>↓</kbd> or <kbd>Page Up</kbd> and <kbd>Page Down</kbd>, then <kbd>Enter</kbd> to go to the shape. A group can be selected as a unit. Hidden shapes and children of folded containers are omitted. In view-only drawings use <kbd>Ctrl+F</kbd> to find text.
 - **Full screen** (<kbd>F11</kbd>) hides the side panels while keeping the editing tools available. Use the page arrows or <kbd>Page Down</kbd> and <kbd>Page Up</kbd> to present the pages in order. <kbd>Esc</kbd> closes an open search first. Press <kbd>Esc</kbd> or <kbd>F11</kbd> to restore the window and panels.
 
-## Make a draw.io copy of a Visio drawing
+## Edit and save a Visio drawing
 
-Open the `.vsdx` file. Each page uses its own paper size and scale. Backgrounds appear behind the drawing, starting with the deepest background. A repeated reference stops the chain. The status bar names parts that could not be shown.
-
-1. Press <kbd>Alt+F8</kbd> to move between hints and links. Press <kbd>Alt+Enter</kbd> to follow a link. Press <kbd>F8</kbd> to read comments.
-2. Press <kbd>F12</kbd> or choose **Make draw.io copy**. Review the conversion details, then choose **Make copy**. The original stays unchanged.
-3. Under **Layers**, show or hide a layer. Unlock a locked layer before editing its shapes. A shape on several layers uses the first visible one, or the first listed if all are hidden. The original numbers remain in `visioLayers`. The print flag stays in the file as `visioPrint`.
-4. Select a shape and press <kbd>Ctrl+M</kbd> to read its data. Match the numbers on `visioLabel1`, `visioPrompt1` and `visioValue1` to read each field. The first link is active. Other destinations stay in the data. Press <kbd>F8</kbd> for comments.
-5. Press <kbd>Ctrl+S</kbd> and choose a new `.drawio` file.
-
-The copy uses one picture per shape. You can move and resize the pictures. Text and connectors are part of the pictures. Formulas do not recalculate. Backgrounds become separate layers on each page. If the drawing exceeds the editing limits, the original remains open.
+1. Open a `.vsdx` file. Select a shape to resize it or change its label. Drag a connector end to reconnect it. A complex shape may appear as a picture that you can move, resize and relabel.
+2. Switch pages and edit layers. Backgrounds appear on locked layers. Unlock a layer before editing its shapes.
+3. Press <kbd>Ctrl+M</kbd> to edit data and links. The first field uses `visioLabel1` for its name and `visioValue1` for its value. Press <kbd>F8</kbd> for comments.
+4. Press <kbd>Ctrl+S</kbd> to save in place. To keep the original, choose **Save as** or **Export a copy** and enter a new path ending in `.vsdx`.
+5. Check the counts in any warning before you save. Formulas can become fixed values and labels can lose formatting. Use <kbd>Tab</kbd> to move between choices or <kbd>Esc</kbd> to cancel without writing. Keep the original if you need the formulas.

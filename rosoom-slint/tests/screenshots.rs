@@ -381,7 +381,7 @@ fn visio_drawings() {
         ui.window().set_size(PhysicalSize::new(1440, 900));
         ui.show().unwrap();
         speak(rtl);
-        assert!(ui.get_view_only());
+        assert!(!ui.get_view_only(), "{}", ui.get_error());
         for (theme, dark) in [("dark", true), ("light", false)] {
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();

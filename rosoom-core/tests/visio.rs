@@ -1735,3 +1735,75 @@ fn orphan_background_and_unresolved_link_are_distinguished() {
         1
     );
 }
+
+#[test]
+fn editable_visio_round_trip_preserves_arabic_glue_and_data() {
+    let body = outline(0, &[], BOX)
+        + "<Text>طلب</Text><Section N='Property'><Row N='Owner'><Cell N='Value' V='سارة'/></Row></Section>";
+    let a = shape("ID='1'", (2., 2.), (2., 1.), &body);
+    let b = shape("ID='2'", (6., 2.), (2., 1.), &body);
+    let line = vsdx::connector(
+        "ID='3'",
+        &[(3., 2.), (4., 3.), (5., 2.)],
+        "<Cell N='EndArrow' V='4'/><Cell N='LinePattern' V='2'/>",
+    );
+    let drawing = page(&(a + &b + &line));
+    let doc = open(&drawing);
+    let live = |d: &Document| {
+        edit::DiagramSession::convert_visio(d.pages.iter(), true, |_, _| {
+            panic!("basic shapes must be native")
+        })
+        .unwrap()
+    };
+    let mut session = live(&doc);
+    let first = session.pages()[0].nodes[0].id;
+    session
+        .set_node_label(0, first, "مراجعة & قبول", Some(true))
+        .unwrap();
+    session.move_node(0, first, 12., -8.).unwrap();
+    let pos = session.pages()[0].nodes[0].bounds;
+    session
+        .comment(
+            0,
+            Some(first),
+            edit::comments::Action::Add((
+                "سارة".into(),
+                "2026-01-01T00:00:00Z".into(),
+                "تم".into(),
+            )),
+        )
+        .unwrap();
+    let second = session.pages()[0].nodes[1].id;
+    session
+        .add_edge(
+            0,
+            (first, edit::Port::East),
+            (second, edit::Port::West),
+            false,
+            "linked",
+        )
+        .unwrap();
+    let bytes = session.write_vsdx(Some(&drawing.write())).unwrap();
+    let reopened = live(&parse(&bytes).unwrap());
+    let p = &reopened.pages()[0];
+    assert_eq!(p.nodes.len(), 2);
+    let n = &p.nodes[0];
+    assert_eq!(n.label, "مراجعة & قبول");
+    assert_eq!(n.rtl, Some(true));
+    assert!((n.bounds.x - pos.x).abs() < 0.01);
+    assert!(
+        reopened
+            .cell_data(0, n.id)
+            .unwrap()
+            .entries
+            .iter()
+            .any(|(_, v)| v == "سارة")
+    );
+    assert_eq!(reopened.comments(0, Some(n.id)).unwrap()[0].1[0].2, "تم");
+    assert_eq!(p.edges.len(), 2);
+    assert_eq!(p.edges[1].from_node.unwrap().0, n.id);
+    assert_eq!(p.edges[1].to_node.unwrap().0, p.nodes[1].id);
+    assert!(p.edges[0].stroke.end_arrow);
+    assert!(!p.edges[0].stroke.dash.is_empty());
+    assert_eq!(p.edges[0].waypoints.len(), 1);
+}

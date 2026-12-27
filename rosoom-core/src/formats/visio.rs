@@ -19,6 +19,7 @@ use std::{
 mod budget;
 mod copy;
 mod metadata;
+mod writer;
 pub use metadata::{VisioLayer, VisioPage, VisioShape};
 mod outline;
 mod shade;
@@ -164,6 +165,7 @@ struct Holder<'a> {
     scope: Scope,
     /// It has a shadow for all that is in it.
     shaded: bool,
+    parent: Option<usize>,
     layer: Option<usize>,
 }
 
@@ -776,8 +778,28 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             ids: vec![],
             scope: page.scope,
             shaded: false,
+            parent: None,
             layer: None,
         };
+        for link in root
+            .children()
+            .filter(|n| n.has_tag_name("Connects"))
+            .flat_map(|n| n.children())
+            .filter(|n| n.has_tag_name("Connect"))
+        {
+            let number = |k: &str| link.attribute(k)?.parse::<u32>().ok();
+            if let (Some(edge), Some(node), Some(end)) = (
+                number("FromSheet"),
+                number("ToSheet"),
+                link.attribute("FromCell"),
+            ) && matches!(end, "BeginX" | "EndX")
+            {
+                self.state
+                    .records
+                    .glue
+                    .insert((self.state.default_layer, edge, end == "EndX"), node);
+            }
+        }
         for shape in sheet::shapes(root) {
             self.shape(shape, page.rels, false, &holder, 0);
         }
@@ -881,7 +903,10 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         }
         self.state.owners.resize(self.state.items.len(), owner);
         // Also when the group itself cannot be shown.
+        self.state.records.shapes[owner].parent = holder.parent;
+        self.state.records.shapes[owner].group = sheet.kind == Some("Group");
         let inside = Holder {
+            parent: Some(owner),
             map,
             size: (w, h),
             ids: sheet.ids.clone(),

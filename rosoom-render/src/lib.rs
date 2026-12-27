@@ -319,8 +319,17 @@ pub fn render(p: &Page, w: u32, h: u32, text: &dyn TextEngine) -> Result<Pixmap>
 }
 /// Convert the viewer's Visio pages without painting paper behind each shape.
 pub fn visio_copy<'a>(pages: impl Iterator<Item = &'a Page>) -> Result<edit::DiagramSession> {
+    convert_visio(pages, false)
+}
+pub fn edit_visio<'a>(pages: impl Iterator<Item = &'a Page>) -> Result<edit::DiagramSession> {
+    convert_visio(pages, true)
+}
+fn convert_visio<'a>(
+    pages: impl Iterator<Item = &'a Page>,
+    live: bool,
+) -> Result<edit::DiagramSession> {
     let mut room = 32 * 1024 * 1024u64;
-    edit::DiagramSession::from_visio(pages, |part, fallback| {
+    edit::DiagramSession::convert_visio(pages, live, |part, fallback| {
         let Some(r) = ink_bounds(part, &LocalText) else {
             return Ok((fallback, vec![]));
         };

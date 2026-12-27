@@ -20,7 +20,6 @@
 | <kbd>Ctrl+Shift+O</kbd> | الملفات الأخيرة |
 | <kbd>Ctrl+S</kbd> | حفظ |
 | <kbd>Ctrl+Shift+S</kbd> أو <kbd>F12</kbd> | حفظ باسم |
-| <kbd>F12</kbd> | إنشاء نسخة draw.io من رسم Visio المفتوح |
 | <kbd>Ctrl+P</kbd> | طباعة أو حفظ بصيغة PDF |
 | <kbd>Ctrl+Z</kbd> | تراجع |
 | <kbd>Ctrl+Y</kbd> أو <kbd>Ctrl+Shift+Z</kbd> | إعادة |

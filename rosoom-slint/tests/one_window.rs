@@ -383,7 +383,7 @@ fn the_last_document_is_not_shown_under_a_new_name() {
 }
 
 #[test]
-fn a_visio_drawing_opens_view_only() {
+fn a_visio_drawing_opens_for_editing() {
     use std::io::Write;
     let page = "<PageContents><Shapes><Shape><Cell N='PinX' V='2'/><Cell N='PinY' V='5'/><Cell N='Width' V='2'/><Cell N='Height' V='1'/><Text>Order</Text></Shape></Shapes></PageContents>";
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
@@ -394,40 +394,57 @@ fn a_visio_drawing_opens_view_only() {
     let ui = start(Some(
         &dir.file("plan.vsdx", zip.finish().unwrap().into_inner()),
     ));
-    assert!(ui.get_view_only() && ui.get_error().is_empty());
-    assert!(ui.get_frame().size().width > 0);
+    assert!(!ui.get_view_only() && ui.get_error().is_empty());
+    assert!(ui.get_can_replace());
+    ui.invoke_insert(0);
+    ui.invoke_quick_save(false);
+    assert!(ui.get_error().is_empty(), "{}", ui.get_error());
+    assert!(!ui.get_dirty(), "{}", ui.get_save_warning());
+    let bytes = fs::read(dir.0.join("plan.vsdx")).unwrap();
+    let reopened = rosoom_core::parse(&bytes).unwrap();
+    assert_eq!(reopened.pages[0].visio.as_ref().unwrap().shapes.len(), 2);
 }
 
 #[test]
-fn a_visio_drawing_names_what_it_does_not_show_and_stays_as_it_is() {
+fn visio_losses_can_be_cancelled_before_replace_or_export() {
     let dir = Folder::new("visio-parts");
-    let bytes = vsdx::sample(false, &vsdx::photo());
+    let shape = vsdx::shape(
+        "ID='1'",
+        (2., 2.),
+        (1., 1.),
+        "<Cell N='LineWeight' V='0.02' F='Width/50'/><Text>Order</Text>",
+    );
+    let bytes = vsdx::Drawing::default()
+        .page("ID='0' Name='Orders'", "", &shape)
+        .write();
     let file = dir.file("orders.vsdx", &bytes);
     let ui = start(Some(&file));
-    assert!(ui.get_view_only() && ui.get_error().is_empty());
-    for (rtl, line) in [
-        (false, "Not shown: objects of other programs (“Budget”)"),
-        (true, "لا يظهر هنا: كائنات من برامج أخرى («Budget»)"),
-    ] {
+    assert!(!ui.get_view_only());
+    ui.invoke_insert(0);
+    for (rtl, word) in [(false, "Formulas"), (true, "صيغ")] {
         speak(rtl);
         wait();
-        // Text is read out by a screen reader as it is written.
-        let shown = ElementHandle::find_by_accessible_label(&ui, line).next();
-        assert!(shown.is_some_and(|e| e.size().width > 0.), "{line}");
+        ui.invoke_quick_save(false);
+        assert!(ui.get_save_warning().contains(word));
+        keys(&ui, &[Key::Tab.into(), Key::Escape.into()]);
+        assert!(ui.get_save_warning().is_empty());
+        assert_eq!(fs::read(&file).unwrap(), bytes);
     }
-    ui.invoke_write_file(file.to_str().unwrap().into(), false);
-    assert_eq!(fs::read(&file).unwrap(), bytes);
-
-    // Another drawing has nothing to say here.
-    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='60'><rect width='20' height='20'/></svg>";
-    let svg = dir.file("plain.svg", svg);
-    ui.invoke_open_file(svg.to_str().unwrap().into());
-    finish_painting(&ui);
-    assert!(ui.get_view_only() && ui.get_unshown().is_empty());
+    let target = dir.0.join("copy.vsdx");
+    ui.invoke_write_file(target.to_str().unwrap().into(), true);
+    assert!(!ui.get_save_warning().is_empty());
+    keys(&ui, &[Key::Escape.into()]);
+    assert!(!target.exists());
+    ui.invoke_quick_save(false);
+    ui.invoke_quick_save(true);
+    assert!(ui.get_error().is_empty(), "{}", ui.get_error());
+    assert!(!ui.get_dirty());
+    let reopened = rosoom_core::parse(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(reopened.pages[0].visio.as_ref().unwrap().shapes.len(), 2);
 }
 
 #[test]
-fn visio_copy_is_named_in_both_languages_and_opens_from_the_keyboard() {
+fn visio_labels_links_and_data_remain_editable_in_a_drawio_copy() {
     let dir = Folder::new("visio-copy");
     let shape = vsdx::shape(
         "ID='1'",
@@ -444,25 +461,12 @@ fn visio_copy_is_named_in_both_languages_and_opens_from_the_keyboard() {
         .write();
     let file = dir.file("orders.vsdx", &bytes);
     let ui = start(Some(&file));
-    assert!(!shown(&ui, "Make draw.io copy").is_empty());
-    keys(&ui, &[Key::Alt.into(), Key::F8.into()]);
-    assert_eq!(ui.get_focus_hint().as_str(), "تلميح");
-    keys(&ui, &[Key::F12.into()]);
-    assert!(!shown(&ui, "Make copy").is_empty());
-    keys(&ui, &[Key::Escape.into()]);
-    assert!(ui.get_view_only());
-    speak(true);
-    wait();
-    press(&ui, "إنشاء نسخة draw.io");
-    press(&ui, "إنشاء نسخة");
-    finish_painting(&ui);
-    assert!(!ui.get_view_only() && ui.get_dirty(), "{}", ui.get_error());
-    assert!(!ui.get_can_replace());
+    assert!(!ui.get_view_only() && ui.get_can_replace());
     let copy = dir.0.join("copy.drawio");
     ui.invoke_write_file(copy.to_str().unwrap().into(), false);
     let xml = fs::read(&copy).unwrap();
     let saved = rosoom_core::edit::DiagramSession::from_drawio(&xml).unwrap();
-    assert!(String::from_utf8_lossy(&xml).contains("image=data:image/png,"));
+    assert_eq!(saved.pages()[0].nodes[0].label, "طلب");
     assert_eq!(saved.pages()[0].links()[0].1, "https://example.org/");
     let page = &saved.pages()[0];
     assert!(page.layers.iter().any(|l| l.name == "طلبات"));
@@ -632,7 +636,7 @@ fn a_visio_drawing_and_a_picture_can_be_searched() {
     let svg = dir.file("stock.svg", svg);
     for (file, words) in [(visio, "order"), (svg, "ware")] {
         let ui = start(Some(&file));
-        assert!(ui.get_view_only());
+        assert_eq!(ui.get_view_only(), words == "ware");
         ctrl(&ui, "f");
         ui.invoke_find(words.into());
         assert!(ui.get_found().row_count() > 0, "{words}");
