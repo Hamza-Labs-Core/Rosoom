@@ -64,8 +64,7 @@ impl Saving {
 /// Files that hold the diagram as text or package parts the editor writes itself.
 pub(super) fn replaceable(file: &Path) -> bool {
     let ext = output_extension(file);
-    matches!(ext.as_str(), "drawio" | "dio" | "xml")
-        || rosoom_core::policy::is_visio_extension(&ext)
+    matches!(ext.as_str(), "drawio" | "dio" | "xml" | "vsdx" | "vsdm")
 }
 
 pub(super) fn install(
@@ -138,7 +137,7 @@ impl Editor {
         let missing = self.missing();
         let formatting = missing.contains(&Loss::Formatting);
         ui.set_label_formatting_lost(formatting || self.session.lost_label_formatting());
-        ui.set_parts_lost(missing.contains(&Loss::Unshown));
+        ui.set_parts_lost(missing.contains(&Loss::Unshown) || self.has_import_unshown());
         ui.set_shapes_lost(missing.contains(&Loss::Shapes));
     }
 

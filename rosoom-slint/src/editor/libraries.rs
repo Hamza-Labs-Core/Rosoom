@@ -155,15 +155,39 @@ impl Shelf {
                     ImportFile => {
                         let Some(path) = rfd::FileDialog::new()
                             .set_parent(&w.window().window_handle())
-                            .add_filter("draw.io", &["xml", "mxlibrary"])
+                            .add_filter("Libraries", &["xml", "mxlibrary", "vssx", "vssm"])
                             .pick_file()
                         else {
                             return Ok(());
                         };
-                        books.import(
-                            &path.file_stem().context("missing name")?.to_string_lossy(),
-                            &rosoom_core::read_document(&path)?,
-                        )?;
+                        let stem = path.file_stem().context("missing name")?.to_string_lossy();
+                        let raw = rosoom_core::read_document(&path)?;
+                        if matches!(output_extension(&path).as_str(), "vssx" | "vssm") {
+                            let stencil = rosoom_core::read_visio_stencil(&stem, &raw)?;
+                            ensure!(!stencil.masters.is_empty(), "empty stencil");
+                            books.create(&stencil.name)?;
+                            let lib_idx = books.count() - 1;
+                            for master in &stencil.masters {
+                                let doc = rosoom_render::edit_visio(std::iter::once(&master.page))?;
+                                let p = &doc.pages()[0];
+                                let nids: Vec<u64> = p.nodes.iter().map(|n| n.id).collect();
+                                let eids: Vec<u64> = p.edges.iter().map(|e| e.id).collect();
+                                let xml = p.clipboard_xml(&nids, eids)?;
+                                books.add(lib_idx, &master.name, xml)?;
+                            }
+                            if stencil.has_macros {
+                                w.set_book_status(
+                                    if w.get_rtl() {
+                                        "اُستوردت مكتبة الاستنسل. لم تُشغّل وحدات الماكرو."
+                                    } else {
+                                        "Imported stencil library. Macros were not run."
+                                    }
+                                    .into(),
+                                );
+                            }
+                        } else {
+                            books.import(&stem, &raw)?;
+                        }
                         current = books.count() - 1;
                     }
                     _ => unreachable!(),

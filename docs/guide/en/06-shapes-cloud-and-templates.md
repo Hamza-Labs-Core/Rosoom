@@ -12,6 +12,16 @@ The shapes are in groups, such as **General**, **Arrows**, **Basic**, **Flowchar
 
 With the keyboard, use <kbd>↑</kbd> and <kbd>↓</kbd> in the search field and press <kbd>Enter</kbd> to add the result. The six shapes you used most recently are listed first under **Recent**. When nothing matches, choose **Clear search**. To go back, press <kbd>Esc</kbd> or choose **Close library**.
 
+## Visio stencils and templates
+
+1. Press <kbd>Ctrl+O</kbd> and choose a Visio stencil (`.vssx` or `.vssm`). Rosoom opens **All shapes** and places the stencil at the top as a reusable group while keeping your open diagram in place.
+2. Type in **Search shapes** in English or Arabic to filter masters by their localized Arabic title, universal English name, prompt or stencil name.
+3. Use <kbd>↑</kbd> and <kbd>↓</kbd> in the search box and press <kbd>Enter</kbd> to insert the highlighted shape or connector master, or press <kbd>Tab</kbd> to move across the shape tiles and press <kbd>Enter</kbd> or <kbd>Space</kbd>. You can also click or drag any stencil tile onto the canvas.
+4. To keep a stencil inside **My libraries**, open **My libraries**, choose **Open file** and pick the `.vssx` or `.vssm` file.
+5. Opening a Visio template (`.vstx` or `.vstm`) starts an untitled diagram so <kbd>Ctrl+S</kbd> opens **Save as** and never overwrites the template.
+
+Rosoom never runs VBA macros in `.vssm` or `.vstm` files and announces when unexecuted macros were skipped.
+
 ## Change shape
 
 Select one or more shapes and press <kbd>Shift+F7</kbd> or choose **Change shape** from the command palette. Search in English or Arabic, for example **Diamond** or **معين**. Use <kbd>↑</kbd> and <kbd>↓</kbd> to browse results or <kbd>Tab</kbd> to focus a tile. Press <kbd>Enter</kbd> to apply or <kbd>Esc</kbd> to cancel.

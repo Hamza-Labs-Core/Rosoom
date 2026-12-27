@@ -6,10 +6,13 @@ use std::{
     collections::HashMap,
     io::{Cursor, Read},
 };
+pub(crate) mod cfb;
 pub(crate) mod drawio;
+pub(crate) mod odg;
 pub(crate) mod office;
 pub(crate) mod svg;
 pub(crate) mod visio;
+pub(crate) mod vsd;
 mod weight;
 const MAX: usize = 8 * 1024 * 1024;
 pub(crate) const XML_LIMIT: usize = 2 * 1024 * 1024;
@@ -304,8 +307,10 @@ pub(crate) fn parse_cached(
                 push_page(&mut d, p.lower()?)?;
             }
         } else {
-            office::package(&mut d, bytes)?
+            office::package(&mut d, bytes)?;
         }
+    } else if bytes.starts_with(cfb::CFB_MAGIC) || bytes.starts_with(vsd::VSD_RAW_MAGIC) {
+        vsd::load(&mut d, bytes)?;
     } else {
         let stripped = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
         let trimmed = stripped.trim_ascii_start();
