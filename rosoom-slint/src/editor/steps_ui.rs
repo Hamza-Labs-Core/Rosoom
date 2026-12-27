@@ -16,30 +16,31 @@ fn diagram_is_rtl(page: &DiagramPage, ui_rtl: bool) -> bool {
     ui_rtl
 }
 
+fn union_box(area: Option<Box2>, b: Box2) -> Box2 {
+    match area {
+        None => b,
+        Some(a) => {
+            let x0 = a.x.min(b.x);
+            let y0 = a.y.min(b.y);
+            let x1 = (a.x + a.w).max(b.x + b.w);
+            let y1 = (a.y + a.h).max(b.y + b.h);
+            Box2::new(x0, y0, (x1 - x0).max(1.0), (y1 - y0).max(1.0))
+        }
+    }
+}
+
 fn step_bounds(page: &DiagramPage, group: &StepGroup) -> Option<Box2> {
     let mut area: Option<Box2> = None;
-    let mut include = |b: Box2| {
-        area = Some(match area {
-            None => b,
-            Some(a) => {
-                let x0 = a.x.min(b.x);
-                let y0 = a.y.min(b.y);
-                let x1 = (a.x + a.w).max(b.x + b.w);
-                let y1 = (a.y + a.h).max(b.y + b.h);
-                Box2::new(x0, y0, (x1 - x0).max(1.0), (y1 - y0).max(1.0))
-            }
-        });
-    };
     for id in &group.nodes {
         if let Some(node) = page.nodes.iter().find(|n| n.id == *id) {
-            include(node.bounds);
+            area = Some(union_box(area, node.bounds));
         }
     }
     if area.is_none() {
         for id in &group.edges {
             if let Some(route) = page.route(*id) {
                 for &(x, y) in &route.points {
-                    include(Box2::new(x - 8.0, y - 8.0, 16.0, 16.0));
+                    area = Some(union_box(area, Box2::new(x - 8.0, y - 8.0, 16.0, 16.0)));
                 }
             }
         }

@@ -4404,8 +4404,6 @@ mod tests {
             current_file: None,
             saving: Default::default(),
             copies: Default::default(),
-            flow_tick: 0,
-            last_sheet_path: None,
             rtl: false,
         };
         editor
@@ -4458,8 +4456,6 @@ mod tests {
             current_file: None,
             saving: Default::default(),
             copies: Default::default(),
-            flow_tick: 0,
-            last_sheet_path: None,
             rtl: false,
         };
         editor.sync(&ui).unwrap();
@@ -4651,8 +4647,6 @@ mod tests {
             current_file: None,
             saving: Default::default(),
             copies: Default::default(),
-            flow_tick: 0,
-            last_sheet_path: None,
             rtl: false,
         };
         editor.sync(&ui).unwrap();

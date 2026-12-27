@@ -444,11 +444,18 @@ fn rule_checker_keyboard_navigation_bilingual_labels_and_persistent_ignores() {
         .iter()
         .map(|r| r.rule_code.to_string())
         .collect();
-    assert!(codes.contains(&"loose-connector".to_string()));
-    assert!(codes.contains(&"start-incoming".to_string()));
-    assert!(codes.contains(&"end-outgoing".to_string()));
-    assert!(codes.contains(&"gateway-branches".to_string()));
-    assert!(codes.contains(&"unlabelled-shape".to_string()));
+    for expected in [
+        "loose-connector",
+        "start-incoming",
+        "end-outgoing",
+        "gateway-branches",
+        "unlabelled-shape",
+    ] {
+        assert!(
+            codes.iter().any(|c| c == expected),
+            "missing expected rule code {expected:?} in {codes:?}"
+        );
+    }
 
     // Switch language to Arabic while open and verify live bilingual refresh.
     hand.0.invoke_toggle_language();
