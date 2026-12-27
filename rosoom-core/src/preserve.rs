@@ -1001,7 +1001,10 @@ impl Source {
             shapes.map(|c| c.id.to_owned()).collect()
         };
         let order = shapes(&now);
-        let xml = if shapes(&was) == order {
+        // Pending cells were appended in parent-first order above. If that
+        // already gives the requested order, keep the original vertex slots:
+        // they also contain edge labels absent from the shape list.
+        let xml = if order.starts_with(&shapes(&was)) {
             xml
         } else {
             let order: Vec<_> = order

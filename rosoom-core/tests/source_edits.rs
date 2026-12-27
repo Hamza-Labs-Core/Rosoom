@@ -5,6 +5,28 @@ use rosoom_core::{
     write::write_drawio,
 };
 #[test]
+fn appending_a_shape_keeps_edge_labels_in_their_original_slots() -> anyhow::Result<()> {
+    let source = include_str!("../../tests/drawio-compare/fixtures/05-edge-labels.drawio");
+    let mut session = DiagramSession::from_drawio(source.as_bytes())?;
+    session.add_node(
+        0,
+        NodeKind::Rectangle,
+        Box2::new(900., 10., 60., 30.),
+        "New",
+    )?;
+    let saved = write_drawio(&session)?;
+    let original_cells = source
+        .split_once("<root>")
+        .unwrap()
+        .1
+        .split_once("</root>")
+        .unwrap()
+        .0;
+    assert!(saved.contains(original_cells.trim()), "{saved}");
+    Ok(())
+}
+
+#[test]
 fn zorder_round_trip() {
     let raw = r#"<mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" value="First" style="rounded=0;html=0;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="80" height="50" as="geometry"/></mxCell><mxCell id="b" value="Second" style="rounded=0;html=0;" vertex="1" parent="1"><mxGeometry x="60" y="50" width="80" height="50" as="geometry"/></mxCell></root></mxGraphModel>"#;
     let mut s = DiagramSession::from_drawio(raw.as_bytes()).unwrap();
