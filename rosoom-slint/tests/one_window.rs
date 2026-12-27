@@ -689,7 +689,7 @@ fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
     for kept in ["Pages", "Zoom in", "Zoom out", "Open"] {
         assert!(!shown(&ui, kept).is_empty(), "{kept:?} is missing");
     }
-    let all: Vec<_> = (0..=200)
+    let all: Vec<_> = (0..=202)
         .map(|id| PaletteItem {
             id,
             en: "Entry".into(),
@@ -700,7 +700,7 @@ fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
     let ids: Vec<_> = offered.iter().map(|c| c.id).collect();
     assert_eq!(
         ids,
-        [24, 27, 28, 29, 32, 33, 34, 36, 39, 40, 48, 98, 99, 200]
+        [24, 27, 28, 29, 32, 33, 34, 36, 39, 40, 48, 98, 99, 200, 201]
     );
 
     // Find (98) opens the search, which goes to a result.

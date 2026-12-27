@@ -1378,6 +1378,7 @@ impl Editor {
                 Layout::MindMap,
                 Layout::Compact,
                 Layout::Connectors,
+                Layout::Layered,
             ]
             .get(index as usize)
             .copied()
@@ -1386,6 +1387,7 @@ impl Editor {
                 direction: match ui.get_layout_direction() {
                     0 => Direction::LeftToRight,
                     1 => Direction::RightToLeft,
+                    3 => Direction::Up,
                     _ => Direction::Down,
                 },
                 spacing: ui.get_layout_spacing() as f32,
@@ -2392,7 +2394,8 @@ const EDIT_LOCKED: i32 = 102;
 /// The entries of the command field that do something for a view-only drawing:
 /// the pages panel, zoom, the search, appearance, language, updates, About and Open.
 fn view_command(id: i32, pages: usize) -> bool {
-    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48 | 98..=99 | 200) || (id == 24 && pages > 1)
+    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48 | 98..=99 | 200..=201)
+        || (id == 24 && pages > 1)
 }
 
 fn page_error(rtl: bool) -> &'static str {

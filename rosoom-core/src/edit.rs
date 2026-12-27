@@ -1818,6 +1818,22 @@ impl DiagramSession {
             approx_pages_bytes(&self.pages) <= MAX_HISTORY_BYTES,
             "layout exceeds undo budget"
         );
+        // A partial selection can span several lanes. Reject the whole edit
+        // if it would push a child out of a stationary, unselected frame.
+        if !selection.is_empty() && inside.is_none() {
+            for node in &updated.nodes {
+                if let Some(parent) = node.group_id
+                    && moves.contains_key(&node.id)
+                    && !moves.contains_key(&parent)
+                    && let Some(frame) = positions.get(&parent)
+                {
+                    let b = node.bounds;
+                    if !frame.contains(b.x, b.y) || !frame.contains(b.x + b.w, b.y + b.h) {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
         // Unlike dragging, automatic placement must never adopt a new parent.
         for (node, old) in updated.nodes.iter_mut().zip(&p.nodes) {
             if let Some(id) = node.group_id {
@@ -1877,17 +1893,20 @@ impl DiagramSession {
             let start = bounds[a].center();
             let end = bounds[b].center();
             let ports = match (layout, options.direction) {
-                (Layout::Tree | Layout::Organization, Direction::LeftToRight) => {
+                (Layout::Tree | Layout::Organization | Layout::Layered, Direction::LeftToRight) => {
                     Layout::LeftToRight.ports()
                 }
-                (Layout::Tree | Layout::Organization, Direction::RightToLeft) => {
+                (Layout::Tree | Layout::Organization | Layout::Layered, Direction::RightToLeft) => {
                     Layout::RightToLeft.ports()
+                }
+                (Layout::Tree | Layout::Organization | Layout::Layered, Direction::Up) => {
+                    (Port::North, Port::South)
                 }
                 _ => layout.ports(),
             };
             (*from, *to) = if s <= r {
                 // A return leaves through a free gutter, outside the ranks.
-                if ports.0 == Port::South {
+                if matches!(ports.0, Port::South | Port::North) {
                     edge.waypoints = vec![
                         (left, start.1),
                         (left, start.1 - 24.),
