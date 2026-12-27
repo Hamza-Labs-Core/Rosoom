@@ -4590,6 +4590,8 @@ mod tests {
             current_file: None,
             saving: Default::default(),
             copies: Default::default(),
+            shapes: Default::default(),
+            import_unshown: Vec::new(),
             rtl: false,
         };
         editor
@@ -4640,6 +4642,8 @@ mod tests {
             current_file: None,
             saving: Default::default(),
             copies: Default::default(),
+            shapes: Default::default(),
+            import_unshown: Vec::new(),
             rtl: false,
         };
         editor.sync(&ui).unwrap();
@@ -4829,6 +4833,8 @@ mod tests {
             current_file: None,
             saving: Default::default(),
             copies: Default::default(),
+            shapes: Default::default(),
+            import_unshown: Vec::new(),
             rtl: false,
         };
         editor.sync(&ui).unwrap();

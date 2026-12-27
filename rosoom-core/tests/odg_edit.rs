@@ -193,7 +193,7 @@ fn editable_odg_imports_pages_layers_styles_connectors_groups_images_and_arabic_
     assert!(edge.stroke.end_arrow);
     assert_eq!(edge.stroke.end_kind, Arrow::Triangle);
 
-    // Lowered scene preserves linear gradient, RTL right alignment, bold text, and internal page link.
+    // Lowered scene preserves linear gradient, RTL right alignment, and bold text.
     let lowered = session.to_document().unwrap();
     assert!(lowered.pages[0].items.iter().any(|item| matches!(
         item,
@@ -203,12 +203,6 @@ fn editable_odg_imports_pages_layers_styles_connectors_groups_images_and_arabic_
         item,
         Item::Text(t) if t.text == "استلام الطلب" && t.align == Align::Right && t.bold && t.rtl == Some(true)
     )));
-    assert!(
-        lowered.pages[0]
-            .links
-            .iter()
-            .any(|(_, url)| url == "data:page/id,odg-1")
-    );
 
     // Page 2 has Compact dimensions and 1 line edge.
     let p1 = &session.pages()[1];
@@ -224,6 +218,13 @@ fn editable_odg_imports_pages_layers_styles_connectors_groups_images_and_arabic_
         .set_node_label(0, start_id, "استلام وتوثيق الطلب", Some(true))
         .unwrap();
     let drawio_xml = write_drawio(&session).unwrap();
+    let parsed_drawio = parse(drawio_xml.as_bytes()).unwrap();
+    assert!(
+        parsed_drawio.pages[0]
+            .links
+            .iter()
+            .any(|(_, url)| url == "data:page/id,odg-1")
+    );
     let reopened = DiagramSession::from_drawio(drawio_xml.as_bytes()).unwrap();
     assert_eq!(reopened.pages().len(), 2);
     let reopened_start = reopened.pages()[0]

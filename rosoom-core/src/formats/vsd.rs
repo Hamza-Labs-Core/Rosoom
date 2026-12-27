@@ -1710,8 +1710,8 @@ impl<'a> VsdReader<'a> {
                 let align = cur.read_u8()?;
                 let _bullet = cur.read_u8()?;
                 let flags = if self.is_v11() {
-                    if cur.remaining() >= 25 {
-                        cur.skip(21)?;
+                    if cur.remaining() >= 29 {
+                        cur.skip(25)?;
                         cur.read_u32()?
                     } else {
                         0
@@ -1797,7 +1797,7 @@ impl<'a> VsdReader<'a> {
                             }
                         }
                         let next = start_pos.saturating_add(blk_len as usize);
-                        if next <= gcur.pos || next > gcur.data.len() {
+                        if next <= start_pos || next > gcur.data.len() {
                             break;
                         }
                         gcur.pos = next;

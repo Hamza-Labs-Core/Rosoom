@@ -912,9 +912,14 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                         let gid = self.alloc_id("g");
                         let rel_x = gbox.x - parent_offset.0;
                         let rel_y = gbox.y - parent_offset.1;
+                        let actual_parent = if parent_cell.starts_with('g') {
+                            parent_cell
+                        } else {
+                            &layer_cell
+                        };
                         write!(
                             self.cells_xml,
-                            "<object id=\"{gid}\" label=\"\"><mxCell parent=\"{parent_cell}\" vertex=\"1\" style=\"group;\"><mxGeometry x=\"{rel_x}\" y=\"{rel_y}\" width=\"{}\" height=\"{}\" as=\"geometry\"/></mxCell></object>",
+                            "<object id=\"{gid}\" label=\"\"><mxCell parent=\"{actual_parent}\" vertex=\"1\" style=\"group;\"><mxGeometry x=\"{rel_x}\" y=\"{rel_y}\" width=\"{}\" height=\"{}\" as=\"geometry\"/></mxCell></object>",
                             gbox.w, gbox.h
                         )?;
                         self.visit_children(
