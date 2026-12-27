@@ -106,9 +106,11 @@ fn story_119_archimate_sysml_and_lean_vsm_bilingual_and_roundtrip() {
     doc.set_style_text(0, line_cell, &assign_style).unwrap();
     let e_ref = &doc.pages()[0].edges[0];
     assert_eq!(e_ref.stroke.start_kind, Arrow::Oval);
-    assert_eq!(e_ref.stroke.end_kind, Arrow::Block);
+    assert_eq!(e_ref.stroke.end_kind, Arrow::Triangle);
+    assert!(e_ref.stroke.start_fill && e_ref.stroke.end_fill);
 
     let xml = write_drawio(&doc).unwrap();
+    assert!(xml.contains("startArrow=oval;") && xml.contains("endArrow=block;"));
     assert!(xml.contains("mxgraph.archimate3."));
     assert!(xml.contains("mxgraph.sysml."));
     assert!(xml.contains("mxgraph.lean_mapping."));
