@@ -426,8 +426,34 @@ pub enum Item {
         reference: String,
     },
 }
+/// Draw.io destinations and pointer targets retained in the read-only viewer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CellTarget {
+    pub id: String,
+    pub bounds: Box2,
+    pub line: Vec<(f32, f32)>,
+    pub link: String,
+    pub hint: String,
+}
+
+impl CellTarget {
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        if self.line.is_empty() {
+            return self.bounds.contains(x, y);
+        }
+        self.line.windows(2).any(|pair| {
+            let ((a, b), (c, d)) = (pair[0], pair[1]);
+            let (u, v) = (c - a, d - b);
+            let t = (((x - a) * u + (y - b) * v) / (u * u + v * v).max(f32::EPSILON)).clamp(0., 1.);
+            (x - a - u * t).hypot(y - b - v * t) <= 5.
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Page {
+    pub diagram_id: Option<String>,
+    pub targets: Vec<CellTarget>,
     pub name: String,
     pub width: f32,
     pub height: f32,
@@ -447,6 +473,8 @@ impl Page {
             background: None,
             items: vec![],
             links: vec![],
+            diagram_id: None,
+            targets: vec![],
             comments: vec![],
         }
     }

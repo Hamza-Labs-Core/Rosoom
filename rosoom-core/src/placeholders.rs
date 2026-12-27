@@ -373,16 +373,23 @@ fn id<'a>(cell: Node<'a, '_>) -> Option<&'a str> {
 /// The names and values around a cell. Those that draw.io uses itself are left
 /// out.
 pub(crate) fn data(cell: Node) -> Option<Arc<CellData>> {
-    let around = wrapper(cell)?;
+    let around = wrapper(cell);
     let own = |name: &str| matches!(name, "id" | "label" | "placeholders");
-    let data = CellData {
-        fills: around.attribute("placeholders") == Some("1"),
+    let mut data = CellData {
+        fills: around.and_then(|n| n.attribute("placeholders")) == Some("1"),
         entries: around
-            .attributes()
+            .into_iter()
+            .flat_map(|n| n.attributes())
             .filter(|a| a.namespace().is_none() && !own(a.name()))
             .map(|a| (a.name().into(), a.value().into()))
             .collect(),
     };
+    for name in ["link", "tooltip"] {
+        if let Some(value) = cell.attribute(name) {
+            data.entries.retain(|(key, _)| key != name);
+            data.entries.push((name.into(), value.into()));
+        }
+    }
     (!data.is_empty()).then(|| Arc::new(data))
 }
 
