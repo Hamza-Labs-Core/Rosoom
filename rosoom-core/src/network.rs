@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Original, vendor-neutral drawings. Both renderers use the same unit paths.
-use crate::{Box2, edit::DiagramPage, shapes::key};
+use crate::{edit::DiagramPage, shapes::key};
 
 pub(crate) fn rack(k: &str) -> bool {
     matches!(k, "netRack" | "netRackAr")
