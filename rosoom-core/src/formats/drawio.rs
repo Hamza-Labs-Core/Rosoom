@@ -2002,7 +2002,12 @@ fn model(
                         Some(site) => end.2.then(|| fixed(site, i).0),
                         None => Some(end.0),
                     },
-                    barred: site.map_or(0, |s| s.pose.barred),
+                    barred: site.map_or(0, |s| {
+                        s.barred(
+                            st.get(["sourcePortConstraint", "targetPortConstraint"][i])
+                                .copied(),
+                        )
+                    }),
                     jetty: jetty[i],
                 }
             });
@@ -2056,7 +2061,7 @@ fn model(
                 [0, 1].map(|i| (met[i].0, free(i), sites[i].is_some())),
             )),
             Some("elbowEdgeStyle") => Some(crate::edit::elbow_line(
-                [(met[0].0, free(0)), (met[1].0, free(1))],
+                [0, 1].map(|i| (met[i].0, sites[i].as_ref(), free(i).is_some())),
                 st.get("elbow") == Some(&"vertical"),
                 &waypoints,
             )),
