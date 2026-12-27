@@ -2873,6 +2873,8 @@ fn wire_open(
             unlock(&file, true, false);
         }
     });
+    let state_import = state.clone();
+    let open_import = open.clone();
     let weak = ui.as_weak();
     let state = state.clone();
     ui.on_pick_file(move || {
@@ -2917,11 +2919,9 @@ fn wire_open(
     });
     {
         let weak = ui.as_weak();
-        let state = state.clone();
-        let open_import = open.clone();
         ui.on_pick_import_file(move || {
             let Some(w) = weak.upgrade() else { return };
-            let folder = state.borrow().current_file.clone();
+            let folder = state_import.borrow().current_file.clone();
             let mut dialog = rfd::FileDialog::new()
                 .set_parent(&w.window().window_handle())
                 .add_filter(

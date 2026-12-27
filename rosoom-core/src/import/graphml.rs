@@ -15,7 +15,6 @@ use std::collections::HashMap;
 #[derive(Clone, Default)]
 struct KeyDef {
     attr_name: String,
-    yfiles_type: String,
     default_val: Option<String>,
 }
 
@@ -35,11 +34,6 @@ pub(super) fn import(root: Node<'_, '_>) -> Result<ImportedDiagram> {
                 .unwrap_or("")
                 .trim()
                 .to_ascii_lowercase();
-            let yfiles_type = child
-                .attribute("yfiles.type")
-                .unwrap_or("")
-                .trim()
-                .to_ascii_lowercase();
             let default_val = child
                 .children()
                 .find(|c| c.is_element() && c.tag_name().name() == "default")
@@ -50,7 +44,6 @@ pub(super) fn import(root: Node<'_, '_>) -> Result<ImportedDiagram> {
                 id.to_string(),
                 KeyDef {
                     attr_name,
-                    yfiles_type,
                     default_val,
                 },
             );
@@ -627,13 +620,12 @@ fn apply_yed_edge(
                     }
                 }
             }
-            "BendStyle" => {
+            "BendStyle"
                 if child
                     .attribute("smoothed")
-                    .is_some_and(|v| v.eq_ignore_ascii_case("true"))
-                {
-                    edge.style = EdgeStyle::Curved;
-                }
+                    .is_some_and(|v| v.eq_ignore_ascii_case("true")) =>
+            {
+                edge.style = EdgeStyle::Curved;
             }
             _ => {}
         }

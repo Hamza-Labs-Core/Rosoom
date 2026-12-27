@@ -414,14 +414,10 @@ fn parse_line(ln: &Value) -> Option<RawEdge> {
     })
 }
 
-fn parse_endpoint(
-    ep: Option<&Value>,
-    default_arrow: bool,
-) -> (
-    Option<(String, Option<(f32, f32)>)>,
-    Option<(f32, f32)>,
-    Option<Arrow>,
-) {
+type ExtAnchor = (String, Option<(f32, f32)>);
+type ParsedEndpoint = (Option<ExtAnchor>, Option<(f32, f32)>, Option<Arrow>);
+
+fn parse_endpoint(ep: Option<&Value>, default_arrow: bool) -> ParsedEndpoint {
     let Some(obj) = ep.and_then(Value::as_object) else {
         return (None, None, default_arrow.then_some(Arrow::Classic));
     };

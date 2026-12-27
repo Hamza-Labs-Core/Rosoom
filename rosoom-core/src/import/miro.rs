@@ -779,9 +779,10 @@ fn parse_miro_connector(item: &Value) -> Option<RawEdge> {
     })
 }
 
-fn parse_miro_terminal(
-    term: Option<&Value>,
-) -> (Option<(String, Option<(f32, f32)>)>, Option<(f32, f32)>) {
+type ExtAnchor = (String, Option<(f32, f32)>);
+type ParsedTerminal = (Option<ExtAnchor>, Option<(f32, f32)>);
+
+fn parse_miro_terminal(term: Option<&Value>) -> ParsedTerminal {
     let Some(obj) = term.and_then(Value::as_object) else {
         return (None, None);
     };
