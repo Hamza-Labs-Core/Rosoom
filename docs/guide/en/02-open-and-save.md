@@ -10,6 +10,14 @@ The templates include a blank diagram, a three-tier web app, Kubernetes orders, 
 
 If you have unsaved changes, Rosoom asks whether to save them before it uses the template. The answers are the same as when you [close with unsaved changes](02-open-and-save.md#close-with-unsaved-changes).
 
+## Recent files
+
+Choose **File** > **Recent files**, press <kbd>Ctrl+Shift+O</kbd>, or press <kbd>Ctrl+K</kbd> and search for **Recent files**. Rosoom keeps the list on this computer and shows a preview of the first page when available. Temporary files are skipped.
+
+Use <kbd>Up</kbd> and <kbd>Down</kbd> to select a file, then press <kbd>Enter</kbd> to open it. **Browse** opens the system file picker. Press <kbd>Esc</kbd> to return to your drawing.
+
+Press <kbd>P</kbd> to pin a file at the top or unpin it. Use **Remove** or <kbd>Delete</kbd> to forget one entry, including a file that has moved. **Clear unpinned** or <kbd>Shift+Delete</kbd> keeps your pins. Unpin them first to clear the whole list. These actions leave the diagram files unchanged.
+
 ## Open a file
 
 1. Press <kbd>Ctrl+O</kbd>, choose **File** > **Open**, or run **Open file** from the command field.
@@ -54,9 +62,12 @@ When you correct words, their formatting stays. In a table inside a label, edit 
 ## Export a copy
 
 1. Choose **Export** on the toolbar, or run **Export a copy (.drawio / .svg / .png)** from the command field.
-2. Type a path. The last part chooses what you get: `.drawio` writes the whole diagram, and `.svg` or `.png` writes the current page as a picture. What a save can lose, a `.drawio` copy can lose too.
-3. For a picture, choose the background: **Any background**, **Light**, **Dark** or **White**. For a `.png`, also choose its size: **PNG as drawn**, **PNG in 4K** (3840 pixels on the longest side) or **PNG in 8K** (7680 pixels). Choosing a size changes the end of the path to `.png`. An `.svg` is sharp at any size.
-4. Choose **Export**.
+2. Type a fresh path or choose PNG, SVG, JPEG or WebP. The extension chooses the format. A .drawio copy keeps the whole document and has the same limits as saving.
+3. Choose **Current page**, **Selection only** or **All pages**. Selecting all pages adds a number such as -001 to each filename. Existing files stay untouched. Use **Next layer** and toggle the named layer to include or exclude it on the current page. Other pages use their visible layers.
+4. Enter a scale percentage and a border in pixels. At 200%, a 100-pixel drawing with an 8-pixel border becomes 216 pixels wide. The PNG presets switch to PNG and set the longest side before padding to the original size, 3840 or 7680 pixels. Raster images can be up to 8192 pixels on each side.
+5. Choose **Auto**, **Light** or **Dark** for the artwork. Use **Page** for the page background, **Solid** for opaque paper or **Transparent** to see through the picture. JPEG always uses opaque paper. SVG keeps Arabic lettering as outlines, so the reader needs no matching font.
+6. For PNG or SVG, **Include a copy of my diagram** lets you open the picture in Rosoom or draw.io and edit it. The copy includes all pages and hidden layers, even when you export a selection. Leave this off when sharing only part of a document. Save edits to a new .drawio file.
+7. Use <kbd>Tab</kbd> to move, <kbd>Space</kbd> to choose a button and <kbd>Esc</kbd> to cancel. Choose **Export**.
 
 Exporting is not saving. If your diagram had unsaved changes, they are still unsaved.
 

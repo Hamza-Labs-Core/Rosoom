@@ -900,14 +900,14 @@ fn open_is_in_the_menu_the_command_field_and_on_ctrl_o() {
     assert_eq!(*count.borrow(), 3);
     assert_eq!(ui.get_nodes(), 0, "o alone in the menu adds no shape");
     press(&ui, "File");
-    // From the first of five lines: up around the end, then all the way round.
-    for _ in 0..9 {
+    // From the first of six lines: up around the end, then all the way round.
+    for _ in 0..11 {
         keys(&ui, &[Key::UpArrow.into()]);
     }
     keys(&ui, &[Key::Return.into()]);
     assert_eq!(*count.borrow(), 4, "the arrow keys choose a line");
     press(&ui, "File");
-    for _ in 0..6 {
+    for _ in 0..7 {
         keys(&ui, &[Key::DownArrow.into()]);
     }
     keys(&ui, &[Key::Return.into()]);
@@ -930,6 +930,7 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
         "Save Ctrl+S",
         "Save as Ctrl+Shift+S",
         "Print Ctrl+P",
+        "Recent files Ctrl+Shift+O",
     ];
     let lines = |ui: &EditorWindow, names: &[&str]| -> Vec<_> {
         let line = |name: &&str| {
@@ -945,6 +946,7 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
         "حفظ Ctrl+S",
         "حفظ باسم Ctrl+Shift+S",
         "طباعة Ctrl+P",
+        "الملفات الأخيرة Ctrl+Shift+O",
     ];
     for (rtl, file, names) in [(false, "File", names), (true, "ملف", arabic)] {
         speak(rtl);
@@ -963,6 +965,67 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
     press(&ui, "File");
     assert_eq!(lines(&ui, &[names[0], names[1], names[4]]).len(), 3);
     assert!(names[2..4].iter().all(|name| shown(&ui, name).is_empty()));
+}
+
+#[test]
+fn recent_files_are_keyboard_accessible_and_leave_the_originals_alone() {
+    let dir = Folder::new("recent");
+    maktab_kit::recent::stand_in_temporary(dir.0.join("passing"));
+    let bytes = drawing(true, "");
+    let first = dir.file("طلب 12 A.drawio", &bytes);
+    let other = dir.file("orders.drawio", drawing(false, ""));
+    let ui = start(Some(&first));
+    open(&ui, &other);
+    keys(&ui, &[Key::Control.into(), Key::Shift.into(), "o".into()]);
+    assert!(ui.get_recent_open());
+    keys(&ui, &[Key::DownArrow.into()]);
+    assert!(ui.get_recent_status().contains("طلب 12 A.drawio"));
+    keys(&ui, &["p".into()]);
+    assert!(ui.get_recent_status().contains("Pinned"));
+    assert!(ui.get_recent_rows().row_data(0).unwrap().pinned);
+    press(&ui, "Clear unpinned");
+    assert_eq!(ui.get_recent_rows().row_count(), 1);
+    keys(&ui, &[Key::Return.into()]);
+    assert_eq!(ui.get_doc_name(), "طلب 12 A.drawio");
+    assert_eq!(fs::read(&first).unwrap(), bytes.as_bytes());
+    fs::rename(&first, dir.0.join("moved.drawio")).unwrap();
+    ui.invoke_show_recent();
+    keys(&ui, &[Key::Return.into()]);
+    assert!(ui.get_recent_status().contains("File not found"));
+    assert!(!shown(&ui, ui.get_recent_status().as_str()).is_empty());
+    keys(&ui, &[Key::Escape.into()]);
+    speak(true);
+    ui.invoke_show_recent();
+    keys(&ui, &[Key::Return.into()]);
+    assert!(ui.get_recent_status().contains("تعذر العثور"));
+    keys(&ui, &[Key::Delete.into()]);
+    assert_eq!(ui.get_recent_rows().row_count(), 0);
+    assert_eq!(
+        fs::read(dir.0.join("moved.drawio")).unwrap(),
+        bytes.as_bytes()
+    );
+    keys(&ui, &[Key::Escape.into()]);
+    assert!(!ui.get_recent_open());
+}
+
+#[test]
+fn recent_from_palette_respects_unsaved_changes() {
+    let dir = Folder::new("recent-palette");
+    maktab_kit::recent::stand_in_temporary(dir.0.join("passing"));
+    let file = dir.file("a.drawio", fs::read(example()).unwrap());
+    let ui = start(Some(&file));
+    ui.invoke_insert(0);
+    ctrl(&ui, "k");
+    for letter in "recent files".chars() {
+        keys(&ui, &[letter.to_string().into()]);
+    }
+    keys(&ui, &[Key::Return.into()]);
+    assert!(ui.get_recent_open());
+    keys(&ui, &[Key::Return.into()]);
+    assert!(ui.get_confirm_close());
+    press(&ui, "Keep editing");
+    assert!(ui.get_dirty());
+    assert_eq!(fs::read(file).unwrap(), fs::read(example()).unwrap());
 }
 
 #[test]
