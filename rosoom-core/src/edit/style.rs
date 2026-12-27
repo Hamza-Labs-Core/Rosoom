@@ -908,6 +908,8 @@ fn check(text: &str, before: &str) -> Result<()> {
             "startSize" | "endSize" | "jumpSize" => number().is_some_and(|v| v >= 0.),
             "exitX" | "exitY" | "entryX" | "entryY" | "exitDx" | "exitDy" | "entryDx"
             | "entryDy" => number().is_some_and(|v| v.abs() <= 1000.),
+            "points" => super::connect::custom_ports(value).is_some(),
+            "exitPerimeter" | "entryPerimeter" => matches!(value, "0" | "1"),
             "fontStyle" => value.parse::<u8>().is_ok(),
             "edgeStyle" => matches!(
                 value,

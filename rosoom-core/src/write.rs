@@ -1499,6 +1499,8 @@ fn page_xml(
             ));
             if fixing.off_border {
                 edge_style.push_str(&format!("{role}Perimeter=0;"));
+            } else if fixing.explicit_perimeter {
+                edge_style.push_str(&format!("{role}Perimeter=1;"));
             }
         }
         if let Some(rtl) = edge.rtl {

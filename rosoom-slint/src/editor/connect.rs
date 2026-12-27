@@ -251,7 +251,16 @@ impl Editor {
             return Some(Terminal::Point(snap(p.0), snap(p.1)));
         };
         let points = self.points(n, scale);
-        let port = Self::nearest(&points, p, reach).map_or(Port::Floating, |i| points[i].0);
+        let port = Self::nearest(&points, p, reach)
+            .map(|i| points[i].0)
+            .or_else(|| {
+                if self.is_row(n.id) {
+                    None
+                } else {
+                    n.perimeter_port(p, 3. / scale)
+                }
+            })
+            .unwrap_or(Port::Floating);
         if let Some(Terminal::Node(id, from)) = other
             && id == n.id
         {
@@ -267,14 +276,71 @@ impl Editor {
             Terminal::Point(x, y) => Some((x, y)),
             Terminal::Node(id, port) => {
                 let n = self.shape(id)?;
-                Some(
-                    n.connection_points()
-                        .into_iter()
-                        .find(|(p, _)| *p == port)
-                        .map_or_else(|| n.bounds.center(), |(_, at)| at),
-                )
+                Some(if port == Port::Floating {
+                    n.bounds.center()
+                } else {
+                    n.connection_at(port)
+                })
             }
         }
+    }
+
+    /// Visit all snap points, including those hidden at low zoom, and the
+    /// automatic attachment. Report page coordinates after rotation or flip.
+    pub(super) fn next_attachment(&mut self, ui: &EditorWindow, start: bool) -> Result<()> {
+        let rtl = ui.get_rtl();
+        let selected = self.drawn_edge().and_then(|edge| {
+            let Terminal::Node(id, port) = edge.terminal(start)? else {
+                return None;
+            };
+            Some((edge.id, self.shape(id)?, port))
+        });
+        let Some((edge, node, port)) = selected else {
+            ui.set_route_status(
+                (if rtl {
+                    "حدد موصلاً واحدًا متصلاً بشكل عند هذا الطرف"
+                } else {
+                    "Select one connector attached to a shape at this end"
+                })
+                .into(),
+            );
+            return Ok(());
+        };
+        let mut points = node.connection_points();
+        if self.is_row(node.id) {
+            points.retain(|(p, _)| matches!(p, Port::East | Port::West));
+        }
+        let next = points
+            .iter()
+            .position(|(p, _)| *p == port)
+            .map_or(0, |i| i + 1);
+        let (to, where_to) = if let Some(&(p, (x, y))) = points.get(next) {
+            (
+                p,
+                format!(
+                    "\u{2066}{} / {} · x {x:.1}, y {y:.1}\u{2069}",
+                    next + 1,
+                    points.len()
+                ),
+            )
+        } else {
+            (
+                Port::Floating,
+                (if rtl { "تلقائي" } else { "Automatic" }).to_owned(),
+            )
+        };
+        let name = match (rtl, start) {
+            (true, true) => "بداية الموصل",
+            (true, false) => "نهاية الموصل",
+            (false, true) => "Connector start",
+            (false, false) => "Connector end",
+        };
+        let terminal = Terminal::Node(node.id, to);
+        self.session
+            .set_terminal(self.page, edge, start, terminal)?;
+        self.cursor.held = None;
+        ui.set_route_status(format!("{name} · {where_to}").into());
+        Ok(())
     }
 
     /// With Shift, only level, upright and diagonal lines.

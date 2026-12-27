@@ -1474,6 +1474,98 @@ impl<'a> Scene<'a> {
         }
     }
 
+    /// Separate parallel runs when drawing or rerouting. Check the resolved path, since a
+    /// floating terminal can slide when its first or last bend moves.
+    fn separate(&self, edge: &mut DiagramEdge, used: &[Vec<Point>]) {
+        if used.is_empty() {
+            return;
+        }
+        let page = self.page;
+        let mut path = corners(&page.outline(edge));
+        if path.len() < 2 {
+            return;
+        }
+        let sites = [edge.from_node, edge.to_node].map(|t| t.and_then(|(id, _)| self.site(id)));
+        let [Some(a), Some(b)] = [0, 1].map(|i| self.exit(edge, i, sites[i].as_ref())) else {
+            return;
+        };
+        let ends = [&a, &b];
+        let mut walls = self.walls(edge, ends, true);
+        walls.extend(self.names(ends));
+        let shared = |p: Point, q: Point| {
+            let vertical = (p.0 - q.0).abs() < 0.01;
+            let axes = |v: Point| if vertical { v } else { (v.1, v.0) };
+            let ((x, y), (_, z)) = (axes(p), axes(q));
+            used.iter().any(|line| {
+                line.windows(2).any(|w| {
+                    let ((u, v), (s, t)) = (axes(w[0]), axes(w[1]));
+                    (u - s).abs() < 0.01
+                        && (u - x).abs() < LEG - 0.01
+                        && y.max(z).min(v.max(t)) - y.min(z).max(v.min(t)) > 1.
+                })
+            })
+        };
+        let straight = path.len() == 2;
+        let last = path.len() - 2;
+        for i in 0..=last {
+            let (p, q) = (path[i], path[i + 1]);
+            if !shared(p, q) {
+                continue;
+            }
+            let vertical = (p.0 - q.0).abs() < 0.01;
+            let slide = (i != 0 || a.slides) && (i != last || b.slides);
+            if !slide && !straight {
+                continue;
+            }
+            for step in [1., -1., 2., -2., 3., -3., 4., -4.] {
+                let shift = |v: Point| {
+                    if vertical {
+                        (v.0 + LEG * step, v.1)
+                    } else {
+                        (v.0, v.1 + LEG * step)
+                    }
+                };
+                let mut trial = path.clone();
+                let mut run = i;
+                if slide {
+                    trial[i] = shift(p);
+                    trial[i + 1] = shift(q);
+                } else {
+                    // Keep short common stubs at two fixed terminals.
+                    let distance = length(&path);
+                    if distance < 2. * STUB + LEG {
+                        break;
+                    }
+                    let dx = (q.0 - p.0) * STUB / distance;
+                    let dy = (q.1 - p.1) * STUB / distance;
+                    let (s, t) = ((p.0 + dx, p.1 + dy), (q.0 - dx, q.1 - dy));
+                    trial = vec![p, s, shift(s), shift(t), t, q];
+                    run = 2;
+                }
+                if shared(trial[run], trial[run + 1])
+                    || !clean(&trial, ends, &walls)
+                    || !roomy(&trial, ends)
+                {
+                    continue;
+                }
+                let mut candidate = edge.clone();
+                candidate.waypoints = if trial.len() == 2 {
+                    on_line(trial[0], trial[1]).to_vec()
+                } else {
+                    trial[1..trial.len() - 1].to_vec()
+                };
+                let actual = corners(&page.outline(&candidate));
+                if actual.len() == trial.len()
+                    && actual.iter().zip(&trial).all(|(&v, &w)| same(v, w))
+                {
+                    *edge = candidate;
+                    path = trial;
+                    break;
+                }
+            }
+        }
+    }
+
     /// Give an automatic connector its route.
     pub fn route(&self, edge: &mut DiagramEdge) {
         if !edge.auto_route {
@@ -1832,7 +1924,26 @@ impl DiagramPage {
     /// This connector with its automatic route, if it has one.
     pub(crate) fn routed(&self, mut edge: DiagramEdge) -> DiagramEdge {
         if edge.auto_route {
-            Scene::new(self, &HashMap::new()).route(&mut edge);
+            let moved = HashMap::new();
+            let scene = Scene::new(self, &moved);
+            scene.route(&mut edge);
+            // Preview and commit a new line against the same neighbours.
+            // Moves use rerouted() and never walk these corridors.
+            if edge.id == u64::MAX && !self.edges.is_empty() {
+                let neighbours = self.touching([edge.from_node, edge.to_node]);
+                let used: Vec<_> = self
+                    .edges
+                    .iter()
+                    .filter(|e| {
+                        e.right_angled()
+                            && !self.layers[e.layer].hidden
+                            && !e.hidden(&scene.hidden)
+                            && neighbours.contains(&e.id)
+                    })
+                    .map(|e| corners(&self.outline(e)))
+                    .collect();
+                scene.separate(&mut edge, &used);
+            }
         }
         edge
     }
@@ -2300,6 +2411,61 @@ impl DiagramSession {
         edge.local_waypoints = None;
         edge.auto_route = false;
         self.change_edge(page, id, edge)
+    }
+
+    /// Recompute ordinary orthogonal lines together, including manual bends.
+    /// Locked lines reserve their corridors. One undo restores the entire page.
+    pub fn reroute_connectors(&mut self, page: usize) -> Result<usize> {
+        let sheet = self.pages.get(page).context("page index out of bounds")?;
+        let moved = HashMap::new();
+        let scene = Scene::new(sheet, &moved);
+        let hidden = &scene.hidden;
+        let eligible = |e: &DiagramEdge| {
+            e.right_angled()
+                && !e.entity
+                && !e.sequence
+                && !e.hidden(hidden)
+                && e.to_folded(hidden).is_none()
+        };
+        let editable = |e: &DiagramEdge| !e.locked && sheet.layers[e.layer].editable();
+        let mut used: Vec<_> = sheet
+            .edges
+            .iter()
+            .filter(|e| eligible(e) && !editable(e) && !sheet.layers[e.layer].hidden)
+            .map(|e| corners(&sheet.outline(e)))
+            .collect();
+        let mut changes = Vec::new();
+        for (i, old) in sheet
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| eligible(e) && editable(e))
+        {
+            let mut edge = old.clone();
+            edge.find_own_way();
+            scene.route(&mut edge);
+            scene.separate(&mut edge, &used);
+            used.push(corners(&sheet.outline(&edge)));
+            ensure!(
+                edge.waypoints.len() <= 1000
+                    && edge
+                        .waypoints
+                        .iter()
+                        .all(|(x, y)| x.abs() <= MAX_COORD && y.abs() <= MAX_COORD),
+                "invalid route"
+            );
+            if edge != *old {
+                changes.push((i, edge));
+            }
+        }
+        let count = changes.len();
+        if count > 0 {
+            self.checkpoint();
+            for (i, edge) in changes {
+                self.pages[page].edges[i] = edge;
+            }
+        }
+        Ok(count)
     }
 
     /// Forget the bends drawn by hand.

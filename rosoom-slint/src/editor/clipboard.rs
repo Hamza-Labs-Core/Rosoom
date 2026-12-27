@@ -256,6 +256,19 @@ impl Editor {
             Command::Bullets | Command::Numbers => {
                 return self.list_command(cmd == Command::Numbers);
             }
+            Command::Reroute => {
+                let count = self.session.reroute_connectors(page)?;
+                let text = if ui.get_rtl() {
+                    format!("عدد الموصلات التي تغير مسارها {count}")
+                } else {
+                    format!("Connectors rerouted: {count}")
+                };
+                ui.set_route_status(text.into());
+                return Ok(());
+            }
+            Command::NextStart | Command::NextEnd => {
+                return self.next_attachment(ui, cmd == Command::NextStart);
+            }
             Command::Link => return self.link_selection(ui),
             Command::Reverse => return self.session.reverse_edges(page, &edges),
             Command::RouteStraight

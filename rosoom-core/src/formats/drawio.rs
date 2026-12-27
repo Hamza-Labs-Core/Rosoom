@@ -203,6 +203,23 @@ fn edge_style(s: &str) -> Style<'_> {
     st
 }
 
+/// Both the read-only picture and the editor use the same endpoint offsets.
+fn read_fixing(st: &Style, dx: &str, dy: &str, perimeter: &str) -> crate::edit::Fixing {
+    let offset = |key: &str| {
+        st.get(key)
+            .and_then(|v| num(v).ok())
+            .filter(|v| v.abs() <= 100000.)
+            .unwrap_or(0.)
+    };
+    let flag = st.get(perimeter);
+    crate::edit::Fixing {
+        explicit_perimeter: flag == Some(&"1"),
+        dx: offset(dx),
+        dy: offset(dy),
+        off_border: flag == Some(&"0"),
+    }
+}
+
 /// What draw.io's own stylesheet (`styles/default.xml`, version 33.0.6) says
 /// about a key that a cell leaves out. The colours are its light page. Only the
 /// picture uses these: a save still leaves the missing key out.
@@ -1826,10 +1843,8 @@ fn model(
                 ratio(x).to_bits(),
                 ratio(y).to_bits(),
             ));
-            let fixing = crate::edit::Fixing {
-                off_border: st.get(off) == Some(&"0"),
-                ..Default::default()
-            };
+            let (dx, dy) = [("exitDx", "exitDy"), ("entryDx", "entryDy")][i];
+            let fixing = read_fixing(&st, dx, dy, off);
             (
                 site.fixed(port, fixing),
                 site.seen(port, fixing).is_vertical(),
@@ -3045,17 +3060,7 @@ fn editable_groups(
                 if !fixes {
                     return crate::edit::Fixing::default();
                 }
-                let offset = |key: &str| {
-                    st.get(key)
-                        .and_then(|v| num(v).ok())
-                        .filter(|v| v.abs() <= 100000.)
-                        .unwrap_or(0.)
-                };
-                crate::edit::Fixing {
-                    dx: offset(dx),
-                    dy: offset(dy),
-                    off_border: st.get(perimeter) == Some(&"0"),
-                }
+                read_fixing(&st, dx, dy, perimeter)
             };
             keys.insert(key_offset(c), format!("e{next_id}"));
             // Another program can bend the line and leave the key as it was.

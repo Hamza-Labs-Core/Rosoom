@@ -542,3 +542,102 @@ fn bends_exactly_where_our_curve_goes_are_the_same_line() {
     assert_same(&again, &open(&made), "same line");
     assert_eq!(viewed(&xml), viewed(&made));
 }
+
+#[test]
+fn custom_points_follow_the_shape_and_offsets_follow_the_flip() {
+    let style = concat!(
+        "exitX=0.125;exitY=0;exitDx=3;exitDy=2;exitPerimeter=1;",
+        "entryX=0;entryY=0.5;entryPerimeter=0;"
+    );
+    let xml = file(style, "").replacen("html=1;", "html=1;points=[[0.125,0],[1,0.5]];", 1);
+    let mut s = open(&xml);
+    let a = &s.pages()[0].nodes[0];
+    let points = a.connection_points();
+    assert_eq!(points.len(), 2);
+    assert_eq!(points[0].1, (20., 20.));
+    assert_eq!(a.perimeter_port((20., 20.), 1.), Some(points[0].0));
+    assert_eq!(a.perimeter_port((50., 40.), 1.), None);
+    let id = a.id;
+    assert!(
+        s.stir_nodes(0, &[id], rosoom_core::edit::Motion::FlipAcross)
+            .unwrap()
+    );
+    let saved = write_drawio(&s).unwrap();
+    for part in [
+        "exitPerimeter=1;",
+        "entryPerimeter=0;",
+        "exitDx=-3;",
+        "exitDy=2;",
+        "points=[[0.125,0],[1,0.5]]",
+    ] {
+        assert!(saved.contains(part), "{part}: {saved}");
+    }
+    let again = open(&saved);
+    let page = &again.pages()[0];
+    assert_eq!(page.nodes[0].connection_points()[0].1, (80., 20.));
+    assert_eq!(page.outline(edge(&again))[0], (77., 22.));
+    assert!(s.undo());
+    assert_eq!(s.pages()[0].nodes[0].connection_points(), points);
+}
+
+#[test]
+fn shared_corridors_are_separated_in_one_undo_step() {
+    let style = "edgeStyle=orthogonalEdgeStyle;exitX=1;exitY=0.5;entryX=0;entryY=0.5;";
+    let xml = file(style, "").replace(
+        "</root>",
+        &format!(
+            "{}</root>",
+            line(style, "").replace("id=\"l\"", "id=\"second\"")
+        ),
+    );
+    let mut s = open(&xml);
+    let before = write_drawio(&s).unwrap();
+    assert!(s.reroute_connectors(0).unwrap() > 0);
+    let page = &s.pages()[0];
+    let paths: Vec<_> = page.edges.iter().map(|e| page.outline(e)).collect();
+    assert_ne!(paths[0], paths[1]);
+    assert!(
+        paths[1]
+            .windows(2)
+            .all(|w| w[0].0 == w[1].0 || w[0].1 == w[1].1)
+    );
+    let saved = write_drawio(&s).unwrap();
+    let again = open(&saved);
+    let page = &again.pages()[0];
+    assert_eq!(page.outline(&page.edges[1]), paths[1]);
+    assert!(s.undo());
+    assert_eq!(write_drawio(&s).unwrap(), before);
+    assert!(s.redo());
+    assert_eq!(write_drawio(&s).unwrap(), saved);
+}
+
+#[test]
+fn a_new_parallel_line_keeps_clear_of_the_middle_shape() {
+    let xml = file("html=1;", "")
+        .replace("x=\"200\"", "x=\"450\"")
+        .replace("x=\"500\" y=\"400\"", "x=\"220\" y=\"20\"");
+    let mut s = open(&xml);
+    let first = s.pages()[0].nodes[0].id;
+    let last = s.pages()[0].nodes[1].id;
+    for _ in 0..2 {
+        s.connect(
+            0,
+            0,
+            Terminal::Node(first, Port::East),
+            Terminal::Node(last, Port::West),
+            RouteKind::RightAngled,
+            "",
+        )
+        .unwrap();
+    }
+    let page = &s.pages()[0];
+    let paths: Vec<_> = page.edges[1..].iter().map(|e| page.outline(e)).collect();
+    assert_ne!(paths[0], paths[1]);
+    for path in paths {
+        for leg in path.windows(2) {
+            let [(x, y), (u, v)] = [leg[0], leg[1]];
+            assert!(x == u || y == v);
+            assert!(x.max(u) <= 220. || x.min(u) >= 300. || y.max(v) <= 20. || y.min(v) >= 60.);
+        }
+    }
+}

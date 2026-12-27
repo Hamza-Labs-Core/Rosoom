@@ -231,7 +231,28 @@ impl DiagramPage {
                 }
                 validate_box(n.bounds)?;
             }
+            // A holder or an upright sign has no flip in its style. Move
+            // its custom points in the same coordinates as its terminals.
+            for node in page.nodes.iter_mut().filter(|n| still.contains(&n.id)) {
+                if let Some(ports) =
+                    style_value(&node.source_style, "points").and_then(super::connect::custom_ports)
+                {
+                    let points: Vec<_> = ports
+                        .into_iter()
+                        .map(|p| motion.port(p).drawio_ratio())
+                        .collect();
+                    let mut style = node.source_style.to_string();
+                    set_style(&mut style, "points", Some(&serde_json::to_string(&points)?));
+                    ensure!(style.len() <= 4096, "style limit");
+                    node.put_style(style);
+                }
+            }
             for e in &mut page.edges {
+                for (id, port) in [&mut e.from_node, &mut e.to_node].into_iter().flatten() {
+                    if still.contains(id) {
+                        *port = motion.port(*port);
+                    }
+                }
                 let within = |t: Option<(u64, Port)>| {
                     t.is_none_or(|(id, _)| id == self.nodes[root].id || inside.contains(&id))
                 };
@@ -247,11 +268,6 @@ impl DiagramPage {
                     .chain(&mut e.to_point);
                 for p in points {
                     *p = motion.about(*p, middle);
-                }
-                for (id, port) in [&mut e.from_node, &mut e.to_node].into_iter().flatten() {
-                    if still.contains(id) {
-                        *port = motion.port(*port);
-                    }
                 }
                 for place in
                     std::iter::once(&mut e.place).chain(e.labels.iter_mut().map(|l| &mut l.place))
@@ -273,6 +289,20 @@ impl DiagramPage {
         }
         if touched.is_empty() {
             return Ok(None);
+        }
+        // Offsets are page-space vectors, even when the attachment itself
+        // is carried by flipH / legacyAnchorPoints on the shape.
+        let moved: HashSet<_> = touched.iter().copied().collect();
+        for edge in &mut page.edges {
+            for (end, fix) in [
+                (edge.from_node, &mut edge.from_fixing),
+                (edge.to_node, &mut edge.to_fixing),
+            ] {
+                if (fix.dx != 0. || fix.dy != 0.) && end.is_some_and(|(id, _)| moved.contains(&id))
+                {
+                    (fix.dx, fix.dy) = motion.along((fix.dx, fix.dy));
+                }
+            }
         }
         page.settle(&touched);
         Ok(Some(page))

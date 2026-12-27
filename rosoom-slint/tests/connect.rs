@@ -2322,3 +2322,18 @@ fn connector_controls_have_translated_names_and_edit_the_selected_line() {
     assert!(s.fixed_dash && !s.end_fill);
     assert_eq!(s.dash, [1., 4., 6., 4.]);
 }
+
+#[test]
+fn keyboard_attachment_and_reroute_report_the_result_in_both_languages() {
+    let h = Hand::with_two();
+    h.drag(A_EAST, (650., 300.));
+    h.0.set_rtl(false);
+    h.0.invoke_command(Command::NextEnd);
+    assert!(h.0.get_route_status().contains("Connector end"));
+    assert_ne!(h.ends()[1], end("B", Port::Floating));
+    h.0.invoke_command(Command::Undo);
+    assert_eq!(h.ends()[1], end("B", Port::Floating));
+    h.0.set_rtl(true);
+    h.0.invoke_command(Command::Reroute);
+    assert!(h.0.get_route_status().contains("الموصلات"));
+}
