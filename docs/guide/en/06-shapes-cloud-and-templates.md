@@ -12,6 +12,15 @@ The shapes are in groups, such as **General**, **Arrows**, **Basic**, **Flowchar
 
 With the keyboard, use <kbd>↑</kbd> and <kbd>↓</kbd> in the search field and press <kbd>Enter</kbd> to add the result. The six shapes you used most recently are listed first under **Recent**. When nothing matches, choose **Clear search**. To go back, press <kbd>Esc</kbd> or choose **Close library**.
 
+## Draw a server rack
+
+1. In **All shapes**, search for **Rack**. Choose **Rack 8U (123)** for numbers on the left or **Rack 8U (١٢٣)** for Arabic digits on the right. Unit 1 is at the bottom.
+2. Search for **Network switch**, **Router**, **Firewall** or **Server**. Drag a device over the rack on the same layer. Its center picks the nearest free unit. Each device fills one unit.
+3. With the keyboard, use the search arrows and press **Enter** to insert a device. Move it into the rack with the arrow keys. Inside the rack, Up and Down move by one unit. Left or Right takes it out. A screen reader announces the device and unit.
+4. Move the rack to move its devices together. If all eight units are occupied, take one device out before adding another.
+
+Search for **Wireless**, **Phone**, **Printer** or **Cloud** to finish the network diagram. The new network and rack drawings are original Rosoom artwork under MPL 2.0. They travel with the draw.io file. Downloadable sets such as Cisco have separate terms shown with each set.
+
 ## My libraries and scratch pad
 
 1. Select shapes on the canvas. Choose **All shapes**, then **My libraries**, or press <kbd>Ctrl+K</kbd> and run **My libraries and scratch pad**.

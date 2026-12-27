@@ -11,6 +11,7 @@ pub mod hatch;
 pub mod label;
 pub mod layout;
 pub mod libraries;
+mod network;
 #[cfg(not(target_arch = "wasm32"))]
 mod new_name;
 pub mod panel;

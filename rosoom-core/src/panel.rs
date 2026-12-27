@@ -33,6 +33,10 @@ fn normalize(s: &str) -> String {
 }
 fn aliases(key: &str) -> &'static str {
     match key {
+        "cloud" => "network شبكة",
+        "netWireless" => "wifi wi-fi لاسلكي",
+        "netPrinter" | "netPhone" => "office مكتب",
+        "netRack" | "netRackAr" => "rack units رف وحدات",
         "star" => "mxgraph.basic.star",
         "rectangle" => "box square rounded",
         "ellipse" => "circle oval",
@@ -285,6 +289,16 @@ pub(crate) fn uml_style(key: &str) -> Option<String> {
     Some(format!("shape={native}rosoomUml={key};whiteSpace=wrap;"))
 }
 fn style(key: &str) -> String {
+    if crate::network::builtin(key) {
+        let extra = if crate::network::rack(key) {
+            "container=1;collapsible=0;"
+        } else {
+            ""
+        };
+        return format!(
+            "shape={key};{extra}verticalLabelPosition=bottom;verticalAlign=top;whiteSpace=wrap;"
+        );
+    }
     if let Some(style) = uml_style(key) {
         return style;
     }
@@ -400,6 +414,16 @@ fn style(key: &str) -> String {
 }
 /// The size a new shape gets when its usual one is not that of a box.
 pub fn size(key: &str) -> Option<(f32, f32)> {
+    if crate::network::rack(key) {
+        return Some((200., 240.));
+    }
+    if crate::network::builtin(key) {
+        return Some(match key {
+            "netSwitch" | "netRouter" => (144., 40.),
+            "netPhone" => (52., 84.),
+            _ => (88., 64.),
+        });
+    }
     Some(match key {
         "mxgraph.signs.safety.high_voltage_1" => (40., 80.),
         "mxgraph.signs.safety.fragile" | "mxgraph.signs.safety.store_right_up_1" => (60., 80.),
@@ -721,6 +745,58 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn full_rack_refuses_another_device_without_changing_history() {
+        use crate::edit::DiagramSession;
+        let mut doc = DiagramSession::new_blank(800., 800.).unwrap();
+        let rows = search("123", Some("Network"), &[], &[]);
+        doc.insert_panel_node(0, 0, &rows[0], Box2::new(0., 0., 200., 240.), "")
+            .unwrap();
+        let rows = search("Firewall", Some("Network"), &[], &[]);
+        let b = Box2::new(50., 50., 80., 40.);
+        let mut units = std::collections::HashSet::new();
+        for _ in 0..8 {
+            let id = doc.insert_panel_node(0, 0, &rows[0], b, "").unwrap();
+            assert!(units.insert(doc.pages()[0].rack_unit(id).unwrap()));
+        }
+        assert!(doc.insert_panel_node(0, 0, &rows[0], b, "").is_err());
+        assert_eq!(doc.pages()[0].nodes.len(), 9);
+        assert!(doc.undo());
+        assert_eq!(doc.pages()[0].nodes.len(), 8);
+    }
+
+    #[test]
+    fn network_rack_round_trip() {
+        use crate::edit::DiagramSession;
+        let mut doc = DiagramSession::new_blank(800., 800.).unwrap();
+        let mut add = |q: &str, b| {
+            let rows = search(q, Some("Network"), &[], &[]);
+            assert_eq!(rows.len(), 1, "{q}");
+            doc.insert_panel_node(0, 0, &rows[0], b, "").unwrap()
+        };
+        let rack = add("١٢٣", Box2::new(10., 10., 200., 240.));
+        let device = add("Network switch", Box2::new(60., 203., 80., 30.));
+        add("موجّه", Box2::new(60., 203., 80., 30.));
+        let page = &doc.pages()[0];
+        assert_eq!(page.nodes[1].group_id, Some(rack));
+        assert_eq!(page.rack_unit(device), Some(2));
+        assert_ne!(page.rack_unit(page.nodes[2].id), Some(2));
+        doc.move_node(0, device, 0., 30.).unwrap();
+        assert_eq!(doc.pages()[0].rack_unit(device), Some(1));
+        assert!(doc.undo());
+        let xml = crate::write::write_drawio(&doc).unwrap();
+        assert_eq!(xml.matches("shape=stencil(").count(), 3);
+        let again = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let page = &again.pages()[0];
+        assert_eq!(page.rack_unit(page.nodes[1].id), Some(2));
+        let svg = crate::write::write_svg(&again, 0).unwrap();
+        assert!(svg.matches("<path ").count() >= 3);
+        let before = doc.pages()[0].nodes[1].bounds;
+        doc.move_node(0, rack, 30., 20.).unwrap();
+        let after = doc.pages()[0].nodes[1].bounds;
+        assert_eq!((after.x, after.y), (before.x + 30., before.y + 20.));
+    }
+
     #[test]
     fn every_shape_is_saved_and_opened_unchanged() {
         use crate::edit::DiagramSession;

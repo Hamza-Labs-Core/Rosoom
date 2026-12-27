@@ -639,6 +639,19 @@ pub static LIBRARY: &[Entry] = &[
         ar: "مسارات رأسية",
         preset: "rect",
     },
+    drawn("netSwitch", "Network", "Network switch", "مبدّل شبكة"),
+    drawn("netRouter", "Network", "Router", "موجّه"),
+    drawn("netFirewall", "Network", "Firewall", "جدار حماية"),
+    drawn(
+        "netWireless",
+        "Network",
+        "Wireless access point",
+        "نقطة وصول لاسلكية",
+    ),
+    drawn("netPhone", "Network", "Phone", "هاتف"),
+    drawn("netPrinter", "Network", "Printer", "طابعة"),
+    drawn("netRack", "Network", "Rack 8U (123)", "خزانة شبكات (123)"),
+    drawn("netRackAr", "Network", "Rack 8U (١٢٣)", "خزانة شبكات (١٢٣)"),
     Entry {
         key: "mxgraph.networks.server",
         group: "Network",
@@ -731,7 +744,8 @@ impl From<String> for ShapeStyle {
         // Container searches visit every node on each pointer move. Resolve
         // the drop rules here, once per style, alongside the lane layout.
         let lanes = edit::lane::Lanes::of(&raw, shape);
-        let takes_shapes = lanes == edit::lane::Lanes::Open
+        let takes_shapes = crate::network::rack(shape)
+            || lanes == edit::lane::Lanes::Open
             || (matches!(shape, "umlLifeline" | "folder" | "umlState" | "cube")
                 && edit::style_value(&raw, "container") == Some("1"));
         let lifeline_head = (shape == "umlLifeline").then(|| {
@@ -938,6 +952,11 @@ pub fn key(raw: &str) -> &str {
         .find_map(crate::formats::drawio::shape_in)
         .unwrap_or(first)
     {
+        stencil if stencil.starts_with("stencil(") => {
+            crate::formats::drawio::said(raw, "rosoomNetwork")
+                .filter(|k| crate::network::builtin(k))
+                .unwrap_or(stencil)
+        }
         "" | "rect" => "rectangle",
         "cylinder" => "cylinder3",
         "mxgraph.basic.star" => "star",
@@ -1020,6 +1039,13 @@ pub(crate) fn retain(raw: &str) -> Result<String> {
     let absolute = raw.split(';').any(|v| v == "absoluteArcSize=1");
     let mut out = String::new();
     for part in raw.split(';').filter(|s| !s.is_empty()) {
+        if part.starts_with("shape=stencil(") && crate::network::builtin(key(raw)) {
+            out.push_str(&format!("shape={};", key(raw)));
+            continue;
+        }
+        if part.starts_with("rosoomNetwork=") && crate::network::builtin(key(raw)) {
+            continue;
+        }
         if absolute && (part.starts_with("arcSize=") || part.starts_with("absoluteArcSize=")) {
             continue;
         }
@@ -1359,6 +1385,7 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
                 }
             }
         }
+        name if crate::network::builtin(name) => crate::network::lines(name, &mut line),
         "mxgraph.networks.server" => {
             g.text_rect = Box2::new(b.x, b.y + b.h, b.w, 28.);
 

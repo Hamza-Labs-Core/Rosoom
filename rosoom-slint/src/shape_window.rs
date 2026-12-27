@@ -254,6 +254,14 @@ impl Editor {
                 "",
             )?
         };
+        if entry.group == "Network" {
+            tracing::debug!(
+                shape = entry.key,
+                rtl = ui.get_rtl(),
+                mounted = self.active().rack_unit(id).is_some(),
+                "inserted network shape"
+            );
+        }
         if key == "table" || entry.group == "Chen" {
             tracing::debug!(
                 shape = entry.key,
