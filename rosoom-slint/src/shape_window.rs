@@ -61,17 +61,18 @@ fn draw_lanes(page: &mut rosoom_core::Page, down: bool) {
 #[derive(Default)]
 struct Shelf {
     recent: Vec<&'static Entry>,
-    previews: HashMap<(&'static str, bool), Image>,
+    previews: HashMap<(&'static str, bool, bool), Image>,
 }
 
 impl Shelf {
-    fn preview(&mut self, entry: &'static Entry, dark: bool) -> Result<Image> {
-        let slot = self.previews.entry((entry.key, dark));
+    fn preview(&mut self, entry: &'static Entry, dark: bool, rtl: bool) -> Result<Image> {
+        let rtl = rtl && entry.group == "Mockups";
+        let slot = self.previews.entry((entry.key, dark, rtl));
         if let std::collections::hash_map::Entry::Occupied(v) = slot {
             return Ok(v.get().clone());
         }
         let mut page = Row::Shape(entry)
-            .preview(dark)?
+            .preview_for_locale(dark, rtl)?
             .context("missing preview")?;
         if let Some(down) = pool(entry.key) {
             draw_lanes(&mut page, down);
@@ -137,7 +138,7 @@ impl Shelf {
             tiles.push(ShapeTile {
                 key: e.key.into(),
                 label: if rtl { e.ar } else { e.en }.into(),
-                art: self.preview(e, ui.get_dark())?,
+                art: self.preview(e, ui.get_dark(), rtl)?,
                 top: y,
                 col,
             });
@@ -240,6 +241,13 @@ impl Editor {
                 .session
                 .insert_uml(self.page, ui.get_layer() as usize, key, b, rtl)?;
             tracing::debug!(shape = entry.key, rtl, "inserted UML shape");
+            id
+        } else if entry.group == "Mockups" {
+            let rtl = ui.get_rtl();
+            let id = self
+                .session
+                .insert_mockup(self.page, ui.get_layer() as usize, key, b, rtl)?;
+            tracing::debug!(shape = entry.key, rtl, "inserted mockup");
             id
         } else if key == "table" {
             self.place_table(ui, b)?

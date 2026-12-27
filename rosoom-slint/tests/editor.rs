@@ -2104,3 +2104,23 @@ fn select_a_team_from_the_keyboard_after_reopening() {
     assert!(ui.get_selection().multiple);
     assert!(!ui.get_dirty());
 }
+
+#[test]
+fn mockup_search_announces_the_phone_and_enter_inserts_it() {
+    use slint::platform::Key;
+    let ui = window();
+    speak(false);
+    ui.window().set_size(slint::LogicalSize::new(1440., 900.));
+    press(&ui, "All shapes");
+    speak(true);
+    press(&ui, "البحث في الأشكال");
+    keys(&ui, "phone frame");
+    let tile = ui.get_shape_tiles().row_data(0).unwrap();
+    assert_eq!(tile.label.as_str(), "إطار هاتف");
+    let _tile = element(&ui, "إطار هاتف");
+    keys(&ui, &String::from(char::from(Key::Return)));
+    assert_eq!(ui.get_selection().resource_type.as_str(), "إطار هاتف");
+    assert_eq!(ui.get_selection().label.as_str(), "إطار هاتف");
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_nodes(), 0);
+}
