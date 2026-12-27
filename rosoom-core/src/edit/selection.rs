@@ -407,7 +407,7 @@ impl DiagramSession {
             })
             .map(|e| e.id)
             .collect();
-        self.delete_nodes(page, ids)?;
+        self.delete_nodes_raw(page, ids)?;
         self.pages[page].edges.retain(|e| !edges.contains(&e.id));
         Ok(())
     }

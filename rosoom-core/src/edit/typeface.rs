@@ -199,7 +199,9 @@ impl DiagramNode {
         match change {
             Retype::Font(name) => {
                 self.font_family = name.trim().to_owned();
-                if style_value(&style, "fontFamily").is_some() {
+                if style_value(&style, "fontFamily").is_some()
+                    || style_value(&style, "fontSource").is_some()
+                {
                     set_style(&mut style, "fontFamily", Some(name.trim()));
                 }
             }
@@ -273,6 +275,17 @@ impl DiagramPage {
 }
 
 impl DiagramEdge {
+    pub(super) fn set_font(&mut self, name: &str) {
+        if self.font_family != name {
+            if let Some(extra) = self.extra.as_deref().filter(|s| s.contains("fontSource=")) {
+                let mut style = extra.to_owned();
+                set_style(&mut style, "fontSource", None);
+                self.extra = (!style.trim_matches(';').is_empty()).then(|| style.into());
+            }
+            self.font_family = name.to_owned();
+        }
+    }
+
     /// Drop the formatting inside its own label that would hide this change.
     pub(super) fn clear_inside(&mut self, change: &Retype) -> Result<()> {
         change.clear(&mut self.html_label, &mut self.runs)?;
@@ -285,7 +298,7 @@ impl DiagramEdge {
             self.font_style = bits;
         }
         match change {
-            Retype::Font(name) => self.font_family = name.trim().to_owned(),
+            Retype::Font(name) => self.set_font(name.trim()),
             Retype::Size(size) => self.font_size = Some(*size),
             Retype::Color(color) => {
                 self.label_color = Some(*color);

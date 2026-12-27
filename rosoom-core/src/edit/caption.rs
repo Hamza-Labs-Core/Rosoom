@@ -127,6 +127,10 @@ pub(crate) fn set_style(style: &mut String, key: &str, value: Option<&str>) {
     if style_value(style, key) == value {
         return;
     }
+    // draw.io registers this URL under the family name.
+    if key == "fontFamily" {
+        set_style(style, "fontSource", None);
+    }
     let mut kept: Vec<String> = style
         .split(';')
         .filter(|part| !part.is_empty() && part.split_once('=').is_none_or(|(k, _)| k != key))

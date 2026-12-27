@@ -719,3 +719,27 @@ fn a_damaged_file_never_breaks_a_save() {
         check(&changed, &format!("x at {at}"));
     }
 }
+
+#[test]
+fn replacing_a_web_font_only_patches_the_two_style_keys() {
+    use rosoom_core::edit::{Lettering, Retype};
+    let model = r#"<mxGraphModel>
+    <root>  <mxCell id="0"/><mxCell id="1" parent="0"/>
+      <mxCell id="a" value="Title" style="rounded=0;custom=keep;fontFamily=Web;fontSource=https://example.org/web;" vertex="1" parent="1"><mxGeometry width="120" height="60" as="geometry"/></mxCell>
+    </root>
+  </mxGraphModel>"#;
+    let xml = format!("<mxfile><diagram name=\"Page\">  \n  {model}\n   </diagram></mxfile>");
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let id = s.pages()[0].nodes[0].id;
+    s.retype(0, &[Lettering::Shape(id)], &[Retype::Font("Local".into())])
+        .unwrap();
+    let expected = model.replace(
+        "fontFamily=Web;fontSource=https://example.org/web;",
+        "fontFamily=Local;",
+    );
+    assert!(
+        write_drawio(&s)
+            .unwrap()
+            .contains(&format!("  \n  {expected}\n   </diagram>"))
+    );
+}
