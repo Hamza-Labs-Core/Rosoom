@@ -968,3 +968,41 @@ fn deleting_across_list_rows_keeps_rich_siblings() {
         assert!(!s.lost_label_formatting());
     }
 }
+
+#[test]
+fn replacing_a_marker_with_words_keeps_the_typed_prefix() {
+    for (html, new) in [
+        ("<ol><li>Order</li></ol>", "new. Order"),
+        ("<div>x</div><ol><li>1</li></ol>", "xnew. 1"),
+        ("<ol type='a'><li>One</li></ol>", "note. One"),
+        ("<ol type='I'><li value='4'>Four</li></ol>", "IX. Four"),
+        ("<ol><li>One</li><li>Two</li></ol>", "1. One\nnew. Two"),
+    ] {
+        let mut s = open(html);
+        s.set_node_label(0, node(&s), new, None).unwrap();
+        assert_eq!(s.pages()[0].nodes[0].label, new, "{}", markup(&s));
+        let saved = write_drawio(&s).unwrap();
+        let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+        assert_eq!(again.pages()[0].nodes[0].label, new);
+    }
+}
+
+#[test]
+fn edits_keep_generated_letter_and_roman_markers() {
+    steps(
+        "<ol type='a' start='26'><li>X</li><li>Y</li></ol>",
+        &[(
+            "z. X\naa. Yes",
+            "z. X\naa. Yes",
+            "<ol type='a' start='26'><li>X</li><li>Yes</li></ol>",
+        )],
+    );
+    steps(
+        "<ol type='I' reversed><li value='9'>X</li><li>Y</li></ol>",
+        &[(
+            "IX. X\nVIII. Yes",
+            "IX. X\nVIII. Yes",
+            "<ol type='I' reversed><li value='9'>X</li><li>Yes</li></ol>",
+        )],
+    );
+}

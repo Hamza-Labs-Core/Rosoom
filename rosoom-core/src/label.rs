@@ -1238,7 +1238,9 @@ fn fits(html: String, text: &str) -> Option<Changed> {
     if !whole {
         return None;
     }
-    numbers.retain(|at| !parsed.text[at.clone()].starts_with('•'));
+    // Only decimal placeholders may differ from the regenerated number.
+    // A changed lettered prefix may be ordinary text typed over the mark.
+    numbers.retain(|at| list::decimal_mark(&parsed.text[at.clone()]).is_some());
     let end = reads_as(&parsed.text, &numbers, cells, text)?;
     cut(&mut parsed, end);
     Some(Changed {
@@ -1270,7 +1272,7 @@ fn reads_as(text: &str, numbers: &[Range<usize>], cells: bool, wanted: &str) -> 
         let number = numbers.iter().find(|n| n.start == start);
         row == want
             || number.is_some_and(|n| {
-                let mark = list::mark(want).filter(|_| !want.starts_with('•'));
+                let mark = list::decimal_mark(want);
                 mark.is_some_and(|m| row[n.len()..] == want[m..])
             })
             || (cells && row.trim_end_matches(' ') == want.trim_end_matches(' '))

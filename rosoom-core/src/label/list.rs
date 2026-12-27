@@ -7,6 +7,11 @@ use super::{Changed, Seen, all_typed, cut, inside, read_all};
 use crate::TextBox;
 use std::ops::Range;
 
+pub(super) fn decimal_mark(row: &str) -> Option<usize> {
+    let (prefix, _) = row.split_once(". ")?;
+    prefix.parse::<i64>().ok().map(|_| prefix.len() + 2)
+}
+
 /// How long the mark is that a row starts with.
 pub fn mark(row: &str) -> Option<usize> {
     let bullet = "• ";
@@ -246,8 +251,9 @@ fn rebuilt(
         return None;
     }
     let looks = pieces(&m, old, new, same)?;
-    let gone = remnants(&m.marks, same, new);
-    let is_gone = |at: usize| gone.iter().any(|g| g.contains(&at));
+    // The diff may match the trailing dot and space of a replaced marker.
+    // Keep that punctuation with the typed word when the row leaves the list.
+    let mut gone = remnants(&m.marks, same, new);
     let from = |at: usize| {
         let (o, n) = same.iter().find(|(_, n)| n.contains(&at))?;
         Some(o.start + at - n.start)
@@ -271,12 +277,27 @@ fn rebuilt(
         let origin = from(start);
         let old_mark = origin.and_then(|o| m.marks.iter().find(|(mark, _)| mark.contains(&o)));
         // What was only written like a row of a list stays that.
-        let own = mark(line).filter(|_| origin.is_none() || old_mark.is_some());
+        let own = mark(line).filter(|&len| {
+            if line.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                let prefix = &line[..len];
+                let generated = old_mark.is_some_and(|(range, _)| &old[range.clone()] == prefix);
+                // Enter copies the previous mark until the list is renumbered.
+                let copied = origin.is_none()
+                    && rows
+                        .last()
+                        .is_some_and(|row| row.marked && &new[row.text.start..row.body] == prefix);
+                if !generated && !copied {
+                    gone.retain(|g| g.end <= start || g.start >= start + len);
+                    return false;
+                }
+            }
+            origin.is_none() || old_mark.is_some()
+        });
         let body = start + own.unwrap_or(0);
         let source = new[body..start + line.len()]
             .char_indices()
             .map(|(i, c)| (body + i, c))
-            .filter(|(i, c)| !c.is_whitespace() && !is_gone(*i))
+            .filter(|(i, c)| !c.is_whitespace() && !gone.iter().any(|g| g.contains(i)))
             .find_map(|(i, _)| from(i))
             .and_then(|o| m.owner(o));
         let by_words = source
@@ -294,6 +315,7 @@ fn rebuilt(
             item: by_words,
         });
     }
+    let is_gone = |at: usize| gone.iter().any(|g| g.contains(&at));
     // All marks look the same, so a new row can have got the mark of the next
     // one. It belongs to the row before it.
     for row in &mut rows {
