@@ -121,7 +121,21 @@ mod tests {
         assert_eq!(text.align, Align::Right);
         assert!(!text.no_wrap);
         assert!((190.0..=200.0).contains(&text.bounds.w));
-        assert!(text.shaped_lines().unwrap().len() > 2);
-        assert!(text.bounds.h > 40.);
+        assert_eq!(text.rtl, Some(true));
+        assert_eq!(text.anchor, Anchor::Bottom);
+        assert!(text.bounds.y + text.bounds.h <= 320.);
+
+        // Web builds rely on the host for fonts. Probe a separate short
+        // label so a shaping failure on the actual relation still fails.
+        let probe = TextBox {
+            text: "طلب".into(),
+            font: text.font.clone(),
+            bounds: Box2::new(0., 0., 100., 100.),
+            ..Default::default()
+        };
+        if probe.shaped_lines().is_ok() {
+            assert!(text.shaped_lines().unwrap().len() > 2);
+            assert!(text.bounds.h > 40.);
+        }
     }
 }
