@@ -442,6 +442,25 @@ impl DiagramSession {
     pub fn shown_page_with(&self, index: usize, raw: Option<u64>) -> Cow<'_, DiagramPage> {
         let page = &self.pages[index];
         let mut shown = Cow::Borrowed(page);
+        if let Some(id) = raw
+            && let Some(i) = page.nodes.iter().position(|n| n.id == id)
+            && page.nodes[i].cell_math(page.paper.math)
+            && crate::math::may_contain_math(&page.nodes[i].label)
+        {
+            let node = &mut shown.to_mut().nodes[i];
+            let mut style = if node.source_style.is_empty() {
+                node.kind.drawio_style().to_owned()
+            } else {
+                node.source_style.to_string()
+            };
+            set_style(&mut style, "math", Some("0"));
+            node.source_style = style.into();
+            if let Some(cs) = node.cloud_style.as_deref() {
+                let mut cs = cs.to_owned();
+                set_style(&mut cs, "math", Some("0"));
+                node.cloud_style = Some(cs.into());
+            }
+        }
         if !page.fills() {
             return shown;
         }

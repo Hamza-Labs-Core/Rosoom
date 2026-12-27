@@ -18,6 +18,7 @@ pub(super) fn show(ui: &EditorWindow, p: &Paper) {
     ui.set_horizontal_lines(model(p.horizontal.iter().copied()));
     ui.set_ruler_visible(p.ruler);
     ui.set_ruler_right(p.right);
+    ui.set_page_math(p.math);
     ui.set_ruler_scale(p.unit.scale());
     ui.set_ruler_unit(p.unit.symbol().into());
 }
@@ -87,6 +88,7 @@ impl Editor {
                 unit: u.symbol().into(),
                 ruler: p.ruler,
                 right: p.right,
+                math: p.math,
                 existing: p.has_photo(),
                 ..Default::default()
             });
@@ -134,6 +136,7 @@ impl Editor {
                 p.unit = unit;
                 p.ruler = d.ruler;
                 p.right = d.right;
+                p.math = d.math;
                 p.grid = single(&d.spacing, unit, p.grid)?;
                 p.margin = single(&d.margin, unit, p.margin)?;
                 p.grid_color = optional(&d.grid_color);
@@ -162,12 +165,13 @@ impl Editor {
                 }
                 candidate.setup_page(self.page, w, h, bg, p, action == 7)?;
                 let old = std::mem::replace(&mut self.session, candidate);
+                self.spelling.invalidate_wave();
                 if let Err(err) = self.sync(ui) {
                     self.session = old;
-                    self.sync(ui)?;
+                    let _ = self.sync(ui);
                     return Err(err);
                 }
-                tracing::debug!(fit = action == 7, "page setup applied");
+                tracing::debug!(fit = action == 7, math = d.math, "page setup applied");
                 return Ok(());
             }
             _ => bail!("unknown page action"),

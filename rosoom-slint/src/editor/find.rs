@@ -244,6 +244,7 @@ fn reader_rows(session: &DiagramSession, query: &str, rtl: bool) -> Vec<FoundRow
                 .then(if rtl { x.reverse() } else { x })
                 .then(a.id.cmp(&b.id))
         });
+        let page_math = page.paper.math;
         let mut names = std::collections::HashMap::new();
         for (i, node) in nodes.into_iter().enumerate() {
             let number = i + 1;
@@ -252,7 +253,12 @@ fn reader_rows(session: &DiagramSession, query: &str, rtl: bool) -> Vec<FoundRow
             } else {
                 format!("Step {number}")
             };
-            let title = format!("{step} {}", line(&node.label));
+            let spoken = if node.cell_math(page_math) && rosoom_core::math::has_math(&node.label) {
+                rosoom_core::math::spoken_label(&node.label, rtl)
+            } else {
+                node.label.clone()
+            };
+            let title = format!("{step} {}", line(&spoken));
             names.insert(node.id, title.clone());
             add(
                 node.id.to_string(),
@@ -278,9 +284,15 @@ fn reader_rows(session: &DiagramSession, query: &str, rtl: bool) -> Vec<FoundRow
                 format!("From {from} to {to}")
             };
             let kind = if rtl { "موصل" } else { "Connection" };
+            let edge_spoken =
+                if edge.cell_math(page_math) && rosoom_core::math::has_math(&edge.label) {
+                    rosoom_core::math::spoken_label(&edge.label, rtl)
+                } else {
+                    edge.label.clone()
+                };
             add(
                 edge.id.to_string(),
-                format!("{kind} {}", line(&edge.label)),
+                format!("{kind} {}", line(&edge_spoken)),
                 edge.description(),
                 &edge.label,
                 edge.font_size.unwrap_or(12.),

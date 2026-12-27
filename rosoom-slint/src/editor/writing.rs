@@ -304,12 +304,13 @@ impl Editor {
         node.typeface_at(&range)
     }
 
-    /// The shape whose `%name%` placeholders are drawn as they are written, so
-    /// that the caret stands where the letters are.
+    /// The shape whose `%name%` placeholders or mathematical formulas are drawn
+    /// as raw source while writing, so that the caret stands where the letters are.
     pub(super) fn raw_label(&self, page: usize) -> Option<u64> {
         let id = self.cursor.writing.as_ref()?.id;
         let there = page == self.page && self.cursor.nodes == [id];
-        (there && self.session.has_values(page, id)).then_some(id)
+        (there && (self.session.has_values(page, id) || self.shape_has_math(page, id)))
+            .then_some(id)
     }
 
     /// Bullets or numbers for the rows with the caret or the selected words,
@@ -355,6 +356,10 @@ impl Editor {
             return;
         }
         w.picked = picked;
+        if self.spelling.typing {
+            self.spelling.typing = false;
+            self.sync_spelling(ui);
+        }
         let mut selection = ui.get_selection();
         self.letter_selection(&mut selection);
         self.words_selection(&mut selection);
@@ -386,6 +391,7 @@ impl Editor {
             w.picked = caret..caret;
             w.text = Some(label.clone());
         }
+        self.spelling.typing = !label[..caret.min(label.len())].ends_with(char::is_whitespace);
         self.sync(ui)?;
         done?;
         Ok(ListEdit {

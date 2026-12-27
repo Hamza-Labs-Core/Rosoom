@@ -202,8 +202,31 @@ impl EdgeLabel {
         label
     }
 
+    /// Effective mathematical typesetting state for this extra connector label.
+    #[inline]
+    pub fn cell_math(&self, edge: &DiagramEdge, page_math: bool) -> bool {
+        if memchr::memmem::find(self.style.as_bytes(), b"math=").is_some() {
+            match crate::formats::drawio::said(&self.style, "math") {
+                Some("1" | "true") => return true,
+                Some("0" | "false") => return false,
+                _ => {}
+            }
+        }
+        edge.cell_math(page_math)
+    }
+
     /// The text as it is drawn with its place on the line at `at`, and its turn.
     pub(crate) fn text_box(&self, edge: &DiagramEdge, at: Point) -> (TextBox, f32) {
+        self.text_box_with_math(edge, at, false)
+    }
+
+    pub(crate) fn text_box_with_math(
+        &self,
+        edge: &DiagramEdge,
+        at: Point,
+        page_math: bool,
+    ) -> (TextBox, f32) {
+        let math = crate::math::may_contain_math(&self.text) && self.cell_math(edge, page_math);
         let (usual, ink) = label_defaults(&self.style, edge.sleek);
         let size = if edge.sleek {
             style_value(&self.style, "fontSize")
@@ -224,6 +247,7 @@ impl EdgeLabel {
             font: edge.label_font(),
             color: ink,
             plain_ink: self.plain_ink(),
+            math,
             ..TextBox::default()
         };
         let mut look = text.clone();
@@ -360,11 +384,32 @@ impl DiagramEdge {
         style_value(&self.hang, "labelBackgroundColor") == Some("none")
     }
 
+    /// Effective mathematical typesetting state for this connector's own label.
+    #[inline]
+    pub fn cell_math(&self, page_math: bool) -> bool {
+        let Some(raw) = self.extra.as_deref() else {
+            return page_math;
+        };
+        if memchr::memmem::find(raw.as_bytes(), b"math=").is_none() {
+            return page_math;
+        }
+        match crate::formats::drawio::said(raw, "math") {
+            Some("1" | "true") => true,
+            Some("0" | "false") => false,
+            _ => page_math,
+        }
+    }
+
     /// The connector's own label with its place on the line at `at`.
     pub(crate) fn own_box(&self, at: Point) -> TextBox {
+        self.own_box_with_math(at, false)
+    }
+
+    pub(crate) fn own_box_with_math(&self, at: Point, page_math: bool) -> TextBox {
         let size = self.label_size();
         let (tw, th) = crate::arrow::estimate_label_size(&self.label, size);
         let bits = |bit: u8| self.font_style & bit != 0;
+        let math = crate::math::may_contain_math(&self.label) && self.cell_math(page_math);
         let mut text = TextBox {
             align: Align::Center,
             anchor: Anchor::Middle,
@@ -376,6 +421,7 @@ impl DiagramEdge {
             italic: bits(2),
             underline: bits(4),
             rtl: self.rtl,
+            math,
             ..TextBox::default()
         };
         let tw = text.natural_width().max(tw);
@@ -481,8 +527,13 @@ impl DiagramPage {
         let e = self.edges.iter().find(|e| e.id == edge)?;
         let at = place.on(&self.line_of(e)?.0);
         let (text, turn) = match label {
-            None => (e.own_box(at), 0.),
-            Some(id) => e.labels.iter().find(|l| l.id == id)?.text_box(e, at),
+            None => (e.own_box_with_math(at, self.paper.math), 0.),
+            Some(id) => {
+                e.labels
+                    .iter()
+                    .find(|l| l.id == id)?
+                    .text_box_with_math(e, at, self.paper.math)
+            }
         };
         Some(LabelSpot {
             edge,

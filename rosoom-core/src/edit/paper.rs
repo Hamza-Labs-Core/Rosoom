@@ -39,6 +39,7 @@ pub struct Paper {
     pub margin: f32,
     pub ruler: bool,
     pub right: bool,
+    pub math: bool,
     pub vertical: Vec<f32>,
     pub horizontal: Vec<f32>,
     pub(crate) image: Option<Arc<Picture>>,
@@ -54,6 +55,7 @@ impl Default for Paper {
             margin: 0.,
             ruler: false,
             right: false,
+            math: false,
             vertical: vec![],
             horizontal: vec![],
             image: None,
@@ -135,6 +137,7 @@ impl Paper {
             .map(str::to_owned);
         p.ruler = attr("rosoomRuler") == "1";
         p.right = attr("rosoomRight") == "1";
+        p.math = matches!(attr("math"), "1" | "true");
         let list = |name: &str| {
             attr(name)
                 .split_whitespace()
@@ -155,6 +158,26 @@ impl Paper {
 }
 
 impl DiagramSession {
+    /// Whether mathematical typesetting (`math="1"` on `<mxGraphModel>`) is enabled on `index`.
+    pub fn page_math(&self, index: usize) -> bool {
+        self.pages.get(index).is_some_and(|p| p.paper.math)
+    }
+
+    /// Enable or disable mathematical typesetting (`math="1"` on `<mxGraphModel>`) for `index`.
+    pub fn set_page_math(&mut self, index: usize, math: bool) -> Result<bool> {
+        let page = self.pages.get(index).context("missing page")?;
+        if page.paper.math == math {
+            return Ok(false);
+        }
+        ensure!(
+            approx_pages_bytes(&self.pages) <= MAX_HISTORY_BYTES,
+            "undo budget"
+        );
+        self.checkpoint();
+        self.pages[index].paper.math = math;
+        Ok(true)
+    }
+
     /// Change one sheet atomically. Rebase all coordinates together when fitting,
     /// including hidden layers, disconnected ends and hand-routed bends.
     pub fn setup_page(

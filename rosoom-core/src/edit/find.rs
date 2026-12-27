@@ -313,3 +313,299 @@ impl DiagramSession {
         Ok(report)
     }
 }
+
+/// One editable label on a page ready for spellchecking, with byte ranges to skip
+/// (math formulas when `math=1`, `%placeholder%` tokens, URLs, and link runs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpellPassage {
+    pub page: usize,
+    pub place: Lettering,
+    pub text: String,
+    pub skip: Vec<std::ops::Range<usize>>,
+}
+
+/// Compute byte ranges inside `text` that spellchecking must skip (math formulas when
+/// `has_math`, URLs/email links, and `%placeholder%` tokens when `fills_placeholders`).
+pub fn collect_skip_ranges(
+    text: &str,
+    runs: &[crate::label::Run],
+    has_math: bool,
+    fills_placeholders: bool,
+) -> Vec<std::ops::Range<usize>> {
+    if !has_math
+        && runs.is_empty()
+        && !fills_placeholders
+        && memchr::memchr2(b':', b'w', text.as_bytes()).is_none()
+    {
+        return Vec::new();
+    }
+    let mut skip = Vec::new();
+    if has_math {
+        skip.extend(crate::math::math_ranges(text));
+    }
+    for run in runs {
+        if run.link.is_some() && run.range.start < run.range.end && run.range.end <= text.len() {
+            let slice = &text[run.range.clone()];
+            if slice.contains("://") || slice.contains('@') || slice.starts_with("www.") {
+                skip.push(run.range.clone());
+            }
+        }
+    }
+    // Skip inline URLs and emails in plain text
+    for (offset, token) in split_whitespace_spans(text) {
+        if token.starts_with("http://")
+            || token.starts_with("https://")
+            || token.starts_with("mailto:")
+            || token.starts_with("www.")
+        {
+            skip.push(offset..offset + token.len());
+        }
+    }
+    if fills_placeholders {
+        let bytes = text.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%'
+                && let Some(rel) = bytes[i + 1..]
+                    .iter()
+                    .position(|&b| b == b'%' || b.is_ascii_whitespace())
+            {
+                let end = i + 1 + rel;
+                if bytes[end] == b'%' && end > i + 1 {
+                    skip.push(i..end + 1);
+                    i = end + 1;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+    skip
+}
+
+fn split_whitespace_spans(text: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (idx, ch) in text.char_indices() {
+        if ch.is_whitespace() {
+            if let Some(s) = start.take() {
+                out.push((s, &text[s..idx]));
+            }
+        } else if start.is_none() {
+            start = Some(idx);
+        }
+    }
+    if let Some(s) = start {
+        out.push((s, &text[s..]));
+    }
+    out
+}
+
+impl DiagramPage {
+    /// Visit every editable, visible shape and connector label on this page by `&str` reference
+    /// without cloning label strings. Returning `true` from `visit` stops iteration early.
+    pub fn for_each_spell_label<F>(&self, mut visit: F)
+    where
+        F: FnMut(Lettering, &str, &[crate::label::Run], bool, bool) -> bool,
+    {
+        let mut hidden = None;
+        let page_math = self.paper.math;
+        for n in &self.nodes {
+            if n.is_mute()
+                || n.locked
+                || !self.layers[n.layer].editable()
+                || n.label_is_cut()
+                || n.label.trim().is_empty()
+            {
+                continue;
+            }
+            if hidden.get_or_insert_with(|| self.hidden()).contains(&n.id) {
+                continue;
+            }
+            let has_math = crate::math::may_contain_math(&n.label) && n.cell_math(page_math);
+            let fills = n.label.contains('%') && n.data.as_ref().is_some_and(|d| d.fills);
+            if visit(Lettering::Shape(n.id), &n.label, &n.runs, has_math, fills) {
+                return;
+            }
+        }
+        for e in &self.edges {
+            if e.locked || !self.layers[e.layer].editable() || !e.has_labels() {
+                continue;
+            }
+            if e.hidden(hidden.get_or_insert_with(|| self.hidden())) {
+                continue;
+            }
+            if !e.label_is_cut(None) && !e.label.trim().is_empty() {
+                let has_math = crate::math::may_contain_math(&e.label) && e.cell_math(page_math);
+                let fills = e.label.contains('%') && e.data.as_ref().is_some_and(|d| d.fills);
+                if visit(
+                    Lettering::Line(e.id, None),
+                    &e.label,
+                    &e.runs,
+                    has_math,
+                    fills,
+                ) {
+                    return;
+                }
+            }
+            for l in &e.labels {
+                if !e.label_is_cut(Some(l.id)) && !l.text.trim().is_empty() {
+                    let has_math =
+                        crate::math::may_contain_math(&l.text) && l.cell_math(e, page_math);
+                    let fills = l.text.contains('%')
+                        && (l.data.as_ref().is_some_and(|d| d.fills)
+                            || e.data.as_ref().is_some_and(|d| d.fills));
+                    if visit(
+                        Lettering::Line(e.id, Some(l.id)),
+                        &l.text,
+                        &l.runs,
+                        has_math,
+                        fills,
+                    ) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Editable, visible shape and connector labels on this page for spellchecking.
+    pub fn spell_passages(&self, page_index: usize) -> Vec<SpellPassage> {
+        let mut out = Vec::new();
+        self.for_each_spell_label(|place, text, runs, has_math, fills| {
+            let skip = collect_skip_ranges(text, runs, has_math, fills);
+            out.push(SpellPassage {
+                page: page_index,
+                place,
+                text: text.to_owned(),
+                skip,
+            });
+            false
+        });
+        out
+    }
+}
+
+impl DiagramSession {
+    /// Editable, visible labels across all pages in page and reading order.
+    pub fn all_spell_passages(&self) -> Vec<SpellPassage> {
+        let mut out = Vec::new();
+        for (idx, page) in self.pages.iter().enumerate() {
+            out.extend(page.spell_passages(idx));
+        }
+        out
+    }
+
+    /// Replace a single verified byte `range` inside a shape or connector label as one undo step,
+    /// keeping plain text as ordinary `.drawio` text and preserving inline HTML formatting when present.
+    pub fn replace_label_range(
+        &mut self,
+        page: usize,
+        place: Lettering,
+        range: std::ops::Range<usize>,
+        expected: &str,
+        replacement: &str,
+    ) -> Result<bool> {
+        let sheet = self.pages.get(page).context("page index out of bounds")?;
+        if expected == replacement {
+            return Ok(false);
+        }
+        match place {
+            Lettering::Shape(id) => {
+                let Some(at) = sheet.nodes.iter().position(|n| {
+                    n.id == id && !n.is_mute() && !n.locked && sheet.layers[n.layer].editable()
+                }) else {
+                    return Ok(false);
+                };
+                let old = &sheet.nodes[at];
+                if old.label.get(range.clone()) != Some(expected) {
+                    return Ok(false);
+                }
+                let mut next =
+                    String::with_capacity(old.label.len() - range.len() + replacement.len());
+                next.push_str(&old.label[..range.start]);
+                next.push_str(replacement);
+                next.push_str(&old.label[range.end..]);
+                self.check_label(&next, old.label.len())?;
+                let edit = prepare_label(old.html_label.as_deref(), &old.label, next)?;
+                if matches!(edit, LabelEdit::Same) {
+                    return Ok(false);
+                }
+                self.checkpoint_node(page, at);
+                let node = &mut self.pages[page].nodes[at];
+                node.html_edited = true;
+                update_label(
+                    &mut node.label,
+                    &mut node.html_label,
+                    &mut node.runs,
+                    &mut node.lost_formatting,
+                    edit,
+                );
+                Ok(true)
+            }
+            Lettering::Line(edge_id, sub) => {
+                let Ok(idx) = self.edge_index(page, edge_id) else {
+                    return Ok(false);
+                };
+                let edge = &self.pages[page].edges[idx];
+                match sub {
+                    None => {
+                        if edge.label.get(range.clone()) != Some(expected) {
+                            return Ok(false);
+                        }
+                        let mut next = String::with_capacity(
+                            edge.label.len() - range.len() + replacement.len(),
+                        );
+                        next.push_str(&edge.label[..range.start]);
+                        next.push_str(replacement);
+                        next.push_str(&edge.label[range.end..]);
+                        self.check_label(&next, edge.label.len())?;
+                        let edit = prepare_label(edge.html_label.as_deref(), &edge.label, next)?;
+                        if matches!(edit, LabelEdit::Same) {
+                            return Ok(false);
+                        }
+                        self.checkpoint();
+                        let e = &mut self.pages[page].edges[idx];
+                        update_label(
+                            &mut e.label,
+                            &mut e.html_label,
+                            &mut e.runs,
+                            &mut e.lost_formatting,
+                            edit,
+                        );
+                        Ok(true)
+                    }
+                    Some(lid) => {
+                        let Some(lat) = edge.labels.iter().position(|l| l.id == lid) else {
+                            return Ok(false);
+                        };
+                        let l = &edge.labels[lat];
+                        if l.text.get(range.clone()) != Some(expected) {
+                            return Ok(false);
+                        }
+                        let mut next =
+                            String::with_capacity(l.text.len() - range.len() + replacement.len());
+                        next.push_str(&l.text[..range.start]);
+                        next.push_str(replacement);
+                        next.push_str(&l.text[range.end..]);
+                        self.check_label(&next, l.text.len())?;
+                        let edit = prepare_label(l.html.as_deref(), &l.text, next)?;
+                        if matches!(edit, LabelEdit::Same) {
+                            return Ok(false);
+                        }
+                        self.checkpoint();
+                        let l = &mut self.pages[page].edges[idx].labels[lat];
+                        update_label(
+                            &mut l.text,
+                            &mut l.html,
+                            &mut l.runs,
+                            &mut l.lost_formatting,
+                            edit,
+                        );
+                        Ok(true)
+                    }
+                }
+            }
+        }
+    }
+}

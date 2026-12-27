@@ -3756,7 +3756,8 @@ impl DiagramPage {
                     &node.label
                 };
                 if !label.trim().is_empty() {
-                    let (text, angle, subtitle) = node.caption_text(label_bounds, label);
+                    let (text, angle, subtitle) =
+                        node.caption_text_with_math(label_bounds, label, dp.paper.math);
                     if let Some(sub) = subtitle {
                         group_items.push(Item::Text(sub));
                     }
@@ -4178,7 +4179,7 @@ fn resolve_as_seen(
                     short: false,
                 }
             };
-            let hung = edge.own_box(placed.center);
+            let hung = edge.own_box_with_math(placed.center, dp.paper.math);
             // The line is cut where the letters are.
             let b = letters(&hung, edge.sleek);
             let room = Box2::new(b.x - pad, b.y - pad, b.w + 2. * pad, b.h + 2. * pad);
@@ -4212,7 +4213,7 @@ fn resolve_as_seen(
         }
         if with_labels {
             for l in edge.labels.iter().filter(|l| !l.text.trim().is_empty()) {
-                let (text, angle) = l.text_box(edge, l.place.on(&line));
+                let (text, angle) = l.text_box_with_math(edge, l.place.on(&line), dp.paper.math);
                 if l.covers_line() {
                     let b = rotated_aabb(letters(&text, edge.sleek), angle);
                     gaps.push(Box2::new(
@@ -4749,11 +4750,36 @@ impl DiagramNode {
             .filter(|_| self.frame.is_none())?;
         crate::formats::drawio::sections(text, html, &self.source_style)
     }
+    /// Effective mathematical typesetting state for this shape (`math=1` / `math=0`
+    /// in the cell style overrides `page_math`).
+    #[inline]
+    pub fn cell_math(&self, page_math: bool) -> bool {
+        let raw = self.cloud_style.as_deref().unwrap_or(&self.source_style);
+        if memchr::memmem::find(raw.as_bytes(), b"math=").is_none() {
+            return page_math;
+        }
+        match crate::formats::drawio::said(raw, "math") {
+            Some("1" | "true") => true,
+            Some("0" | "false") => false,
+            _ => page_math,
+        }
+    }
+
     pub(crate) fn caption_text(
         &self,
         label_bounds: Box2,
         label: &str,
     ) -> (TextBox, f32, Option<TextBox>) {
+        self.caption_text_with_math(label_bounds, label, false)
+    }
+
+    pub(crate) fn caption_text_with_math(
+        &self,
+        label_bounds: Box2,
+        label: &str,
+        page_math: bool,
+    ) -> (TextBox, f32, Option<TextBox>) {
+        let math = crate::math::may_contain_math(label) && self.cell_math(page_math);
         let mut subtitle = None;
         let mut bounds = label_bounds;
         let mut title = label;
@@ -4789,6 +4815,7 @@ impl DiagramNode {
                 plain_ink: self.plain_ink() && self.subtitle_color.is_none(),
                 rtl: self.rtl,
                 eastern_digits: false,
+                math,
                 ..Default::default()
             });
         }
@@ -4832,6 +4859,7 @@ impl DiagramNode {
             color: self.text_color,
             plain_ink: self.plain_ink(),
             rtl: self.rtl,
+            math,
             ..TextBox::default()
         };
         let angle = crate::formats::drawio::edit_style(&mut text, style);
@@ -5137,7 +5165,7 @@ pub(crate) use connect::{
 use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
 pub use data::{BadData, CellData, DataChange};
-pub use find::{Found, LabelHit, LabelQuery, ReplaceReport};
+pub use find::{Found, LabelHit, LabelQuery, ReplaceReport, SpellPassage, collect_skip_ranges};
 pub use hold::Held;
 pub use lane::{PoolPart, PoolText, new_pool_size};
 pub use look::{Look, Restyle};
@@ -5154,4 +5182,4 @@ pub use style::{BadStyle, Cell, CellStyle, Unworn, Worn};
 pub(crate) use style::{SHARES, matching_opacity, split_opacity};
 pub use table::{TableEdit, TablePart, TableText, new_table_size};
 pub use typeface::{Lettering, Retype, Typeface};
-pub use writing::{LabelRows, Spot};
+pub use writing::{LabelRows, Spot, wave_line};

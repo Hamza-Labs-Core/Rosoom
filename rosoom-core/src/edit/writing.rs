@@ -88,7 +88,74 @@ impl Row {
     }
 }
 
+/// Append a smooth quadratic Bezier wavy underline from `a` to `b` in page coordinates.
+pub fn wave_line(a: Point, b: Point, size: f32, path: &mut String) {
+    use std::fmt::Write as _;
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len = dx.hypot(dy);
+    if len < 1.0 || !len.is_finite() {
+        return;
+    }
+    let step = (size * 0.22).clamp(2.2, 5.5);
+    let amp = (size * 0.10).clamp(1.0, 2.4);
+    let count = ((len / step).round() as usize).max(1);
+    let half = len / (count as f32);
+    let (ux, uy) = (dx / len, dy / len);
+    let (nx, ny) = (-uy, ux);
+    let _ = write!(path, "M{:.2} {:.2}", a.0, a.1);
+    for k in 0..count {
+        let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
+        let mid = (k as f32 + 0.5) * half;
+        let end = (k as f32 + 1.0) * half;
+        let cx = a.0 + ux * mid + nx * amp * sign;
+        let cy = a.1 + uy * mid + ny * amp * sign;
+        let ex = a.0 + ux * end;
+        let ey = a.1 + uy * end;
+        let _ = write!(path, "Q{cx:.2} {cy:.2} {ex:.2} {ey:.2}");
+    }
+}
+
 impl LabelRows {
+    fn turn_point(&self, p: Point) -> Point {
+        self.turns
+            .iter()
+            .fold(p, |pt, &(around, angle)| rotate_point(pt, around, angle))
+    }
+
+    /// Append wavy spellcheck underline SVG path segments covering byte `range`.
+    pub fn wave(&self, range: Range<usize>, path: &mut String) {
+        for row in &self.rows {
+            let start = range.start.max(row.text.start);
+            let end = range.end.min(row.text.end);
+            if start < end {
+                let y = row.top + row.height * 0.88;
+                let size = (row.height / 1.3).max(8.0);
+                for x in row.line.selection(start - row.from..end - row.from) {
+                    if x.end > x.start + 0.5 {
+                        let a = self.turn_point((row.left + x.start, y));
+                        let b = self.turn_point((row.left + x.end, y));
+                        wave_line(a, b, size, path);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Axis-aligned page bounding box around byte `range`, used to anchor `SpellCard`.
+    pub fn word_area(&self, range: Range<usize>) -> Option<Box2> {
+        let boxes = self
+            .selection(range)
+            .into_iter()
+            .map(|(b, angle)| rotated_aabb(b, angle));
+        boxes
+            .reduce(|a, b| {
+                let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+                let (r, d) = ((a.x + a.w).max(b.x + b.w), (a.y + a.h).max(b.y + b.h));
+                Box2::new(x, y, r - x, d - y)
+            })
+            .or_else(|| (!self.rows.is_empty()).then(|| self.area()))
+    }
+
     /// The row that a place in the text is in.
     fn row_of(&self, at: usize) -> Option<usize> {
         let after = self.rows.iter().rposition(|r| r.text.start <= at);
@@ -397,7 +464,8 @@ impl DiagramPage {
         if plain && node.kind != NodeKind::TextBox && node.frame.is_none() && !node.group {
             bounds = node.outline().ok()?.text_rect;
         }
-        let (text, angle, second) = node.caption_text(bounds, &node.label);
+        let (text, angle, second) =
+            node.caption_text_with_math(bounds, &node.label, self.paper.math);
         let mut out = LabelRows::default();
         if angle != 0. {
             out.turns.push((text.bounds.center(), angle));
@@ -417,5 +485,43 @@ impl DiagramPage {
             out.add(&second, text.text.len() + 1);
         }
         Some(out)
+    }
+
+    /// Drawn label rows for all visible connector captions on this page, resolved in one pass.
+    pub fn all_edge_label_rows(&self) -> Vec<((u64, Option<u64>), LabelRows)> {
+        if !self.edges.iter().any(DiagramEdge::has_labels) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for conn in resolve_page_connectors(self) {
+            let Some(edge_id) = conn.edge else {
+                continue;
+            };
+            for caption in conn.labels {
+                let mut rows = LabelRows::default();
+                if caption.angle != 0. {
+                    rows.turns
+                        .push((caption.text.bounds.center(), caption.angle));
+                }
+                rows.add(&caption.text, 0);
+                out.push(((edge_id, caption.label), rows));
+            }
+        }
+        out
+    }
+
+    /// Drawn label rows for a specific connector label (`None` for the connector's own label).
+    pub fn edge_label_rows(&self, edge: u64, label: Option<u64>) -> Option<LabelRows> {
+        self.all_edge_label_rows()
+            .into_iter()
+            .find_map(|(key, rows)| (key == (edge, label)).then_some(rows))
+    }
+
+    /// Drawn label rows for any shape or connector label.
+    pub fn lettering_rows(&self, place: Lettering) -> Option<LabelRows> {
+        match place {
+            Lettering::Shape(id) => self.label_rows(id),
+            Lettering::Line(edge, label) => self.edge_label_rows(edge, label),
+        }
     }
 }

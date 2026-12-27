@@ -561,6 +561,7 @@ fn caption(
         raw,
         st,
         sheet::SHAPE_TEXT,
+        false,
     )
 }
 /// How a label with lines between its parts is laid out.
@@ -578,6 +579,7 @@ pub(crate) fn sections(t: &TextBox, html: &str, source: &str) -> Option<Sections
         .then(|| Sections::of(t, html, flow(&shape_style(source))))
         .flatten()
 }
+#[allow(clippy::too_many_arguments)]
 fn caption_with_default_size(
     p: &mut Page,
     b: Box2,
@@ -585,6 +587,7 @@ fn caption_with_default_size(
     raw: &str,
     st: &Style,
     default_size: f32,
+    page_math: bool,
 ) -> Result<()> {
     if text.trim().is_empty() {
         return Ok(());
@@ -598,6 +601,7 @@ fn caption_with_default_size(
             .unwrap_or(default_size),
     )?;
     if let Some(Item::Text(t)) = p.items.last_mut() {
+        t.math = page_math;
         t.runs = runs;
         t.color = sheet::INK;
         t.plain_ink = st.get("fontColor").and_then(|v| color(v)).is_none();
@@ -760,6 +764,11 @@ const PLACED: &str = "\0placed";
 fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
     let b = t.bounds;
     (t.align, t.anchor) = alignment(st);
+    match st.get("math").copied() {
+        Some("1" | "true") => t.math = true,
+        Some("0" | "false") => t.math = false,
+        _ => {}
+    }
     t.rtl = match st.get("textDirection").copied() {
         Some("rtl") => Some(true),
         Some("ltr") => Some(false),
@@ -890,6 +899,30 @@ fn keep_words(t: &mut TextBox) {
     // A label of one word that is a little too wide gets smaller letters.
     let single = !t.text.contains(char::is_whitespace);
     let limit = if single { room * 1.35 } else { room };
+    if t.has_math() {
+        let wide = crate::math::scan_math_spans(&t.text)
+            .into_iter()
+            .map(|s| {
+                let piece = TextBox {
+                    text: t.text[s.outer].into(),
+                    runs: Vec::new(),
+                    no_wrap: true,
+                    ..t.clone()
+                };
+                piece.natural_width()
+            })
+            .fold(0f32, f32::max);
+        if wide > limit {
+            let more = wide + 0.5 - room;
+            t.bounds.w += more;
+            t.bounds.x -= match t.align {
+                Align::Left => 0.,
+                Align::Center => more / 2.,
+                Align::Right => more,
+            };
+        }
+        return;
+    }
     let mut wide = 0f32;
     for word in t.text.split_whitespace().take(200) {
         for part in word.split_inclusive('-') {
@@ -946,7 +979,7 @@ fn fit_beside(t: &mut TextBox) {
     let edges = t.insets[0] + t.insets[2] + 4.;
     let natural = t.natural_width() + edges;
     // A line breaks between words, never inside one.
-    let wide = if t.no_wrap {
+    let wide = if t.no_wrap || t.has_math() {
         natural
     } else {
         let mut word = t.clone();
@@ -1008,6 +1041,7 @@ fn edge_label(
     spatial: Option<&crate::arrow::SpatialIndex<'_>>,
     self_edge_idx: Option<usize>,
     cache: &HashMap<&str, &str>,
+    page_math: bool,
 ) -> Result<()> {
     let raw = filled.as_deref().unwrap_or_else(|| cell_label(c));
     let own = field(c, "style").unwrap_or("");
@@ -1082,6 +1116,11 @@ fn edge_label(
     let (tw, th) = crate::arrow::estimate_label_size(&text, font_size);
     // As wide as in the editor, so that it has the same lines.
     let usual = if stroke.sleek { "Alexandria" } else { "" };
+    let cell_math = match st.get("math").copied() {
+        Some("1" | "true") => true,
+        Some("0" | "false") => false,
+        _ => page_math,
+    };
     let natural = || {
         let look = TextBox {
             text: text.clone(),
@@ -1092,6 +1131,7 @@ fn edge_label(
                 .get("fontStyle")
                 .and_then(|v| v.parse::<u8>().ok())
                 .is_some_and(|v| v & 1 != 0),
+            math: cell_math,
             ..Default::default()
         };
         look.natural_width()
@@ -1104,7 +1144,7 @@ fn edge_label(
         // Measure only what may be too wide.
         if !sized
             && st.get("whiteSpace") != Some(&"wrap")
-            && text.chars().count() as f32 * font_size * 1.1 + 12.0 > w
+            && (cell_math || text.chars().count() as f32 * font_size * 1.1 + 12.0 > w)
         {
             w = w.max(natural() + 12.0);
         }
@@ -1117,7 +1157,7 @@ fn edge_label(
         hung(&mut st, (a, b), (w, h))
     };
     let before_len = p.items.len();
-    caption_with_default_size(p, bounds, (text, runs), "", &st, default_fs)?;
+    caption_with_default_size(p, bounds, (text, runs), "", &st, default_fs, page_math)?;
     // draw.io breaks a line's label only where the file says so.
     let wrap = stroke.sleek || st.get("whiteSpace") == Some(&"wrap");
     for item in &mut p.items[before_len..] {
@@ -1379,7 +1419,9 @@ fn model(
             .any(|id| hidden.contains(id))
     });
     p.background = field(m, "background").and_then(color);
-    crate::edit::Paper::read(m, images).paint(&mut p.items);
+    let paper = crate::edit::Paper::read(m, images);
+    let page_math = paper.math;
+    paper.paint(&mut p.items);
     let edge_ids: std::collections::HashSet<_> = cells
         .clone()
         .filter(|n| field(*n, "edge") == Some("1"))
@@ -1659,7 +1701,15 @@ fn model(
                 service_bounds.y += gap;
             }
         }
-        caption_with_default_size(&mut p, bounds, label, value, &st, sheet::SHAPE_TEXT)?;
+        caption_with_default_size(
+            &mut p,
+            bounds,
+            label,
+            value,
+            &st,
+            sheet::SHAPE_TEXT,
+            page_math,
+        )?;
         if let Some(service) = name {
             let mut service_style = st.into_owned();
             service_style.insert("html", "0");
@@ -2247,6 +2297,7 @@ fn model(
             spatial.as_ref(),
             Some(idx),
             cache,
+            page_math,
         );
         if let Some(children) = labels.remove(id) {
             ensure!(
@@ -2263,6 +2314,7 @@ fn model(
                     spatial.as_ref(),
                     Some(idx),
                     cache,
+                    page_math,
                 );
             }
         }

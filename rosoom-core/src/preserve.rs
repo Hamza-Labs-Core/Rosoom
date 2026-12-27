@@ -828,6 +828,7 @@ impl Source {
             "rosoomHorizontal",
             "rosoomRuler",
             "rosoomRight",
+            "math",
             "backgroundImage",
         ] {
             if model(&before).attribute(k) != model(current).attribute(k) {

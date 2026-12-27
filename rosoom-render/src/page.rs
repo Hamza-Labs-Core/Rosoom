@@ -214,6 +214,78 @@ impl Walker<'_> {
     }
 
     fn text(&mut self, t: &TextBox) {
+        if t.has_math()
+            && let Some(layout) = rosoom_core::math::layout_math_box(t)
+        {
+            let Some(bounds) = box_rect(t.clip_box()) else {
+                self.drawn.partial |= !t.text.trim().is_empty();
+                return;
+            };
+            self.on.push_clip(&PathBuilder::from_rect(bounds), false);
+            let look = |g: &Glyph| (text::ink(t, g), text::slant(t, g));
+            let mut baseline = layout.first_baseline(t);
+            for (li, mline) in layout.lines.iter().enumerate() {
+                if li > 0 {
+                    baseline += layout.lines[li - 1].descent + mline.ascent;
+                }
+                let left = t.left_at(mline.source_start, mline.width);
+                if !mline.text_line.glyphs.is_empty() {
+                    self.on
+                        .text(&mline.synth_text, &mline.text_line, left, baseline, &look);
+                    for (from, to, size, ink) in text::underlines(t, &mline.text_line) {
+                        let y = baseline + size * 0.1;
+                        if let Some(rect) =
+                            sk::Rect::from_ltrb(left + from, y, left + to, y + size * 0.06)
+                        {
+                            let path = PathBuilder::from_rect(rect);
+                            self.on.fill(&path, &Ink::Solid(ink), false);
+                        }
+                    }
+                }
+                for pe in &mline.equations {
+                    let eq = &pe.equation;
+                    let k = pe.scale;
+                    let ex = left + pe.x;
+                    let eq_top = baseline - eq.em * rosoom_core::math::AXIS_OFFSET_EM - eq.axis * k;
+                    if !eq.glyphs.is_empty() && !eq.pdf_text.is_empty() {
+                        let pdf_line = eq.to_pdf_line(0.0, eq_top - baseline, k);
+                        let eq_look = |g: &Glyph| {
+                            let mg = g.span.and_then(|i| eq.glyphs.get(i));
+                            let color = mg.and_then(|m| m.color).unwrap_or(pe.color);
+                            let lean = if mg.is_some_and(|m| m.italic)
+                                && g.font.try_face().is_none_or(|f| !f.is_italic())
+                            {
+                                0.2
+                            } else {
+                                0.0
+                            };
+                            (color, lean)
+                        };
+                        self.on
+                            .text(&eq.pdf_text, &pdf_line, ex, baseline, &eq_look);
+                    }
+                    let ink = Ink::Solid(pe.color);
+                    for mp in &eq.paths {
+                        let Some((path, stroke_w)) = mp.to_path(ex, eq_top, k) else {
+                            continue;
+                        };
+                        match stroke_w {
+                            None => self.on.fill(&path, &ink, false),
+                            Some(w) => {
+                                let pen = Pen {
+                                    cap: LineCap::Round,
+                                    join: LineJoin::Round,
+                                    ..Pen::new(w)
+                                };
+                                self.on.stroke(&path, &ink, &pen);
+                            }
+                        }
+                    }
+                }
+            }
+            self.on.pop();
+            return;
+        }
         let place = |lines| Some((lines, box_rect(t.clip_box())?));
         let Some((lines, bounds)) = t.shaped_lines().ok().and_then(place) else {
             self.drawn.partial |= !t.text.trim().is_empty();

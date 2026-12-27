@@ -97,6 +97,11 @@ impl OutlineBuilder for Outline<'_> {
 }
 impl TextEngine for LocalText {
     fn layout(&self, t: &TextBox) -> Result<Vec<Item>> {
+        if t.has_math()
+            && let Some(layout) = rosoom_core::math::layout_math_box(t)
+        {
+            return layout_math_items(t, layout);
+        }
         let lines = t.shaped_lines()?;
         let sizes = t.line_sizes(&lines);
         let mut baseline = t.first_baseline(&sizes);
@@ -157,4 +162,129 @@ impl TextEngine for LocalText {
         }
         Ok(items)
     }
+}
+
+fn layout_math_items(t: &TextBox, layout: rosoom_core::math::MathBoxLayout) -> Result<Vec<Item>> {
+    let mut items = Vec::new();
+    let mut baseline = layout.first_baseline(t);
+    let flush = |items: &mut Vec<Item>, path: &mut PathBuilder, color: Color| {
+        if let Some(path) = std::mem::replace(path, PathBuilder::new()).finish() {
+            items.push(Item::Shape(Shape {
+                role: PresetPathFill::Normal,
+                rule: rosoom_core::FillRule::Winding,
+                path,
+                fill: Some(Fill::Solid(color)),
+                stroke: None,
+            }));
+        }
+    };
+    for (li, mline) in layout.lines.iter().enumerate() {
+        if li > 0 {
+            baseline += layout.lines[li - 1].descent + mline.ascent;
+        }
+        let left = t.left_at(mline.source_start, mline.width);
+        let mut path = PathBuilder::new();
+        let mut now = t.color;
+        let mut count = 0usize;
+        let under = underlines(t, &mline.text_line);
+        for glyph in &mline.text_line.glyphs {
+            let color = ink(t, glyph);
+            if color != now {
+                flush(&mut items, &mut path, now);
+                now = color;
+            }
+            let face = glyph.font.try_face().context("no fonts registered")?;
+            let mut outline = Outline {
+                slant: slant(t, glyph),
+                path: &mut path,
+                x: left + glyph.x,
+                y: baseline + glyph.y,
+                scale: glyph.size / f32::from(face.units_per_em()),
+            };
+            let space = face
+                .outline_glyph(GlyphId(glyph.id), &mut outline)
+                .is_none();
+            count += 1;
+            if count >= 48 || (space && count >= 8) {
+                count = 0;
+                flush(&mut items, &mut path, now);
+            }
+        }
+        flush(&mut items, &mut path, now);
+        for (from, to, size, color) in under {
+            let y = baseline + size * 0.1;
+            path.move_to(left + from, y);
+            path.line_to(left + to, y);
+            path.line_to(left + to, y + size * 0.06);
+            path.line_to(left + from, y + size * 0.06);
+            path.close();
+            flush(&mut items, &mut path, color);
+        }
+
+        // Outline each placed equation's glyphs and fraction/radical/delimiter paths
+        for pe in &mline.equations {
+            let eq = &pe.equation;
+            let k = pe.scale;
+            let ex = left + pe.x;
+            let eq_top = baseline - eq.em * rosoom_core::math::AXIS_OFFSET_EM - eq.axis * k;
+            let mut eq_color = pe.color;
+            let mut eq_count = 0usize;
+            for mg in &eq.glyphs {
+                let c = mg.color.unwrap_or(pe.color);
+                if c != eq_color {
+                    flush(&mut items, &mut path, eq_color);
+                    eq_color = c;
+                }
+                let face = mg.font.try_face().context("no fonts registered")?;
+                let lean = if mg.italic && !face.is_italic() {
+                    0.2
+                } else {
+                    0.0
+                };
+                let mut outline = Outline {
+                    slant: lean,
+                    path: &mut path,
+                    x: ex + mg.x * k,
+                    y: eq_top + mg.y * k,
+                    scale: (mg.size * k) / f32::from(face.units_per_em()),
+                };
+                let space = face.outline_glyph(GlyphId(mg.id), &mut outline).is_none();
+                eq_count += 1;
+                if eq_count >= 48 || (space && eq_count >= 8) {
+                    eq_count = 0;
+                    flush(&mut items, &mut path, eq_color);
+                }
+            }
+            flush(&mut items, &mut path, eq_color);
+
+            for mp in &eq.paths {
+                let Some((p_geom, stroke_w)) = mp.to_path(ex, eq_top, k) else {
+                    continue;
+                };
+                match stroke_w {
+                    None => items.push(Item::Shape(Shape {
+                        role: PresetPathFill::Normal,
+                        rule: rosoom_core::FillRule::Winding,
+                        path: p_geom,
+                        fill: Some(Fill::Solid(pe.color)),
+                        stroke: None,
+                    })),
+                    Some(w) => items.push(Item::Shape(Shape {
+                        role: PresetPathFill::Normal,
+                        rule: rosoom_core::FillRule::Winding,
+                        path: p_geom,
+                        fill: None,
+                        stroke: Some(Stroke {
+                            width: w,
+                            color: pe.color,
+                            cap: LineCap::Round,
+                            join: LineJoin::Round,
+                            ..Stroke::default()
+                        }),
+                    })),
+                }
+            }
+        }
+    }
+    Ok(items)
 }

@@ -259,12 +259,15 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
     use crate::Align;
     use std::fmt::Write;
     let b = t.content_box();
-    let lines = t.shaped_lines().unwrap_or_default();
-    // A truncated line still contains exactly the visible range painted by PNG.
-    // Only fall back to explicit breaks when no fonts are available.
     if b.w <= 0. || b.h <= 0. {
         return Ok(());
     }
+    if t.has_math() && crate::math::write_svg_math(out, t, angle)? {
+        return Ok(());
+    }
+    let lines = t.shaped_lines().unwrap_or_default();
+    // A truncated line still contains exactly the visible range painted by PNG.
+    // Only fall back to explicit breaks when no fonts are available.
     let fallback = lines.is_empty();
     let (ranges, sizes) = if fallback {
         let mut start = 0;
@@ -469,9 +472,13 @@ fn portable_label(
 ) -> Result<()> {
     use std::fmt::Write;
     let Some(engine) = engine.filter(|_| {
-        t.text.chars().any(
-            |c| matches!(c, '\u{600}'..='\u{8ff}'|'\u{fb50}'..='\u{fdff}'|'\u{fe70}'..='\u{feff}'),
-        )
+        t.has_math()
+            || t.text.chars().any(|c| {
+                matches!(
+                    c,
+                    '\u{600}'..='\u{8ff}' | '\u{fb50}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}'
+                )
+            })
     }) else {
         return svg_label(out, t, angle);
     };
@@ -485,14 +492,37 @@ fn portable_label(
         r#"</title><defs><clipPath id="glyph{id}"><rect x="{x}" y="{y}" width="{w}" height="{h}"/></clipPath></defs><g clip-path="url(#glyph{id})">"#
     )?;
     for item in engine.layout(t)? {
-        if let crate::Item::Shape(shape) = item
-            && let Some(crate::Fill::Solid(color)) = shape.fill
-        {
-            let (ink, alpha) = hex_rgba(color);
-            write!(out, r#"<path fill="{ink}" fill-opacity="{alpha}" d=""#)?;
-            write_svg_path_d(&shape.path, out);
-            out.push_str("\"/>");
-            ensure!(out.len() <= crate::MAX_DOCUMENT_BYTES, "large SVG");
+        if let crate::Item::Shape(shape) = item {
+            if let Some(crate::Fill::Solid(color)) = shape.fill {
+                let (ink, alpha) = hex_rgba(color);
+                write!(out, r#"<path fill="{ink}" fill-opacity="{alpha}" d=""#)?;
+                write_svg_path_d(&shape.path, out);
+                out.push_str("\"/>");
+                ensure!(out.len() <= crate::MAX_DOCUMENT_BYTES, "large SVG");
+            }
+            if let Some(stroke) = shape.stroke
+                && stroke.width > 0.
+            {
+                let (ink, alpha) = hex_rgba(stroke.color);
+                let cap = match stroke.cap {
+                    crate::LineCap::Round => "round",
+                    crate::LineCap::Square => "square",
+                    crate::LineCap::Butt => "butt",
+                };
+                let join = match stroke.join {
+                    crate::LineJoin::Round => "round",
+                    crate::LineJoin::Bevel => "bevel",
+                    crate::LineJoin::Miter | crate::LineJoin::MiterClip => "miter",
+                };
+                write!(
+                    out,
+                    r#"<path fill="none" stroke="{ink}" stroke-opacity="{alpha}" stroke-width="{}" stroke-linecap="{cap}" stroke-linejoin="{join}" d=""#,
+                    stroke.width
+                )?;
+                write_svg_path_d(&shape.path, out);
+                out.push_str("\"/>");
+                ensure!(out.len() <= crate::MAX_DOCUMENT_BYTES, "large SVG");
+            }
         }
     }
     out.push_str("</g></g>");
@@ -843,7 +873,8 @@ fn svg_view(
                     )?;
                 }
                 if !node.label.is_empty() {
-                    let (text, angle, subtitle) = node.caption_text(caption, &node.label);
+                    let (text, angle, subtitle) =
+                        node.caption_text_with_math(caption, &node.label, page.paper.math);
                     match node.sections(&text) {
                         Some(sections) => {
                             svg_sections(engine, &mut out, &sections, angle, text.bounds)?
@@ -1114,6 +1145,7 @@ fn page_xml(
         Some(if p.right { "1" } else { "0" }),
         &mut out,
     );
+    optional_attr("math", p.math.then_some("1"), &mut out);
     for (name, values) in [
         ("rosoomVertical", &p.vertical),
         ("rosoomHorizontal", &p.horizontal),

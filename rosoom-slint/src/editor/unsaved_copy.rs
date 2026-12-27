@@ -144,7 +144,11 @@ pub(super) fn install(
         if !ui.get_confirm_close() {
             s.copies.brought = brought || ui.get_brought_in();
         }
-        s.copy_now(&ui, left) && typed
+        let copy_start = Instant::now();
+        let kept = s.copy_now(&ui, left);
+        let words_left = left.saturating_sub(copy_start.elapsed());
+        let words_kept = s.spelling.keep_words(words_left).is_ok();
+        kept && typed && words_kept
     });
     let shared = state.clone();
     ui.on_has_unsaved(move || {
@@ -518,6 +522,7 @@ impl Editor {
         self.copies.closed = true;
         self.copies.timer.stop();
         self.drop_unsaved_copy();
+        self.spelling.keep_last();
     }
 
     /// The work is in its file, which has these bytes now, and nothing of it is missing.

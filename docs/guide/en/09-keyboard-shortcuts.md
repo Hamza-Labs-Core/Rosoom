@@ -6,7 +6,8 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 
 | Keys | What it does |
 |---|---|
-| <kbd>F7</kbd> | Show or hide the overview map |
+| <kbd>F7</kbd> | Check the spelling across all pages in an editable diagram, or go to the next word. In a view-only drawing, show or hide the overview map |
+| <kbd>Alt+F7</kbd> | Show or hide the overview map |
 | <kbd>Alt+Arrow</kbd> | Pan with the map open |
 | <kbd>F9</kbd> | Search the shape outline in an editable diagram |
 | <kbd>Shift+F9</kbd> | Read diagram and check accessibility in an editable drawing |
@@ -171,6 +172,15 @@ These keys work in cells, labels and every other text field.
 | <kbd>↑</kbd>, <kbd>↓</kbd> | Move through the results |
 | <kbd>Enter</kbd> | Add the result to the page |
 | <kbd>Esc</kbd> | Close the shape library |
+
+## In Check spelling
+
+| Keys | What it does |
+|---|---|
+| <kbd>↑</kbd>, <kbd>↓</kbd>, <kbd>Home</kbd>, <kbd>End</kbd> | Move through suggestions and actions |
+| <kbd>Enter</kbd> | Replace the word with the selected suggestion, or run the selected action |
+| <kbd>F7</kbd> | Move to the next misspelled word |
+| <kbd>Esc</kbd> | Close the spelling card |
 
 ## Mind maps by keyboard
 

@@ -72,4 +72,16 @@ fn every_bundled_font_comes_with_its_license() {
         let path = format!("docs/font-licenses/{license}");
         assert!(files.contains(&&*path), "{path} is not in extra-files");
     }
+
+    let dict_notices = std::fs::read_to_string(root.join("packaging/DICTIONARY-LICENSES.txt"))
+        .expect("packaging/DICTIONARY-LICENSES.txt must exist");
+    assert_eq!(
+        dict_notices.replace("\r\n", "\n"),
+        nosos_spell::NOTICES.replace("\r\n", "\n"),
+        "packaging/DICTIONARY-LICENSES.txt must match nosos_spell::NOTICES"
+    );
+    assert!(
+        files.contains(&"packaging/DICTIONARY-LICENSES.txt"),
+        "packaging/DICTIONARY-LICENSES.txt is not in release.yml extra-files"
+    );
 }

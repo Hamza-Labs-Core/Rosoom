@@ -58,6 +58,7 @@ Press <kbd>Ctrl+K</kbd> and choose **Page setup and ruler**. The changes apply t
 3. Set **Grid spacing** and enter a grid or page colour such as `#E0F2FE`. Clear the colour for the default. Press <kbd>G</kbd> on the canvas to show the grid and snap to it.
 4. Select **Show ruler**. With **Measure from the right**, zero and vertical guides start at the right edge. Horizontal guides start at the top. Enter positions such as `10, 25, 50` in either guide field. Clear the field to remove those guides.
 5. Choose **Browse** to embed a local picture behind the drawing at the page size. Use **Remove picture** to clear it. The original path is not saved.
-6. Use <kbd>Tab</kbd> to move between controls. Choose **Apply** or press <kbd>Ctrl+Enter</kbd>. Press <kbd>Esc</kbd> to cancel.
+6. Select **Mathematical typesetting** to draw LaTeX and AsciiMath formulas in labels on this page. See [Mathematical formulas in labels](03-draw-and-connect.md#mathematical-formulas-in-labels).
+7. Use <kbd>Tab</kbd> to move between controls. Choose **Apply** or press <kbd>Ctrl+Enter</kbd>. Press <kbd>Esc</kbd> to cancel.
 
 **Fit page to drawing** applies the settings and moves the drawing to fit the visible content and margin. Undo restores the previous sheet and drawing together. Rulers, guides and margin lines stay out of exports. Save as `.drawio` to keep the settings. Rosoom stores its guide positions, margin and ruler preferences as extra page attributes.

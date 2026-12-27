@@ -59,6 +59,7 @@ mod saving;
 pub(crate) use recent::persist_in;
 #[path = "shape_window.rs"]
 mod shape_window;
+mod spelling;
 mod stand_in;
 mod state;
 mod style;
@@ -543,6 +544,7 @@ struct Editor {
     current_file: Option<PathBuf>,
     saving: saving::Saving,
     copies: unsaved_copy::Copies,
+    spelling: spelling::Speller,
     /// What is dragged from a pane onto the drawing, and what has just landed.
     carried: Option<carry::Carried>,
     landed: Option<carry::Landed>,
@@ -711,6 +713,7 @@ impl Editor {
             current_file,
             saving: Default::default(),
             copies: Default::default(),
+            spelling: Default::default(),
             rtl: false,
         }
     }
@@ -1129,6 +1132,7 @@ impl Editor {
         self.show_offer(ui);
         self.show_typing(ui);
         self.show_writing(ui);
+        self.sync_spelling(ui);
         ui.set_selection_text(self.describe_idea(ui).into());
         if let Some((frame, rendered)) = new_frame {
             ui.set_pages(model(
@@ -1691,6 +1695,19 @@ impl Editor {
                     _ => Motion::TurnRight,
                 };
                 self.session.stir_nodes(page, &self.cursor.nodes, motion)?;
+            }
+            ToggleMath => {
+                let next = !self.session.page_math(page);
+                self.session.set_page_math(page, next)?;
+                self.spelling.invalidate_wave();
+                let msg = match (next, ui.get_rtl()) {
+                    (true, false) => "Mathematical typesetting enabled",
+                    (true, true) => "تم تفعيل تنضيد المعادلات الرياضية",
+                    (false, false) => "Mathematical typesetting turned off",
+                    (false, true) => "تم إيقاف تنضيد المعادلات الرياضية",
+                };
+                ui.set_route_status(msg.into());
+                tracing::info!(page, math = next, "toggled mathematical typesetting");
             }
             _ => {
                 let op = match cmd {
@@ -2413,8 +2430,10 @@ const EDIT_LOCKED: i32 = 102;
 /// The entries of the command field that do something for a view-only drawing:
 /// the pages panel, zoom, the search, appearance, language, updates, About and Open.
 fn view_command(id: i32, pages: usize) -> bool {
-    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48 | 98..=99 | 200..=201)
-        || (id == 24 && pages > 1)
+    matches!(
+        id,
+        27..=29 | 32..=34 | 36 | 39 | 40 | 48 | 98..=99 | 173 | 200..=201
+    ) || (id == 24 && pages > 1)
 }
 
 fn page_error(rtl: bool) -> &'static str {
@@ -2873,7 +2892,14 @@ fn editor_internal(
     fonts::use_fonts()?;
     install_chrome(&ui);
     crate::shared::install(&ui);
-    ui.set_kubernetes_license(include_str!("../../packaging/KUBERNETES-LICENSE.txt").into());
+    ui.set_kubernetes_license(
+        concat!(
+            include_str!("../../packaging/KUBERNETES-LICENSE.txt"),
+            "\n\n",
+            include_str!("../../packaging/DICTIONARY-LICENSES.txt")
+        )
+        .into(),
+    );
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     style::wire_colours(&ui);
     ui.on_copy_version(|| clipboard::copy_version().is_ok());
@@ -3823,11 +3849,16 @@ fn editor_internal(
     {
         // Every letter, so that whatever comes next puts the text on the line.
         let typed = state.clone();
+        let typed_ui = ui.as_weak();
         ui.on_typed(move |text| {
             if let Ok(mut s) = typed.try_borrow_mut()
                 && let Some(typing) = &mut s.cursor.typing
             {
                 typing.text = text.into();
+                s.spelling.typing = !typing.text.ends_with(char::is_whitespace);
+                if let Some(w) = typed_ui.upgrade() {
+                    s.sync_typing_wave(&w);
+                }
             }
         });
         let state = state.clone();
@@ -3934,6 +3965,7 @@ fn editor_internal(
     }
     let rows = state.borrow().rows.clone();
     writing::wire(&ui, &state, &rows, &installing);
+    spelling::install(&ui, &state, &installing);
     saving::install(&ui, &state, &installing);
     saving::offer(&ui, &state);
     // After it: what an interrupted save left is asked about first.
@@ -4348,6 +4380,7 @@ mod tests {
             current_file: None,
             saving: Default::default(),
             copies: Default::default(),
+            spelling: Default::default(),
             rtl: false,
         };
         editor
@@ -4398,6 +4431,7 @@ mod tests {
             current_file: None,
             saving: Default::default(),
             copies: Default::default(),
+            spelling: Default::default(),
             rtl: false,
         };
         editor.sync(&ui).unwrap();
@@ -4587,6 +4621,7 @@ mod tests {
             current_file: None,
             saving: Default::default(),
             copies: Default::default(),
+            spelling: Default::default(),
             rtl: false,
         };
         editor.sync(&ui).unwrap();

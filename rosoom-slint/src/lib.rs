@@ -8,18 +8,20 @@ pub mod leaving;
 use maktab_kit::store;
 mod shared;
 pub mod update;
+pub mod words;
 use anyhow::Result;
 pub use editor::{
     ColourSample, ColourTools, Command, CommentMark, CommentRow, DataRow, DragFrom, DragItem,
     EditorWindow, Field, FoundRow, Gesture, HelpWindow, Idea, KitText, MaktabHelp, MaktabSettings,
-    Nav, PaletteItem, PrintState, RecoveredAnswer, SettingsWindow, Tokens, TooltipState,
-    UpdatePhase, editor, editor_with_updater, finish_painting, keep_last_copy,
+    Nav, PaletteItem, PrintState, RecoveredAnswer, SettingsWindow, Spelling, SpellingState, Tokens,
+    TooltipState, UpdatePhase, editor, editor_with_updater, finish_painting, keep_last_copy,
     keep_unsaved_work_in, print, share_styles,
 };
 use rosoom_core::{Page, Transform};
 use rosoom_render::{LocalText, viewport_report};
 pub use shared::start_settings;
 use slint::{Image, SharedPixelBuffer};
+pub use words::{clear_dictionary_override, keep_dictionary_in};
 
 /// Paint a whole page, 2800 pixels on its longer side, for a host's
 /// RosoomViewer. It runs on the calling thread.
