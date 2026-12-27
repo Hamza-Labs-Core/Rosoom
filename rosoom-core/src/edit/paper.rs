@@ -2,6 +2,7 @@
 //! Sheet measurements use draw.io's 100 drawing units per inch.
 use super::*;
 use crate::embedded::{Budget, Picture};
+pub use crate::shapes::floorplan::PlanUnit;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -34,6 +35,9 @@ impl Unit {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Paper {
     pub unit: Unit,
+    pub plan_unit: PlanUnit,
+    pub plan_scale: f32,
+    pub arabic_digits: bool,
     pub grid: f32,
     pub grid_color: Option<String>,
     pub margin: f32,
@@ -50,6 +54,9 @@ impl Default for Paper {
     fn default() -> Self {
         Self {
             unit: Unit::Mm,
+            plan_unit: PlanUnit::Meter,
+            plan_scale: 100.,
+            arabic_digits: false,
             grid: 20.,
             grid_color: None,
             margin: 0.,
@@ -122,6 +129,11 @@ impl Paper {
                 "pt" => Unit::Point,
                 _ => Unit::Mm,
             },
+            plan_unit: PlanUnit::from_symbol(attr("rosoomPlanUnit")),
+            plan_scale: number("rosoomPlanScale")
+                .filter(|n| (0.01..=MAX_COORD).contains(n))
+                .unwrap_or(100.),
+            arabic_digits: attr("rosoomArabicDigits") == "1",
             ..Default::default()
         };
         p.grid = number("gridSize")
@@ -206,6 +218,7 @@ impl DiagramSession {
         ensure!(
             paper.grid_color.as_deref().is_none_or(valid_color)
                 && (0.01..=MAX_COORD).contains(&paper.grid)
+                && (0.01..=MAX_COORD).contains(&paper.plan_scale)
                 && guides(&paper.vertical)
                 && guides(&paper.horizontal),
             "invalid grid or guides"

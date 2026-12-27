@@ -201,6 +201,18 @@ impl Editor {
         if self.is_row(n.id) {
             points.retain(|(port, _)| matches!(port, Port::East | Port::West));
         }
+        let has_exact_pins = rosoom_core::shapes::entry(&n.source_style).is_some_and(|e| {
+            matches!(
+                e.group,
+                "Electrical" | "Pipes and P&ID" | "Fluid power" | "SysML"
+            )
+        });
+        if has_exact_pins {
+            if size < 10. {
+                points.clear();
+            }
+            return points;
+        }
         points.truncate(if size < 24. {
             0
         } else if size < 56. {
@@ -1494,8 +1506,18 @@ impl Editor {
                     (false, description) => format!("{label}. \u{2068}{description}\u{2069}"),
                 };
                 if let Some(role) = rosoom_core::shapes::entry(&n.source_style).filter(|e| {
-                    matches!(e.group, "Chen" | "Network")
-                        || e.key == "cloud"
+                    matches!(
+                        e.group,
+                        "Chen"
+                            | "Network"
+                            | "ArchiMate"
+                            | "SysML"
+                            | "Value stream"
+                            | "Floor plan"
+                            | "Electrical"
+                            | "Pipes and P&ID"
+                            | "Fluid power"
+                    ) || e.key == "cloud"
                         || (e.group == "UML" && e.key != "partialRectangle")
                 }) {
                     let kind = if rtl { role.ar } else { role.en };
@@ -1507,10 +1529,22 @@ impl Editor {
                             kind.push_str(&format!(", unit {unit}"));
                         }
                     }
-                    return if label.is_empty() {
+                    if self.active().wall_host(id).is_some() {
+                        if rtl {
+                            kind.push_str("، على الجدار");
+                        } else {
+                            kind.push_str(", on wall");
+                        }
+                    }
+                    let effective_label = if label.is_empty() {
+                        self.active().dimension_text(id).unwrap_or_default()
+                    } else {
+                        label
+                    };
+                    return if effective_label.is_empty() {
                         kind
                     } else {
-                        format!("{kind} «\u{2068}{label}\u{2069}»")
+                        format!("{kind} «\u{2068}{effective_label}\u{2069}»")
                     };
                 }
                 if !label.is_empty() {
