@@ -806,3 +806,70 @@ fn other_text_is_no_style() {
         assert!(CellStyle::from_text(bad).is_none(), "{bad:.60}");
     }
 }
+
+#[test]
+fn visual_properties_round_trip_and_undo_together() {
+    let mut s = session();
+    for label in ["شكل", "Thin"] {
+        let old = text(&s, label);
+        let common = "shadow=1;rounded=1;arcSize=12;sketch=1;jiggle=2;curveFitting=0.5;dashed=1;fixDash=1;dashPattern=1 3;";
+        let fill = if label == "شكل" {
+            "fillColor=#DBEAFE;gradientColor=#93C5FD;gradientDirection=west;glass=1;fillStyle=hachure;hachureGap=4;hachureAngle=-41;"
+        } else {
+            ""
+        };
+        assert!(set_text(&mut s, label, &format!("{old};{common}{fill}")).unwrap());
+        let reopened = DiagramSession::from_drawio(write_drawio(&s).unwrap().as_bytes()).unwrap();
+        let raw = saved(&reopened, label);
+        for part in common
+            .split_terminator(';')
+            .chain(fill.split_terminator(';'))
+        {
+            assert!(
+                raw.split(';').any(|v| v.eq_ignore_ascii_case(part)),
+                "{part} in {raw}"
+            );
+        }
+        let svg = rosoom_core::write::write_svg(&s, 0).unwrap();
+        assert!(!svg.contains("stroke-dasharray"));
+        rosoom_core::parse(svg.as_bytes()).unwrap();
+        assert!(s.undo());
+        assert_eq!(text(&s, label), old);
+    }
+}
+
+#[test]
+fn sketch_preserves_arabic_runs_and_label_layout() {
+    let xml = FILE
+        .replace("Thin", "رسوم متصلة")
+        .replace("شكل", "السلام عليكم");
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let labels = |s: &DiagramSession| {
+        s.to_document()
+            .unwrap()
+            .pages
+            .remove(0)
+            .items
+            .into_iter()
+            .filter_map(|i| match i {
+                rosoom_core::Item::Text(t) => Some(t),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = labels(&s);
+    assert!(before.iter().any(|t| t.text.contains("السلام عليكم")));
+    assert!(before.iter().any(|t| t.text.contains("رسوم متصلة")));
+    for label in ["السلام عليكم", "رسوم متصلة"] {
+        let old = text(&s, label);
+        assert!(
+            set_text(
+                &mut s,
+                label,
+                &format!("{old};sketch=1;jiggle=3;fillStyle=hachure;")
+            )
+            .unwrap()
+        );
+    }
+    assert_eq!(before, labels(&s));
+}

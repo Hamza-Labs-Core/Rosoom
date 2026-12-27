@@ -42,8 +42,9 @@ const SIDES: [&str; 7] = [
     "spacingRight",
 ];
 
-/// The same for connectors, of what Rosoom only keeps for draw.io.
-const LINE_PAINT: [&str; 13] = [
+/// Connector paint keys stored alongside the structured stroke.
+const LINE_PAINT: [&str; 14] = [
+    "arcSize",
     "shadow",
     "labelBackgroundColor",
     "labelBorderColor",
@@ -632,6 +633,21 @@ impl DiagramEdge {
 }
 
 impl DiagramPage {
+    /// Inspect a paint key without serializing the page on every pointer move.
+    pub fn effect(&self, cell: Cell, key: &str) -> Option<&str> {
+        let raw: &str = match cell {
+            Cell::Shape(id) => {
+                let n = self.nodes.iter().find(|n| n.id == id)?;
+                if key == "rounded" && n.kind == NodeKind::RoundedRect {
+                    return Some("1");
+                }
+                &n.source_style
+            }
+            Cell::Line(id) => self.edges.iter().find(|e| e.id == id)?.extra.as_deref()?,
+        };
+        drawio::said(raw, key)
+    }
+
     /// Can its look be copied? A group has none.
     pub fn has_style(&self, cell: Cell) -> bool {
         match cell {

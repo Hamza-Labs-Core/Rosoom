@@ -2569,6 +2569,16 @@ pub(crate) fn build_geometry(
     native_dash: bool,
     detail: usize,
 ) -> Result<BuiltConnector> {
+    if stroke.sketch > 0. {
+        let mut plain = stroke.clone();
+        plain.sketch = 0.;
+        let mut built = build_geometry(points, &plain, clip, native_dash, detail)?;
+        for path in &mut built.shaft_paths {
+            *path = crate::effects::rough(path, stroke.sketch);
+        }
+        built.is_curved = true;
+        return Ok(built);
+    }
     ensure!(points.len() >= 2, "connector endpoints");
     let is_curved = matches!(
         stroke.curve,

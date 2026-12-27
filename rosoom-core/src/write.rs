@@ -90,7 +90,7 @@ fn svg_connector(
     color: &str,
     alpha: f32,
 ) -> Result<()> {
-    let built = crate::arrow::build_geometry(pts, stroke, None, true, 1)?;
+    let built = crate::arrow::build_geometry(pts, stroke, None, false, 1)?;
     let cap = match built.shaft_cap {
         crate::LineCap::Round => "round",
         crate::LineCap::Square => "square",
@@ -114,15 +114,6 @@ fn svg_connector(
             write_svg_path_d(path, out);
         }
         out.push_str(&format!("\" {line}"));
-        if !built.pre_dashed && !stroke.dash.is_empty() {
-            let pattern = stroke
-                .dash
-                .iter()
-                .map(f32::to_string)
-                .collect::<Vec<_>>()
-                .join(" ");
-            out.push_str(&format!(r#" stroke-dasharray="{pattern}""#));
-        }
         out.push_str("/>\n");
     }
     for (path, [r, g, b]) in built.head_blanks.iter().zip(stroke.paper) {
@@ -508,18 +499,68 @@ fn svg_view(
             if node.frame.is_none() && node.picture.is_none() {
                 caption = g.text_rect;
             }
-            for layer in g.layers {
+            for layer in g.layers.into_iter().flat_map(|s| {
+                crate::effects::shadow(&s, &node.source_style)
+                    .into_iter()
+                    .chain(std::iter::once(s))
+            }) {
                 let mut attrs = String::new();
-                if let Some(crate::Fill::Solid(c)) = layer.fill {
-                    let (h, a) = hex_rgba(c);
-                    write!(attrs, r#"fill="{h}" fill-opacity="{a:.3}""#)?;
-                } else {
-                    attrs.push_str(r#"fill="none""#);
+                let id = out.len();
+                match layer.fill {
+                    Some(crate::Fill::Solid(c)) => {
+                        let (h, a) = hex_rgba(c);
+                        write!(attrs, r#"fill="{h}" fill-opacity="{a:.3}""#)?;
+                    }
+                    Some(crate::Fill::Linear { start, end, stops }) => {
+                        write!(
+                            out,
+                            r#"<defs><linearGradient id="paint{id}" gradientUnits="userSpaceOnUse" x1="{}" y1="{}" x2="{}" y2="{}">"#,
+                            start.0, start.1, end.0, end.1
+                        )?;
+                        for (at, c) in stops {
+                            let (h, a) = hex_rgba(c);
+                            write!(
+                                out,
+                                r#"<stop offset="{at}" stop-color="{h}" stop-opacity="{a:.3}"/>"#
+                            )?;
+                        }
+                        write!(out, "</linearGradient></defs>")?;
+                        write!(attrs, r#"fill="url(#paint{id})""#)?;
+                    }
+                    Some(crate::Fill::Hatch {
+                        foreground, tile, ..
+                    }) => {
+                        let (h, a) = hex_rgba(foreground);
+                        let step = if tile[0].count_ones() > 1 { 2 } else { 4 };
+                        let dy = if tile[0] & 1 == 1 { step } else { -step };
+                        write!(
+                            out,
+                            r#"<defs><linearGradient id="paint{id}" gradientUnits="userSpaceOnUse" spreadMethod="repeat" x1="0" y1="0" x2="{step}" y2="{dy}"><stop offset="0" stop-color="{h}" stop-opacity="{a}"/><stop offset="0.18" stop-color="{h}" stop-opacity="{a}"/><stop offset="0.19" stop-color="{h}" stop-opacity="0"/></linearGradient></defs>"#
+                        )?;
+                        write!(attrs, r#"fill="url(#paint{id})""#)?;
+                    }
+                    _ => attrs.push_str(r#"fill="none""#),
                 }
                 if layer.rule == crate::FillRule::EvenOdd {
                     attrs.push_str(r#" fill-rule="evenodd""#);
                 }
                 if let Some(st) = layer.stroke {
+                    if !st.dash.is_empty()
+                        && let Some(dash) = tiny_skia::StrokeDash::new(st.dash.clone(), 0.)
+                        && let Some(path) = layer.path.dash(&dash, 1.)
+                    {
+                        let (h, a) = hex_rgba(st.color);
+                        out.push_str(r#"<path d=""#);
+                        write_svg_path_d(&layer.path, &mut out);
+                        write!(out, r#"" {attrs}/><path d=""#)?;
+                        write_svg_path_d(&path, &mut out);
+                        write!(
+                            out,
+                            r#"" fill="none" stroke="{h}" stroke-opacity="{a:.3}" stroke-width="{}"/>"#,
+                            st.width
+                        )?;
+                        continue;
+                    }
                     let (h, a) = hex_rgba(st.color);
                     write!(
                         attrs,
@@ -527,7 +568,9 @@ fn svg_view(
                         st.width
                     )?;
                 }
-                if crate::shapes::key(&node.source_style) == "triangle" {
+                if crate::shapes::key(&node.source_style) == "triangle"
+                    && crate::effects::sketch(&node.source_style) == 0.
+                {
                     let points = layer
                         .path
                         .points()
@@ -675,6 +718,11 @@ fn svg_view(
         }
         let (sh, sa) = hex_rgba(conn.stroke.color);
         if conn.stroke.width > 0. {
+            if conn.stroke.shadow {
+                out.push_str(r#"<g transform="translate(2 3)">"#);
+                svg_connector(&mut out, &conn.points, &conn.stroke, "#000000", sa * 0.2)?;
+                out.push_str("</g>");
+            }
             svg_connector(&mut out, &conn.points, &conn.stroke, &sh, sa)?;
         }
         for caption in conn.labels {

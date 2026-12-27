@@ -74,6 +74,14 @@ If you know draw.io, press <kbd>Ctrl+E</kbd> or choose **Edit style** to change 
 
 Pictures, icons and groups have no style to edit as text.
 
+## Quick styles and effects
+
+Select one shape or connector. Under **Style**, choose **Ocean**, **Leaf** or **Pencil**. To use the keyboard, press <kbd>Ctrl+K</kbd>, search for **Quick styles** and press <kbd>Enter</kbd>. Move between presets with <kbd>Tab</kbd> and press <kbd>Enter</kbd> to apply one. Press <kbd>Ctrl+Z</kbd> once to undo the entire preset.
+
+For a shape, choose a fill first. Turn on **Gradient**, choose the second color and select the direction toward that color. Choose **Gradient** again to return to a solid fill. **Glass** adds a highlight. Use **Solid**, **Dashed** or **Dotted** for the border. For a connector use **Line pattern**.
+
+Use **Shadow** and **Rounded** independently. Choose a small or large arc for rectangle corners or connector bends. **Sketch** changes the strokes. Choose **Fine** or **Rough** and add **Hachure** to shade a shape with diagonal lines. Arabic letters keep their normal joining. To specify a different color, arc size or dash pattern, choose **Edit style** and change gradientColor, arcSize or dashPattern. Save as draw.io to keep the effects editable.
+
 ## Descriptions and screen readers
 
 Select a shape, press <kbd>Ctrl+M</kbd>, choose **Description** and describe what the shape means. For example, “Rejects orders without a delivery address.” Choose **Page** then **Description** to explain the whole page. Press <kbd>Ctrl+Enter</kbd> to apply both. In draw.io these are custom fields named `description`. Clear a value to remove its description.

@@ -1023,7 +1023,13 @@ impl edit::DiagramNode {
                 });
             }
             figures::dot(key, &self.source_style, sh);
+            crate::effects::paint(sh, &self.source_style, self.bounds);
         }
+        g.layers = g
+            .layers
+            .into_iter()
+            .flat_map(|s| crate::effects::finish(s, &self.source_style, self.bounds))
+            .collect();
         Ok(g)
     }
 }

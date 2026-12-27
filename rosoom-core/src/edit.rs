@@ -3396,7 +3396,11 @@ impl DiagramPage {
                 if node.frame.is_none() && node.picture.is_none() && !node.group {
                     label_bounds = g.text_rect;
                 }
-                group_items.extend(g.layers.into_iter().map(Item::Shape));
+                group_items.extend(
+                    g.layers
+                        .into_iter()
+                        .flat_map(|s| crate::effects::items(s, &node.source_style)),
+                );
             }
             if let Some(pic) = &node.picture {
                 pic.place(&mut group_items, node.bounds);
@@ -3470,10 +3474,7 @@ impl DiagramPage {
         //    (same geometry serves screen, PNG, SVG, and PDF).
         for conn in resolve_page_connectors(dp) {
             if conn.stroke.width > 0.0 && conn.points.len() >= 2 {
-                page.items.push(Item::Connector {
-                    points: conn.points,
-                    stroke: conn.stroke,
-                });
+                crate::effects::connector(&mut page.items, conn.points, conn.stroke);
             }
             for caption in conn.labels {
                 if let (Some(owners), Some(edge)) = (&mut owners, conn.edge) {
@@ -3628,6 +3629,9 @@ fn resolve_as_seen(
     let mut staged = Vec::with_capacity(visible.len());
     for ((vis_idx, &(own, edge)), (met, mut bends)) in visible.iter().enumerate().zip(met) {
         let mut stroke = edge.stroke.clone();
+        let visual = edge.extra.as_deref().unwrap_or_default();
+        stroke.sketch = crate::effects::sketch(visual);
+        stroke.shadow = crate::formats::drawio::said(visual, "shadow") == Some("1");
         stroke.sleek = edge.sleek;
 
         let [start_node, end_node] = met.map(|end| end.map(|(n, e)| (n, e.port, e.at)));
@@ -3756,7 +3760,11 @@ fn resolve_as_seen(
         }
         if !edge.curved && points.len() >= 3 && edge.rounded.unwrap_or(true) {
             stroke.curve = ConnectorCurve::Rounded {
-                radius: route::CORNER,
+                radius: crate::formats::drawio::said(visual, "arcSize")
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(route::CORNER)
+                    .clamp(1., 64.),
             };
         }
         staged.push((edge, points, stroke));

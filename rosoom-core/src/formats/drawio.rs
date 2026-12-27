@@ -1435,29 +1435,6 @@ fn model(
                     let c = st.get("fillColor").and_then(|v| color(v));
                     s.recolor(apply_opacity(c.unwrap_or(sheet::FILL), "fillOpacity"))
                 }
-                if s.fill.is_some()
-                    && let Some(end) = st.get("gradientColor").and_then(|s| color(s))
-                {
-                    let start = match s.fill {
-                        Some(Fill::Solid(c)) => c,
-                        _ => [255; 4],
-                    };
-                    let end = apply_opacity(end, "fillOpacity");
-                    let origin = (b.x, b.y);
-                    let right = (b.x + b.w, b.y);
-                    let bottom = (b.x, b.y + b.h);
-                    let (from, to) = match st.get("gradientDirection").copied() {
-                        Some("north") => (bottom, origin),
-                        Some("west") => (right, origin),
-                        Some("east") => (origin, right),
-                        _ => (origin, bottom),
-                    };
-                    s.fill = Some(Fill::Linear {
-                        start: from,
-                        end: to,
-                        stops: vec![(0., start), (1., end)],
-                    })
-                }
                 crate::figures::tint(form, raw, i, &mut s);
                 if s.stroke.is_some() {
                     if stroke_w == 0.0 || st.get("strokeColor") == Some(&"none") {
@@ -1475,7 +1452,11 @@ fn model(
                 if let Some(border) = &mut s.stroke {
                     border.preserve_border = st.get("rounded") == Some(&"1");
                 }
-                p.items.push(Item::Shape(s))
+                crate::effects::paint(&mut s, raw, b);
+                p.items.extend(
+                    crate::effects::finish(s, raw, b)
+                        .flat_map(|layer| crate::effects::items(layer, raw)),
+                )
             }
         }
         if let Some(image) = &picture {
@@ -1713,6 +1694,9 @@ fn model(
             }
         }
         let mut stroke = edge_stroke(&st);
+        let visual = field(c, "style").unwrap_or_default();
+        stroke.sketch = crate::effects::sketch(visual);
+        stroke.shadow = said(visual, "shadow") == Some("1");
         let is_sleek = st.get("rosoomAutoCurve") == Some(&"1");
         let mut is_auto_curve = is_sleek && st.get("curved") == Some(&"1");
         stroke.sleek = is_sleek;
@@ -2144,10 +2128,7 @@ fn model(
         e.stroke.label_gap = gap;
         e.stroke.gaps = gaps;
         if e.stroke.width > 0.0 {
-            p.items.push(Item::Connector {
-                points: e.points,
-                stroke: e.stroke,
-            });
+            crate::effects::connector(&mut p.items, e.points, e.stroke);
         }
         p.items.extend(caption_items);
     }
@@ -2506,16 +2487,7 @@ fn editable_groups(
                     // Explicit waypoints now use the same rounded path in both views.
                     // Automatic orthogonal routing can still differ from draw.io.
                     && right_angled(&st))
-                || (field(c, "vertex") == Some("1")
-                    && st.get("dashed") == Some(&"1")
-                    && st.get("strokeColor") != Some(&"none")
-                    && st.get("strokeWidth") != Some(&"0"))
                 || st.get("html") == Some(&"1")
-                || st.keys().any(|k| matches!(*k, "gradientColor" | "shadow"))
-                || raw
-                    .split(';')
-                    .flat_map(sheet::named)
-                    .any(|(k, v)| matches!(*k, "gradientColor" | "shadow") && *v != "none")
                 || (!layer
                     && field(c, "vertex") != Some("1")
                     && field(c, "edge") != Some("1")

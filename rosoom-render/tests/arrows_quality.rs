@@ -1270,8 +1270,10 @@ fn clipped_parity() {
             .replace("old", ""),
     );
     let svg = write_svg(&DiagramSession::from_drawio(xml.as_bytes()).unwrap(), 0).unwrap();
-    assert!(svg.contains(r#"stroke-dasharray="3 3""#));
-    assert!(svg.len() < 4096);
+    assert!(!svg.contains("stroke-dasharray"));
+    // Each visible dash now has geometry in the safe SVG subset.
+    assert!(svg.len() < 512 * 1024);
+    rosoom_core::parse(svg.as_bytes()).unwrap();
 }
 
 #[test]
@@ -1363,8 +1365,8 @@ fn svg_amp_font() {
     assert!(svg.contains("A &amp; B"));
 }
 #[test]
-fn native_dash_svg() {
-    for (len, expected) in [(20000, true), (30000, false)] {
+fn svg_dashes_stay_within_the_safe_path_subset() {
+    for len in [20000, 30000] {
         let x = review_xml(
             &REVIEW_CELL
                 .replace("old", "")
@@ -1373,7 +1375,7 @@ fn native_dash_svg() {
         );
         let s = DiagramSession::from_drawio(x.as_bytes()).unwrap();
         let svg = rosoom_core::write::write_svg(&s, 0).unwrap();
-        assert_eq!(svg.contains("stroke-dasharray"), expected);
+        assert!(!svg.contains("stroke-dasharray"));
     }
 }
 #[test]

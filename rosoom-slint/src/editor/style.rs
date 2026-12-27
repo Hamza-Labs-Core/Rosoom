@@ -172,7 +172,7 @@ fn tell_skipped(ui: &EditorWindow, done: Worn) {
 impl Editor {
     /// The shape or the connector whose style is copied: the first one selected
     /// that has a style.
-    fn style_source(&self) -> Option<Cell> {
+    pub(super) fn style_source(&self) -> Option<Cell> {
         let page = self.active();
         let shapes = self.cursor.nodes.iter().map(|id| Cell::Shape(*id));
         let line = self.cursor.edge.map(Cell::Line);
@@ -192,6 +192,19 @@ impl Editor {
             [cell] => self.active().has_style_text(cell),
             _ => false,
         };
+        if s.can_edit_style
+            && let Some(cell) = self.style_source()
+        {
+            let value = |key: &str| self.active().effect(cell, key);
+            s.shaded = value("shadow") == Some("1");
+            s.glossy = value("glass") == Some("1");
+            s.drawn = value("sketch") == Some("1");
+            s.hatched = value("fillStyle") == Some("hachure");
+            s.gradient = value("gradientColor").is_some_and(|v| v != "none");
+            if !s.edge {
+                s.rounded = value("rounded") == Some("1");
+            }
+        }
         ui.set_style_copied(COPIED.with_borrow(|c| c.style.is_some()));
         ui.set_has_default_style(self.session.has_default_style());
         let brush = self.brush.as_ref();
