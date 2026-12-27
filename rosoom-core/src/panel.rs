@@ -37,6 +37,10 @@ fn aliases(key: &str) -> &'static str {
         "netWireless" => "wifi wi-fi لاسلكي",
         "netPrinter" | "netPhone" => "office مكتب",
         "netRack" | "netRackAr" => "rack units رف وحدات",
+        "c4Person" | "c4System" | "c4Container" | "c4Component" | "c4Boundary" | "c4Relation" => {
+            "software architecture معمارية البرمجيات"
+        }
+        "dfdEntity" | "dfdProcess" | "dfdStore" | "dfdFlow" => "dfd threat model نمذجة التهديدات",
         "star" => "mxgraph.basic.star",
         "rectangle" => "box square rounded",
         "ellipse" => "circle oval",
@@ -134,6 +138,9 @@ pub fn group_name(group: &str, rtl: bool) -> &str {
         return group;
     }
     match group {
+        "Data flow" => "تدفق البيانات",
+        "Threat model" => "نمذجة التهديدات",
+        "Integration patterns" => "أنماط التكامل",
         "General" => "عام",
         "Flowchart" => "مخططات التدفق",
         "Callouts" => "وسائل الشرح",
@@ -288,6 +295,81 @@ pub(crate) fn uml_style(key: &str) -> Option<String> {
     };
     Some(format!("shape={native}rosoomUml={key};whiteSpace=wrap;"))
 }
+/// Native draw.io outlines double as the shelf thumbnails. The two arrows
+/// become connectors when placed on the page.
+pub(crate) struct Architecture {
+    pub native: &'static str,
+    pub en: &'static str,
+    pub ar: &'static str,
+}
+impl Architecture {
+    pub fn style(&self, key: &str) -> String {
+        format!(
+            "shape={}rosoomArchitecture={key};whiteSpace=wrap;",
+            self.native
+        )
+    }
+}
+pub(crate) fn architecture(key: &str) -> Option<Architecture> {
+    let (native, en, ar) = match key {
+        "c4Person" => (
+            "actor;verticalLabelPosition=bottom;verticalAlign=top;",
+            "Places an order",
+            "يقدّم طلبًا",
+        ),
+        "c4System" => (
+            "rectangle;rounded=1;arcSize=12;",
+            "Manages customer orders",
+            "يدير طلبات العملاء",
+        ),
+        "c4Container" => (
+            "rectangle;rounded=1;arcSize=24;",
+            "Serves the web application",
+            "يشغّل تطبيق الويب",
+        ),
+        "c4Component" => (
+            "module;jettyWidth=20;jettyHeight=12;",
+            "Validates the order",
+            "يتحقق من الطلب",
+        ),
+        "c4Boundary" => (
+            "rectangle;dashed=1;verticalAlign=top;",
+            "Order processing",
+            "معالجة الطلبات",
+        ),
+        "c4Relation" => (
+            "singleArrow;",
+            "Requests orders over HTTPS",
+            "يطلب البيانات عبر HTTPS",
+        ),
+        "dfdEntity" => ("rectangle;", "Receives the receipt", "يتلقى الإيصال"),
+        "dfdProcess" => ("ellipse;", "Calculates the total", "يحسب المجموع"),
+        "dfdStore" => ("cylinder3;size=12;", "Stores orders", "يحفظ الطلبات"),
+        "dfdFlow" => (
+            "singleArrow;arrowWidth=0.55;arrowSize=0.3;",
+            "Order details",
+            "تفاصيل الطلب",
+        ),
+        "threatBoundary" => (
+            "rectangle;rounded=1;arcSize=8;dashed=1;dashPattern=3 3;verticalAlign=top;",
+            "Internal network",
+            "الشبكة الداخلية",
+        ),
+        "threatActor" => ("hexagon;", "Submits a forged request", "يرسل طلبًا مزورًا"),
+        "threatRisk" => ("note;size=16;", "Order tampering", "التلاعب بالطلب"),
+        "eipMessage" => ("note;size=18;", "Order created", "أُنشئ الطلب"),
+        "eipQueue" => (
+            "cylinder3;direction=south;size=12;",
+            "Buffers incoming messages",
+            "يحتفظ بالرسائل الواردة",
+        ),
+        "eipRouter" => ("rhombus;", "Selects a destination", "يختار الوجهة"),
+        "eipTranslator" => ("process;", "Converts XML to JSON", "يحوّل XML إلى JSON"),
+        _ => return None,
+    };
+    Some(Architecture { native, en, ar })
+}
+
 fn style(key: &str) -> String {
     if crate::network::builtin(key) {
         let extra = if crate::network::rack(key) {
@@ -298,6 +380,9 @@ fn style(key: &str) -> String {
         return format!(
             "shape={key};{extra}verticalLabelPosition=bottom;verticalAlign=top;whiteSpace=wrap;"
         );
+    }
+    if let Some(spec) = architecture(key) {
+        return spec.style(key);
     }
     if let Some(style) = uml_style(key) {
         return style;
@@ -422,6 +507,15 @@ pub fn size(key: &str) -> Option<(f32, f32)> {
             "netSwitch" | "netRouter" => (144., 40.),
             "netPhone" => (52., 84.),
             _ => (88., 64.),
+        });
+    }
+    if architecture(key).is_some() {
+        return Some(match key {
+            "c4Person" => (140., 100.),
+            "c4Boundary" | "threatBoundary" => (360., 240.),
+            "c4Relation" | "dfdFlow" => (230., 40.),
+            "eipRouter" => (240., 170.),
+            _ => (210., 120.),
         });
     }
     Some(match key {
@@ -716,7 +810,7 @@ mod tests {
         ));
         assert!(matches!(
             search("حاوية", None, &icons, &[]).as_slice(),
-            [Row::Cloud(_)]
+            [Row::Shape(entry), Row::Cloud(found)] if entry.key == "c4Container" && found.id == icon.id
         ));
         let sets = [AvailableSet {
             id: "storage",

@@ -82,6 +82,23 @@ impl Hand {
             .map(|(at, size)| (at.x + size.width / 2., at.y + size.height / 2.))
             .find(|(_, y)| (260. ..700.).contains(y))
     }
+    /// A filtered shelf can have just one row, above the band used by
+    /// the scrolling tests. Locate its button by name anywhere in the pane.
+    fn search_tile(&self, name: &str, key: &str) -> (f32, f32) {
+        let ui = &self.0;
+        self.open(Source::Shelf);
+        ui.set_shape_query(name.into());
+        ui.invoke_search_shapes(ui.get_shape_query());
+        self.wait();
+        let first = ui.get_shape_tiles().row_data(0).expect("no search result");
+        assert_eq!(first.key.as_str(), key);
+        assert_eq!(first.label.as_str(), name);
+        let button = ElementHandle::find_by_accessible_label(ui, name)
+            .find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+            .unwrap_or_else(|| panic!("missing shelf button for {name}"));
+        let (at, size) = (button.absolute_position(), button.size());
+        (at.x + size.width / 2., at.y + size.height / 2.)
+    }
     /// Open the pane, and give the place of something in it.
     fn open(&self, from: Source) -> (f32, f32) {
         let ui = &self.0;
@@ -669,4 +686,54 @@ fn a_new_list_under_the_pressed_tile_ends_the_drag() {
             assert_eq!(ui.get_nodes(), 1, "{from:?}, moved {moved}");
         }
     }
+}
+
+#[test]
+fn architecture_search_announces_and_inserts_from_the_keyboard() {
+    for rtl in [false, true] {
+        let hand = Hand::new(rtl);
+        let ui = &hand.0;
+        let name = if rtl { "نظام C4" } else { "C4 system" };
+        hand.search_tile(name, "c4System");
+        let search = if rtl {
+            "البحث في الأشكال"
+        } else {
+            "Search shapes"
+        };
+        let field = ElementHandle::find_by_accessible_label(ui, search)
+            .find(|e| e.size().width > 0.)
+            .expect("missing shape search field");
+        let (at, size) = (field.absolute_position(), field.size());
+        let center = (at.x + size.width / 2., at.y + size.height / 2.);
+        hand.press(center);
+        hand.release(center);
+        hand.key(Key::DownArrow);
+        assert_eq!(field.accessible_description().as_deref(), Some(name));
+        hand.key(Key::Return);
+        hand.wait();
+        assert_eq!(ui.get_error(), "");
+        let page = hand.page();
+        assert_eq!(page.nodes.len(), 1);
+        assert_eq!(page.nodes[0].rtl, Some(rtl));
+        assert!(
+            page.nodes[0]
+                .source_style
+                .contains("rosoomArchitecture=c4System")
+        );
+    }
+}
+
+#[test]
+fn dragging_a_relation_leaves_only_a_connector() {
+    let hand = Hand::new(false);
+    let ui = &hand.0;
+    let source = hand.search_tile("C4 relation", "c4Relation");
+    let view = ui.invoke_view_centre();
+    let to = hand.carry(source, (view.x, view.y));
+    hand.release(to);
+    assert_eq!(ui.get_error(), "");
+    let page = hand.page();
+    assert!(page.nodes.is_empty());
+    assert_eq!(page.edges.len(), 1);
+    assert!(page.edges[0].stroke.end_arrow);
 }
