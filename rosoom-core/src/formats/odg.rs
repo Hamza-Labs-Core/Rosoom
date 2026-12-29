@@ -20,6 +20,8 @@ const MAX_ODG_DEPTH: usize = 32;
 const MAX_STYLE_HOPS: usize = 16;
 const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 const MAX_UNSHOWN: usize = 512;
+/// A shape takes several elements here where draw.io has one cell.
+const MAX_ODF_NODES: u32 = 600_000;
 
 #[derive(Clone, Debug, Default)]
 struct OdgGradient {
@@ -106,7 +108,8 @@ struct ResolvedStyle {
 #[derive(Default)]
 struct OdgCatalog {
     gradients: HashMap<String, OdgGradient>,
-    dashes: HashMap<String, bool>,
+    /// Lengths in page pixels, or none where the file leaves them open.
+    dashes: HashMap<String, Vec<f32>>,
     markers: HashMap<String, &'static str>,
     layouts: HashMap<String, PageLayout>,
     masters: HashMap<String, MasterPage>,
@@ -152,10 +155,7 @@ impl OdgCatalog {
                 }
                 "stroke-dash" => {
                     if let Some(name) = field(n, "name") {
-                        let has_dots = field(n, "dots1").is_some()
-                            || field(n, "dots2").is_some()
-                            || field(n, "distance").is_some();
-                        self.dashes.insert(name.to_owned(), has_dots);
+                        self.dashes.insert(name.to_owned(), parse_dash(n));
                     }
                 }
                 "marker" => {
@@ -444,17 +444,79 @@ fn parse_odg_angle(v: &str) -> f32 {
     let v = v.trim();
     if let Some(d) = v.strip_suffix("deg") {
         d.trim().parse::<f32>().unwrap_or(0.)
-    } else if let Some(r) = v.strip_suffix("rad") {
-        r.trim().parse::<f32>().unwrap_or(0.).to_degrees()
     } else if let Some(g) = v.strip_suffix("grad") {
         g.trim().parse::<f32>().unwrap_or(0.) * 0.9
+    } else if let Some(r) = v.strip_suffix("rad") {
+        r.trim().parse::<f32>().unwrap_or(0.).to_degrees()
     } else {
         // ODF unitless gradient angle is in 1/10th of a degree.
         v.parse::<f32>().unwrap_or(0.) * 0.1
     }
 }
 
+/// The dots, dashes and gaps of a line, if the file gives their lengths.
+fn parse_dash(n: Node) -> Vec<f32> {
+    let length = |key: &str| {
+        field(n, key)
+            .filter(|v| !v.ends_with('%'))
+            .and_then(|v| num(v).ok())
+            .filter(|v| (0.05..=1000.).contains(v))
+    };
+    let count = |key: &str| {
+        let count = field(n, key).and_then(|v| v.parse::<usize>().ok());
+        count.unwrap_or(0).min(4)
+    };
+    let Some(gap) = length("distance") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (dots, long) in [("dots1", "dots1-length"), ("dots2", "dots2-length")] {
+        for _ in 0..count(dots) {
+            let Some(length) = length(long) else {
+                return Vec::new();
+            };
+            out.extend([length, gap]);
+        }
+    }
+    out
+}
+
+/// The arrowheads that Rosoom writes, by the names draw.io has for them.
+const OWN_MARKERS: [&str; 25] = [
+    "open",
+    "openThin",
+    "diamond",
+    "diamondThin",
+    "oval",
+    "circle",
+    "classic",
+    "classicThin",
+    "block",
+    "blockThin",
+    "async",
+    "openAsync",
+    "doubleBlock",
+    "ERone",
+    "ERmandOne",
+    "ERmany",
+    "ERoneToMany",
+    "ERzeroToOne",
+    "ERzeroToMany",
+    "cross",
+    "dash",
+    "circlePlus",
+    "halfCircle",
+    "box",
+    "baseDash",
+];
+
 fn classify_marker(name: &str) -> &'static str {
+    if let Some(own) = name.strip_prefix("Rosoom-") {
+        let own = own.strip_suffix("-hollow").unwrap_or(own);
+        if let Some(known) = OWN_MARKERS.iter().find(|k| **k == own) {
+            return known;
+        }
+    }
     let lower = name.to_ascii_lowercase();
     if lower.contains("diamond") {
         "diamond"
@@ -865,6 +927,8 @@ struct PageBuilder<'a, 'p> {
     cells_xml: String,
     next_cell: usize,
     pictures: usize,
+    /// Shapes that hold the others of their group, and are drawn already.
+    holders: Vec<Node<'a, 'a>>,
 }
 
 impl<'a, 'p> PageBuilder<'a, 'p> {
@@ -956,6 +1020,11 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                 self.note_unshown(Part::Rest, "");
                 break;
             }
+            // The holder of a group is drawn already, and so is a caption.
+            let captioned = n.prev_sibling_element().and_then(|p| field(p, "id"));
+            if self.holders.contains(&n) || captioned.is_some_and(|p| caption_owner(n) == Some(p)) {
+                continue;
+            }
             let name = field(n, "name")
                 .or_else(|| field(n, "id"))
                 .unwrap_or_default();
@@ -996,10 +1065,45 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                         .and_then(|l| self.layer_ids.get(l).cloned())
                         .or_else(|| inherited_layer.map(str::to_owned))
                         .unwrap_or_else(|| self.default_layer_id.clone());
+                    if let Some((outer, holder)) = group_holder(n) {
+                        let actual_parent = if parent_cell.starts_with('g') {
+                            parent_cell.to_owned()
+                        } else {
+                            layer_cell.clone()
+                        };
+                        let link = (outer != holder)
+                            .then(|| field(outer, "href"))
+                            .flatten()
+                            .and_then(|h| self.resolve_link(h, name));
+                        let link = link.as_deref().or(active_link);
+                        let own = parse_element_transform(holder, tf).unwrap_or(tf);
+                        if let Some((id, b)) =
+                            self.emit_vertex(holder, &actual_parent, parent_offset, own, link, "g")?
+                        {
+                            self.holders.push(outer);
+                            let done = self.visit_children(
+                                n,
+                                &id,
+                                (b.x, b.y),
+                                Some(&layer_cell),
+                                tf,
+                                active_link,
+                                depth + 1,
+                            );
+                            self.holders.pop();
+                            done?;
+                            continue;
+                        }
+                    }
                     if let Some(gbox) = group_bounds(n, tf)
                         && crate::edit::validate_box(gbox).is_ok()
                     {
                         let gid = self.alloc_id("g");
+                        if let Some(id) = field(n, "id") {
+                            let glue = collect_custom_glue_points(n, gbox);
+                            self.shape_map
+                                .insert(id.to_owned(), (gid.clone(), gbox, glue));
+                        }
                         let rel_x = gbox.x - parent_offset.0;
                         let rel_y = gbox.y - parent_offset.1;
                         let actual_parent = if parent_cell.starts_with('g') {
@@ -1070,7 +1174,7 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                     } else {
                         layer_cell
                     };
-                    self.emit_vertex(n, &actual_parent, parent_offset, tf, active_link)?;
+                    self.emit_vertex(n, &actual_parent, parent_offset, tf, active_link, "n")?;
                 }
                 "page-thumbnail" | "layer-set" | "notes" => {}
                 _ => {}
@@ -1079,6 +1183,7 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
         Ok(())
     }
 
+    /// The cell of a shape and its box, or nothing if it cannot be shown.
     fn emit_vertex(
         &mut self,
         n: Node<'a, 'a>,
@@ -1086,25 +1191,34 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
         parent_offset: (f32, f32),
         tf: LocalTransform,
         active_link: Option<&str>,
-    ) -> Result<()> {
+        prefix: &str,
+    ) -> Result<Option<(String, Box2)>> {
         let name = field(n, "name")
             .or_else(|| field(n, "id"))
             .unwrap_or_default();
         if field(n, "placeholder") == Some("true") {
-            return Ok(());
+            return Ok(None);
         }
         let Some(local_box) = element_local_box(n) else {
             self.note_unshown(Part::Shape, name);
-            return Ok(());
+            return Ok(None);
         };
         let (page_box, mut rot_deg) = place_box(local_box, tf);
         if crate::edit::validate_box(page_box).is_err() {
             self.note_unshown(Part::Shape, name);
-            return Ok(());
+            return Ok(None);
         }
 
         let resolved = self.shape_style(n);
-        let extracted = extract_text(n, &resolved, self.catalog);
+        let mut extracted = extract_text(n, &resolved, self.catalog);
+        let mut below = false;
+        if let Some(caption) = n.next_sibling_element()
+            && caption_owner(caption).is_some_and(|id| field(n, "id") == Some(id))
+        {
+            let look = self.shape_style(caption);
+            extracted = extract_text(caption, &look, self.catalog);
+            below = look.v_align.as_deref() == Some("top");
+        }
         let mut style = String::new();
         let mut is_textbox = false;
         let mut is_image = false;
@@ -1135,7 +1249,9 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                     .is_some_and(|g| matches!(field(g, "mirror-horizontal"), Some("true" | "1")));
                 let mirror_v =
                     geom.is_some_and(|g| matches!(field(g, "mirror-vertical"), Some("true" | "1")));
-                if let Some((mapped_style, extra_rot)) = map_custom_shape_type(kind) {
+                if let Some(own) = own_shape_style(kind) {
+                    style.push_str(&own);
+                } else if let Some((mapped_style, extra_rot)) = map_custom_shape_type(kind) {
                     style.push_str(mapped_style);
                     rot_deg = (rot_deg + extra_rot).rem_euclid(360.);
                 } else {
@@ -1242,8 +1358,11 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
         }
         style.push_str("whiteSpace=wrap;html=0;");
         self.write_text_style(&extracted.style, &extracted.text, true, &mut style)?;
+        if below {
+            style.push_str("verticalLabelPosition=bottom;verticalAlign=top;");
+        }
 
-        let cell_id = self.alloc_id("n");
+        let cell_id = self.alloc_id(prefix);
         if let Some(odg_id) = field(n, "id") {
             let custom_glues = collect_custom_glue_points(n, local_box);
             self.shape_map
@@ -1280,7 +1399,7 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
             self.cells_xml.len() <= crate::MAX_DOCUMENT_BYTES,
             "ODG expansion budget"
         );
-        Ok(())
+        Ok(Some((cell_id, page_box)))
     }
 
     fn encode_frame_image(&mut self, img_node: Node, shape_name: &str) -> Result<Option<String>> {
@@ -1412,12 +1531,24 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                 {
                     write!(out, "strokeOpacity={};", op.round() as u32)?;
                 }
+                if st.stroke_mode.as_deref() == Some("dash") {
+                    out.push_str(&self.dash_style(st));
+                }
             }
         }
         if st.shadow {
             out.push_str("shadow=1;");
         }
         Ok(())
+    }
+
+    /// The dashes of a line, as long as the file says.
+    fn dash_style(&self, st: &ResolvedStyle) -> String {
+        let name = st.stroke_dash.as_deref().unwrap_or_default();
+        match self.catalog.dashes.get(name) {
+            Some(dash) if !dash.is_empty() => super::drawio::dash_style(dash),
+            _ => "dashed=1;".to_owned(),
+        }
     }
 
     fn write_text_style(
@@ -1611,7 +1742,7 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                     .as_deref()
                     .is_some_and(|d| !d.is_empty() || self.catalog.dashes.contains_key(d))
             {
-                style.push_str("dashed=1;");
+                style.push_str(&self.dash_style(&resolved));
             }
         }
 
@@ -1635,13 +1766,17 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
             end_arrow = "block";
         }
         write!(style, "startArrow={start_arrow};endArrow={end_arrow};")?;
+        let hollow = |marker: &Option<String>| {
+            let own = marker.as_deref().and_then(|m| m.strip_prefix("Rosoom-"));
+            own.is_some_and(|m| m.ends_with("-hollow"))
+        };
         if start_arrow != "none" {
-            let fill_flag = u8::from(start_arrow != "open");
-            write!(style, "startFill={fill_flag};")?;
+            let filled = start_arrow != "open" && !hollow(&resolved.marker_start);
+            write!(style, "startFill={};", u8::from(filled))?;
         }
         if end_arrow != "none" {
-            let fill_flag = u8::from(end_arrow != "open");
-            write!(style, "endFill={fill_flag};")?;
+            let filled = end_arrow != "open" && !hollow(&resolved.marker_end);
+            write!(style, "endFill={};", u8::from(filled))?;
         }
         if resolved.shadow {
             style.push_str("shadow=1;");
@@ -1688,17 +1823,61 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
     }
 }
 
+/// Where a gradient runs to. At 0 it starts at the top, and it turns against
+/// the clock from there.
 fn gradient_direction(angle_deg: f32) -> &'static str {
     let a = angle_deg.rem_euclid(360.);
     if !(45. ..315.).contains(&a) {
-        "north"
-    } else if (45. ..135.).contains(&a) {
-        "west"
-    } else if (135. ..225.).contains(&a) {
         "south"
-    } else {
+    } else if (45. ..135.).contains(&a) {
         "east"
+    } else if (135. ..225.).contains(&a) {
+        "north"
+    } else {
+        "west"
     }
+}
+
+/// The picture that these words belong to, in a file from Rosoom.
+fn caption_owner<'a>(n: Node<'a, '_>) -> Option<&'a str> {
+    (tag(n) == "frame")
+        .then(|| n.attribute((crate::write::OWN, "caption-for")))
+        .flatten()
+}
+
+/// The shape of a group that holds the others, in a file from Rosoom, and what
+/// it is in: itself or a link around it.
+fn group_holder<'a>(g: Node<'a, 'a>) -> Option<(Node<'a, 'a>, Node<'a, 'a>)> {
+    let id = g.attribute((crate::write::OWN, "container"))?;
+    let outer = g.first_element_child()?;
+    let holder = if tag(outer) == "a" {
+        outer.first_element_child()?
+    } else {
+        outer
+    };
+    let drawn = matches!(tag(holder), "rect" | "ellipse" | "custom-shape" | "frame");
+    (drawn && field(holder, "id") == Some(id)).then_some((outer, holder))
+}
+
+/// The style of a shape that OpenDocument has no name for.
+fn own_shape_style(kind: &str) -> Option<String> {
+    let key = kind.strip_prefix("rosoom-")?;
+    let safe = !key.is_empty()
+        && key.len() <= 80
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    if !safe {
+        return None;
+    }
+    Some(match key {
+        "swimlane" | "triangle" | "rhombus" | "ellipse" => format!("{key};"),
+        // These follow from the cells in them, which are not known here.
+        "table" | "tableRow" | "partialRectangle" | "group" | "text" | "image" | "label" => {
+            "rounded=0;".to_owned()
+        }
+        _ => format!("shape={key};"),
+    })
 }
 
 fn element_local_box(n: Node) -> Option<Box2> {
@@ -1945,7 +2124,9 @@ fn parse_connector_waypoints(n: Node, tf: Transform) -> Vec<(f32, f32)> {
         return vec![];
     };
     let vb_opt = parse_viewbox(n);
-    let box_opt = element_local_box(n).or_else(|| {
+    let sized = field(n, "width").is_some() && field(n, "height").is_some();
+    let own_box = if sized { element_local_box(n) } else { None };
+    let box_opt = own_box.or_else(|| {
         let (x1, y1, x2, y2) = (
             val(n, "x1", 0.).ok()?,
             val(n, "y1", 0.).ok()?,
@@ -1981,18 +2162,33 @@ fn parse_connector_waypoints(n: Node, tf: Transform) -> Vec<(f32, f32)> {
         tokens.push(cur);
     }
 
+    // LibreOffice writes the path in hundredths of a millimetre from the corner
+    // of the page. The view box says only how large it is.
+    const HUNDREDTH: f32 = 96. / 2540.;
+    let first = |i: usize| tokens.get(i).and_then(|s| num(s).ok());
+    let absolute = !sized
+        && tokens.first().is_some_and(|t| t.eq_ignore_ascii_case("m"))
+        && first(1).zip(first(2)).is_some_and(|(x, y)| {
+            let start = (val(n, "x1", 0.), val(n, "y1", 0.));
+            matches!(start, (Ok(a), Ok(b))
+                if (x * HUNDREDTH - a).abs() < 2. && (y * HUNDREDTH - b).abs() < 2.)
+        });
+
     let map_raw = |(rx, ry): (f32, f32)| -> (f32, f32) {
+        if absolute {
+            return map_point(tf, (rx * HUNDREDTH, ry * HUNDREDTH));
+        }
         let local = if let (Some(b), Some((vx, vy, vw, vh))) = (box_opt, vb_opt) {
             let x = if b.w > 0.01 {
                 b.x + (rx - vx) / vw * b.w
             } else {
                 // 1/100th mm fallback in ODF viewBox
-                b.x + (rx - vx) * (96. / 2540.)
+                b.x + (rx - vx) * HUNDREDTH
             };
             let y = if b.h > 0.01 {
                 b.y + (ry - vy) / vh * b.h
             } else {
-                b.y + (ry - vy) * (96. / 2540.)
+                b.y + (ry - vy) * HUNDREDTH
             };
             (x, y)
         } else {
@@ -2125,6 +2321,33 @@ fn has_odf_macros_in_xml(root: Node) -> bool {
         .any(|n| tag(n) == "scripts" && n.children().any(|c| c.is_element()))
 }
 
+/// Rosoom's own copy of the diagram in a package, if no other program has
+/// changed the drawing since.
+pub(crate) fn own_copy(pkg: &Package) -> Option<String> {
+    use crate::write::{CHECK, COPY, check};
+    if !pkg.names().any(|n| n == COPY) {
+        return None;
+    }
+    let expected = pkg.read(CHECK, 64).ok()?;
+    let read = |name| pkg.read(name, crate::MAX_DOCUMENT_BYTES).ok();
+    let (content, styles) = (read("content.xml")?, read("styles.xml")?);
+    if check(&[&content, &styles]).as_bytes() != expected {
+        return None;
+    }
+    String::from_utf8(read(COPY)?).ok()
+}
+
+/// The same in a flat file.
+fn own_flat_copy<'a>(text: &str, root: Node<'a, '_>) -> Option<&'a str> {
+    use crate::write::{OWN, check};
+    let own = root
+        .last_element_child()
+        .filter(|n| n.has_tag_name((OWN, "diagram")))?;
+    let range = own.range();
+    let around = [text[..range.start].as_bytes(), text[range.end..].as_bytes()];
+    (own.attribute((OWN, "check"))? == check(&around)).then(|| own.text())?
+}
+
 impl DiagramSession {
     /// Import an OpenDocument Drawing (`.odg` ZIP archive or flat ODF drawing
     /// XML) into a full editable [`DiagramSession`], returning the session and
@@ -2145,6 +2368,10 @@ impl DiagramSession {
                     part: Part::Macros,
                     name: String::new(),
                 });
+            } else if let Some(copy) = own_copy(&pkg)
+                && let Ok(session) = Self::from_drawio(copy.as_bytes())
+            {
+                return Ok((session, unshown));
             }
             if let Ok(styles_bytes) = pkg.read("styles.xml", 4 * XML_LIMIT)
                 && let Ok(styles_str) = String::from_utf8(styles_bytes)
@@ -2156,7 +2383,7 @@ impl DiagramSession {
                 .read("content.xml", USUAL.xml)
                 .map_err(|why| anyhow::anyhow!("content.xml: {why:?}"))?;
             let content_str = String::from_utf8(content_bytes)?;
-            let content_doc = parse_xml(&content_str, USUAL.nodes)?;
+            let content_doc = parse_xml(&content_str, MAX_ODF_NODES)?;
             let root = content_doc.root_element();
             if has_odf_macros_in_xml(root) && !unshown.iter().any(|u| u.part == Part::Macros) {
                 unshown.push(Unshown {
@@ -2171,11 +2398,17 @@ impl DiagramSession {
             return Ok((session, unshown));
         }
 
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
         let content_str = std::str::from_utf8(bytes)?;
-        let content_doc = parse_xml(content_str, USUAL.nodes)?;
+        let content_doc = parse_xml(content_str, MAX_ODF_NODES)?;
         let root = content_doc.root_element();
         ensure!(
             matches!(tag(root), "document" | "document-content"),
+            "not an OpenDocument drawing"
+        );
+        // A flat text or table is the same kind of file.
+        ensure!(
+            tag(root) == "document-content" || find_drawing(root),
             "not an OpenDocument drawing"
         );
         if has_odf_macros_in_xml(root) {
@@ -2184,12 +2417,28 @@ impl DiagramSession {
                 part: Part::Macros,
                 name: String::new(),
             });
+        } else if let Some(copy) = own_flat_copy(content_str, root)
+            && let Ok(session) = Self::from_drawio(copy.as_bytes())
+        {
+            return Ok((session, unshown));
         }
         catalog.ingest(root);
         let mxfile = convert_odg_pages(root, None, &catalog, &mut unshown)?;
         let session = Self::from_drawio(mxfile.as_bytes())?;
         Ok((session, unshown))
     }
+}
+
+/// Does this look like a flat OpenDocument file, by its first tag?
+pub(crate) fn is_flat(text: &str) -> bool {
+    let head = &text[..text.floor_char_boundary(4096)];
+    head.contains("<office:document ")
+}
+
+/// Does this document hold a drawing, and not a text or a table?
+fn find_drawing(root: Node) -> bool {
+    let body = root.children().filter(|n| tag(*n) == "body");
+    body.flat_map(|b| b.children()).any(|n| tag(n) == "drawing")
 }
 
 fn convert_odg_pages<'p>(
@@ -2207,6 +2456,15 @@ fn convert_odg_pages<'p>(
                     .any(|a| matches!(tag(a), "master-styles" | "notes" | "handout-master"))
         })
         .collect();
+    if all_pages.is_empty() && tag(root) == "document" {
+        // Nobody has drawn in it yet.
+        return Ok(concat!(
+            r#"<mxfile><diagram id="odg-0" name="Page 1"><mxGraphModel pageWidth="794" "#,
+            r#"pageHeight="1123"><root><mxCell id="0"/><mxCell id="1" parent="0"/></root>"#,
+            r#"</mxGraphModel></diagram></mxfile>"#
+        )
+        .to_owned());
+    }
     ensure!(!all_pages.is_empty(), "ODG document has no drawing pages");
 
     let mut page_destinations = HashMap::new();
@@ -2362,6 +2620,7 @@ fn convert_odg_pages<'p>(
             cells_xml: String::new(),
             next_cell: 0,
             pictures: 0,
+            holders: Vec::new(),
         };
         builder.visit_children(
             pnode,

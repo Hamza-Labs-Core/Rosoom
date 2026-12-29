@@ -1842,6 +1842,53 @@ impl DiagramSession {
         self.commit_layout(page, layout, selection, options, inside)
     }
 
+    /// Place the shapes of a page that came without places: containers around
+    /// what is in them, and the connections one way.
+    pub(crate) fn flow_layout(
+        &mut self,
+        page: usize,
+        direction: crate::layout::Direction,
+    ) -> Result<()> {
+        const ROOM: f32 = 24.;
+        let grow = |p: &mut DiagramPage| -> Result<()> {
+            let order: Vec<u64> = p.parent_first()?.iter().rev().map(|n| n.id).collect();
+            let at: HashMap<u64, usize> =
+                p.nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+            for id in order {
+                let node = &p.nodes[at[&id]];
+                let Some(&parent) = node.group_id.as_ref().and_then(|id| at.get(id)) else {
+                    continue;
+                };
+                let b = node.bounds;
+                let frame = &mut p.nodes[parent].bounds;
+                frame.w = frame.w.max(b.x + b.w + ROOM - frame.x);
+                frame.h = frame.h.max(b.y + b.h + ROOM - frame.y);
+            }
+            Ok(())
+        };
+        grow(&mut self.pages[page])?;
+        let options = crate::layout::LayoutOptions {
+            direction,
+            spacing: 64.,
+            arrange_contents: true,
+            ..Default::default()
+        };
+        self.layout_with_options(page, crate::layout::Layout::Layered, &[], None, options)?;
+        let p = &mut self.pages[page];
+        grow(p)?;
+        let far = |at: fn(Box2) -> f32, least: f32| {
+            let ends = p.nodes.iter().map(|n| at(n.bounds) + 48.);
+            ends.fold(least, f32::max)
+        };
+        let (width, height) = (far(|b| b.x + b.w, 400.), far(|b| b.y + b.h, 300.));
+        validate_size(width, height)?;
+        (p.width, p.height) = (width, height);
+        // The lines go to the borders as they are now.
+        let ids: Vec<u64> = p.nodes.iter().map(|n| n.id).collect();
+        p.settle(&ids);
+        Ok(())
+    }
+
     fn commit_layout(
         &mut self,
         page: usize,
@@ -1891,13 +1938,19 @@ impl DiagramSession {
                 let Some(ids) = children.get(&parent.id) else {
                     continue;
                 };
-                if ids.len() < 2 {
-                    continue;
-                }
-                let positions = crate::layout::arrange(&updated, layout, ids, options, &mut flow);
-                flow.clear();
-                for (node, b) in updated.nodes.iter_mut().zip(positions) {
-                    node.bounds = b;
+                if let [id] = ids[..] {
+                    // Alone it stays, but it may have grown.
+                    let i = indices[&id];
+                    if updated.nodes[i].bounds == p.nodes[i].bounds {
+                        continue;
+                    }
+                } else {
+                    let positions =
+                        crate::layout::arrange(&updated, layout, ids, options, &mut flow);
+                    flow.clear();
+                    for (node, b) in updated.nodes.iter_mut().zip(positions) {
+                        node.bounds = b;
+                    }
                 }
                 // Grow to contain the new rows without moving the frame origin.
                 let index = indices[&parent.id];
