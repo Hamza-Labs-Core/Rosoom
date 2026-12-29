@@ -132,6 +132,34 @@ impl TextBox {
         (first - drawn.up, last + drawn.down)
     }
 
+    /// A box that its letters surely do not leave, and for one line in the
+    /// middle also one that they surely fill. Nothing is measured for them.
+    pub(crate) fn letters_about(&self) -> (Box2, Option<Box2>) {
+        let seen = self.clip_box();
+        let room = self.content_box();
+        let centred = self.anchor == Anchor::Middle
+            && self.paragraphs.is_empty()
+            && self.align == Align::Center
+            && !self.text.contains('\n')
+            && !self.has_math();
+        let sizes = || self.runs.iter().filter_map(|run| run.size);
+        let largest = sizes().fold(self.size, f32::max);
+        let wide = self.text.chars().count() as f32 * largest * 1.1;
+        if !centred || wide > room.w {
+            return (seen, None);
+        }
+        let (x, y) = room.center();
+        let around = |w: f32, h: f32| Box2::new(x - w / 2., y - h / 2., w, h);
+        // A line around the letters is outside of them.
+        let most = around(
+            (wide + largest * 0.2).min(seen.w),
+            (largest * 1.8).min(seen.h),
+        );
+        let least = sizes().fold(self.size, f32::min);
+        let filled = crate::arrow::estimate_label_size(&self.text, least).0 * 0.75;
+        (most, Some(around(filled, (least * 1.3).min(seen.h))))
+    }
+
     /// The middle of its letters, which can be far from the middle of its box,
     /// and the box around them. What is cut off at the box does not count.
     pub(crate) fn letters_place(&self) -> ((f32, f32), Box2) {

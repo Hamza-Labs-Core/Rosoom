@@ -522,7 +522,7 @@ impl Outline {
         }
         match self.rule {
             FillRule::EvenOdd => around % 2 != 0,
-            FillRule::NonZero => around != 0,
+            FillRule::Winding => around != 0,
         }
     }
 }
@@ -2870,7 +2870,7 @@ mod tests {
             rule: if even_odd {
                 FillRule::EvenOdd
             } else {
-                FillRule::NonZero
+                FillRule::Winding
             },
             path: path.finish().unwrap(),
             fill: Some(fill),

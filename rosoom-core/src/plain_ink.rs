@@ -355,6 +355,10 @@ struct Under<'a> {
     covers: Vec<Cover<'a>>,
     near: HashMap<(i64, i64), Vec<usize>, crate::edit::ById>,
     wide: Vec<usize>,
+    /// How well the inks of the page can be read on its colours, so far.
+    known: Vec<([Color; 2], f64)>,
+    /// Only room to work in.
+    met: Vec<usize>,
 }
 
 fn square(x: f32, y: f32) -> (i64, i64) {
@@ -369,6 +373,8 @@ impl<'a> Under<'a> {
             covers: Vec::new(),
             near: HashMap::default(),
             wide: Vec::new(),
+            known: Vec::new(),
+            met: Vec::new(),
         }
     }
 
@@ -400,10 +406,8 @@ impl<'a> Under<'a> {
         let near = self.near.get(&square(at.x, at.y));
         let mut near = near.map_or(&[][..], Vec::as_slice);
         let mut wide = self.wide.as_slice();
-        let mut seen = Vec::new();
-        let (mut known, mut varied) = (true, false);
-        // From the top one down.
-        while let Some(&index) = near.last().max(wide.last()) {
+        let all = std::iter::from_fn(|| {
+            let index = *near.last().max(wide.last())?;
             let list = if near.last() == Some(&index) {
                 &mut near
             } else {
@@ -411,6 +415,16 @@ impl<'a> Under<'a> {
             };
             let all = *list;
             *list = &all[..all.len() - 1];
+            Some(index)
+        });
+        self.ground(all, at)
+    }
+
+    /// What is seen at a place of these, from the top one down.
+    fn ground(&self, all: impl Iterator<Item = usize>, at: Point) -> Ground {
+        let mut seen = Vec::new();
+        let (mut known, mut varied) = (true, false);
+        for index in all {
             let cover = &self.covers[index];
             let before = seen.len();
             let part = cover.at(at, &mut seen);
@@ -418,6 +432,13 @@ impl<'a> Under<'a> {
             varied |= !hole && matches!(cover.paint, Paint::Mixed(..) | Paint::Drawing(_));
             match part {
                 Part::Hole => {}
+                Part::Color(color) if color[3] == 255 && seen.is_empty() => {
+                    return Ground {
+                        color,
+                        known,
+                        varied,
+                    };
+                }
                 Part::Color(color) => {
                     seen.push(color);
                     if color[3] == 255 {
@@ -438,94 +459,134 @@ impl<'a> Under<'a> {
         }
     }
 
-    /// The colour under this whole box, if it surely has only one. Most labels
-    /// lie in the middle of a shape or on the page, and this is much quicker
-    /// than looking where their letters are.
-    fn even(&self, b: Box2, at: Transform) -> Option<Color> {
-        let area = Rect::from_xywh(b.x, b.y, b.w, b.h)?.transform(at)?;
+    /// Find what lies under this box, from the lowest up. False when the box is
+    /// so large that looking at each place in it is quicker.
+    fn meet(&self, area: Rect, met: &mut Vec<usize>) -> bool {
+        met.clear();
         let (left, top) = square(area.left(), area.top());
         let (right, bottom) = square(area.right(), area.bottom());
         if right - left > 2 || bottom - top > 2 {
-            return None;
+            return false;
         }
-        let meets = |index: &&usize| {
-            let seen = self.covers[**index].seen;
+        let meets = |index: &usize| {
+            let seen = self.covers[*index].seen;
             seen.left() < area.right()
                 && seen.right() > area.left()
                 && seen.top() < area.bottom()
                 && seen.bottom() > area.top()
         };
-        let mut highest = self.wide.iter().rev().find(meets);
+        met.extend(self.wide.iter().copied().filter(meets));
         for x in left..=right {
             for y in top..=bottom {
                 if let Some(near) = self.near.get(&(x, y)) {
-                    highest = highest.max(near.iter().rev().find(meets));
+                    met.extend(near.iter().copied().filter(meets));
                 }
             }
         }
-        let Some(&index) = highest else {
+        if met.len() > 1 {
+            met.sort_unstable();
+            met.dedup();
+        }
+        true
+    }
+
+    /// The colour under this whole box, if it surely has only one.
+    fn even(&self, area: Rect, met: &[usize]) -> Option<Color> {
+        let Some(&index) = met.last() else {
             return Some(self.paper);
         };
         let cover = &self.covers[index];
         let Paint::Tone(shape, color) = cover.paint else {
             return None;
         };
-        if faded(color, cover.opacity)[3] < 255 {
+        if color[3] < 255 || cover.opacity < 1. {
             return None;
         }
-        let (x, y) = (
+        let area = area.transform(cover.back)?;
+        let middle = Point::from_xy(
             (area.left() + area.right()) / 2.,
             (area.top() + area.bottom()) / 2.,
         );
-        [
-            (x, y),
-            (area.left(), area.top()),
-            (area.right(), area.top()),
-            (area.left(), area.bottom()),
-            (area.right(), area.bottom()),
-        ]
-        .into_iter()
-        .all(|(x, y)| {
-            let mut place = Point::from_xy(x, y);
-            cover.back.map_point(&mut place);
-            inside(&shape.path, shape.rule, place)
-        })
-        .then_some(color)
+        (!crosses(&shape.path, area) && inside(&shape.path, shape.rule, middle)).then_some(color)
     }
 
-    /// How these letters are shown.
-    fn look(&self, text: &TextBox, at: Transform) -> PlainInk {
-        if let Some(color) = self.even(text.content_box(), at) {
-            return PlainInk {
-                color: ink_on(text.color, color),
-                halo: None,
-            };
+    /// How these letters are shown. This is asked for each label and frame, so
+    /// they are only measured where a rough idea of their place does not do.
+    fn look(&mut self, text: &TextBox, at: Transform) -> PlainInk {
+        let mut met = std::mem::take(&mut self.met);
+        let look = self.quick_look(text, at, &mut met);
+        self.met = met;
+        look.unwrap_or_else(|| self.close_look(text, at))
+    }
+
+    fn quick_look(
+        &mut self,
+        text: &TextBox,
+        at: Transform,
+        met: &mut Vec<usize>,
+    ) -> Option<PlainInk> {
+        let (most, least) = text.letters_about();
+        let area = Rect::from_xywh(most.x, most.y, most.w, most.h)?.transform(at)?;
+        if !self.meet(area, met) {
+            return None;
         }
-        let seen = |x: f32, y: f32| {
+        if let Some(color) = self.even(area, met) {
+            return Some(PlainInk {
+                color: self.ink_on(text.color, color),
+                halo: None,
+            });
+        }
+        // Where some letters surely are, there may be something else already.
+        let least = least?;
+        let seen = |under: &Self, across: f32, down: f32| {
+            let mut place = Point::from_xy(least.x + least.w * across, least.y + least.h * down);
+            at.map_point(&mut place);
+            under.ground(met.iter().rev().copied(), place)
+        };
+        let middle = seen(self, 0.5, 0.5);
+        let color = self.ink_on(text.color, middle.color);
+        let halo = Some(PlainInk {
+            color,
+            halo: Some(around(color)),
+        });
+        if !self.reads(color, &middle) {
+            return halo;
+        }
+        for down in [0.25, 0.75] {
+            for across in [0.06, 0.94] {
+                let ground = seen(self, across, down);
+                if !self.reads(color, &ground) {
+                    return halo;
+                }
+            }
+        }
+        None
+    }
+
+    fn close_look(&mut self, text: &TextBox, at: Transform) -> PlainInk {
+        let ((x, y), area) = text.letters_place();
+        let seen = |under: &Self, x: f32, y: f32| {
             let mut place = Point::from_xy(x, y);
             at.map_point(&mut place);
-            self.at(place)
+            under.at(place)
         };
-        let ((x, y), area) = text.letters_place();
-        let middle = seen(x, y);
-        let color = ink_on(text.color, middle.color);
-        let ink = [color[0], color[1], color[2], 255];
-        let read = |ground: &Ground| ground.known && contrast(ink, ground.color) >= HALO_RATIO;
+        let middle = seen(self, x, y);
+        let color = self.ink_on(text.color, middle.color);
         // Whether they can be read at each of these parts of their box, and
         // whether other parts can be another colour.
-        let look = |across: &[f32], down: &[f32]| {
+        let mut look = |across: &[f32], down: &[f32]| {
             let mut varied = false;
             let clear = down.iter().all(|y| {
                 across.iter().all(|x| {
-                    let ground = seen(area.x + area.w * x, area.y + area.h * y);
+                    let ground = seen(self, area.x + area.w * x, area.y + area.h * y);
                     varied |= ground.varied;
-                    read(&ground)
+                    self.reads(color, &ground)
                 })
             });
             (clear, varied)
         };
-        let mut clear = read(&middle);
-        if clear && area.w > 0. && area.h > 0. && !text.text.trim().is_empty() {
+        let mut clear = true;
+        if area.w > 0. && area.h > 0. && !text.text.trim().is_empty() {
             // Most labels lie on one colour. A picture is looked at more closely.
             let varied;
             (clear, varied) = look(&[0.06, 0.5, 0.94], &[0.25, 0.75]);
@@ -534,11 +595,69 @@ impl<'a> Under<'a> {
                 (clear, _) = look(&across, &[0.2, 0.5, 0.8]);
             }
         }
+        clear &= self.reads(color, &middle);
         PlainInk {
             color,
             halo: (!clear).then(|| around(color)),
         }
     }
+
+    /// A page has few colours, and working this out takes long.
+    fn contrast(&mut self, ink: Color, paper: Color) -> f64 {
+        let known = self.known.iter().find(|(pair, _)| *pair == [ink, paper]);
+        if let Some((_, contrast)) = known {
+            return *contrast;
+        }
+        let found = contrast(ink, paper);
+        if self.known.len() >= 16 {
+            self.known.clear();
+        }
+        self.known.push(([ink, paper], found));
+        found
+    }
+
+    /// [`ink_on`], without working it out again.
+    fn ink_on(&mut self, ink: Color, under: Color) -> Color {
+        if under[1] < 140 && self.contrast(BLACK, under) < TEXT_RATIO {
+            [255, 255, 255, ink[3]]
+        } else {
+            ink
+        }
+    }
+
+    /// Whether letters in this colour do without a line around them there.
+    fn reads(&mut self, [r, g, b, _]: Color, ground: &Ground) -> bool {
+        ground.known && self.contrast([r, g, b, 255], ground.color) >= HALO_RATIO
+    }
+}
+
+/// Whether the outline of a shape may run through a box.
+fn crosses(path: &Path, area: Rect) -> bool {
+    let apart = |ends: &[Point]| {
+        ends.iter().all(|p| p.x <= area.left())
+            || ends.iter().all(|p| p.x >= area.right())
+            || ends.iter().all(|p| p.y <= area.top())
+            || ends.iter().all(|p| p.y >= area.bottom())
+    };
+    let (mut start, mut last) = (Point::zero(), Point::zero());
+    for segment in path.segments() {
+        // A curve is between its points.
+        let clear = match segment {
+            PathSegment::MoveTo(p) => {
+                let clear = apart(&[last, start]);
+                (start, last) = (p, p);
+                clear
+            }
+            PathSegment::LineTo(p) => apart(&[std::mem::replace(&mut last, p), p]),
+            PathSegment::QuadTo(b, p) => apart(&[std::mem::replace(&mut last, p), b, p]),
+            PathSegment::CubicTo(b, c, p) => apart(&[std::mem::replace(&mut last, p), b, c, p]),
+            PathSegment::Close => apart(&[std::mem::replace(&mut last, start), start]),
+        };
+        if !clear {
+            return true;
+        }
+    }
+    !apart(&[last, start])
 }
 
 /// What a place looks like.

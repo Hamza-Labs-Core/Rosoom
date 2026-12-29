@@ -2545,7 +2545,12 @@ impl DiagramSession {
             .map(|(n, _)| n.id)
             .collect();
         let raised = self.pages[page].raised(&joined);
-        if raised.is_none() && self.pages[page].misfits().is_empty() {
+        // Nothing that is in no group makes one larger.
+        let nodes = &self.pages[page].nodes;
+        let mut moved = movement.nodes.iter();
+        let grouped = moved.any(|(i, _, old, _)| old.is_some() || nodes[*i].group_id.is_some())
+            || movement.edges.iter().any(|(_, e)| e.group_id.is_some());
+        if raised.is_none() && (!grouped || self.pages[page].misfits().is_empty()) {
             self.record(bytes, Some(Change::Move(page, movement)));
             return;
         }
