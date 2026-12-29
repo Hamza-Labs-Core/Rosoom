@@ -226,6 +226,13 @@ mod tests {
                 dark: true
             }
         );
+        assert_eq!(
+            start(&["a.odg", "b.mmd"]),
+            Start::Convert {
+                file: "a.odg".into(),
+                output: "b.mmd".into()
+            }
+        );
 
         i_slint_backend_testing::init_no_event_loop();
         let ui = open(None).unwrap();

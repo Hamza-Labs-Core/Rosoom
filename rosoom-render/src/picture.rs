@@ -246,6 +246,31 @@ mod tests {
     use super::*;
     use rosoom_core::{edit::DiagramSession, write::*};
     #[test]
+    fn an_editable_svg_holds_every_page() -> Result<()> {
+        let mut session = DiagramSession::new_blank(240., 120.)?;
+        for (page, label) in ["أولى", "<b>\"two\"</b>"].into_iter().enumerate() {
+            let kind = rosoom_core::edit::NodeKind::Ellipse;
+            session.add_node(page, kind, Box2::new(10., 10., 200., 60.), label)?;
+            if page == 0 {
+                session.add_page("two", 100., 80.)?;
+            }
+        }
+        for page in 0..2 {
+            let svg = editable_svg(&session, page)?;
+            assert_eq!(svg, editable_svg(&session, page)?);
+            let again = DiagramSession::from_drawio(svg.as_bytes())?;
+            assert_eq!(again.pages().len(), 2);
+            assert_eq!(again.pages()[1].nodes[0].label, "<b>\"two\"</b>");
+            assert!(!svg.contains("<b>"));
+        }
+        assert!(editable_svg(&session, 2).is_err());
+        // A page with nothing on it is still a picture.
+        let empty = DiagramSession::new_blank(240., 120.)?;
+        assert!(DiagramSession::from_drawio(editable_svg(&empty, 0)?.as_bytes()).is_ok());
+        Ok(())
+    }
+
+    #[test]
     fn editable_png_and_portable_svg() -> Result<()> {
         let mut session = DiagramSession::new_blank(240., 120.)?;
         session.add_node(
