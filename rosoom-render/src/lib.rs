@@ -275,7 +275,7 @@ fn group_bounds(items: &[Item], tr: Transform, depth: u8) -> Option<sk::Rect> {
         };
         let r = match i {
             Item::Text(t) => box_rect(t.clip_box()),
-            Item::Placeholder { bounds, .. } => box_rect(*bounds),
+            Item::Placeholder { bounds, .. } => patch::placeholder_reach(*bounds),
             Item::Svg(t) => Some(t.root().stroke_bounding_box()),
             Item::Shadow(items) => group_bounds(items, Transform::identity(), depth + 1),
             Item::Group {
