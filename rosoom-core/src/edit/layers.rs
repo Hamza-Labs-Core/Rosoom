@@ -121,6 +121,7 @@ impl DiagramSession {
                 .collect();
             p.edges.retain(|e| e.layer != index);
             Self::remove_page_nodes(p, &ids);
+            p.refit();
         }
         p.layers.remove(index);
         p.remap_layers(|i| {
@@ -183,6 +184,7 @@ impl DiagramSession {
             }
             e.layer = layer;
         }
+        p.refit();
         Ok(())
     }
 

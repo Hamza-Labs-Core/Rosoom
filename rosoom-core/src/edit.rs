@@ -719,9 +719,12 @@ pub struct DiagramNode {
     pub html_label: Option<std::sync::Arc<str>>,
     /// An edited value must override the original HTML, even when cleared.
     pub(crate) html_edited: bool,
-    pub(crate) runs: std::sync::Arc<[crate::label::Run]>,
+    /// One pointer wide, as every step of a move looks at every shape.
+    pub(crate) runs: std::sync::Arc<Vec<crate::label::Run>>,
     pub(crate) lost_formatting: bool,
     pub bounds: Box2,
+    /// It is a group as large as what is in it.
+    pub(crate) fit: Option<Box<fit::Fit>>,
     pub rotation_deg: f32,
     pub label: String,
     pub rtl: Option<bool>,
@@ -733,8 +736,9 @@ pub struct DiagramNode {
     pub text_color: Color,
     /// The file names no colour for its letters.
     pub(crate) plain_ink: bool,
-    /// The line around its letters in a picture of the page. No file says it.
-    pub(crate) halo: Option<Color>,
+    /// Its letters have a line around them in a picture of the page. No file
+    /// says it.
+    pub(crate) halo: bool,
     /// It is locked, or in something that is.
     pub locked: bool,
     pub state: CellState,
@@ -794,7 +798,7 @@ impl DiagramNode {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramEdge {
     pub(crate) html_label: Option<std::sync::Arc<str>>,
-    pub(crate) runs: std::sync::Arc<[crate::label::Run]>,
+    pub(crate) runs: std::sync::Arc<Vec<crate::label::Run>>,
     pub(crate) lost_formatting: bool,
     /// Preserve local values when a frame carries the entire route. Repeated
     /// subtraction of translated world coordinates loses fractional bits.
@@ -1909,7 +1913,10 @@ impl DiagramSession {
             height = height.max(b.y + b.h + 40.);
         }
         validate_size(width, height)?;
-        let positions: HashMap<_, _> = p.nodes.iter().map(|n| (n.id, n.bounds)).collect();
+        let positions: HashMap<_, _> = p.nodes.iter().map(|n| (n.id, n.base())).collect();
+        // A group without a size grows with what is in it.
+        let frames = p.nodes.iter().filter(|n| n.fit.is_none());
+        let frames: HashMap<_, _> = frames.map(|n| (n.id, n.bounds)).collect();
         let mut moves = HashMap::new();
         for ((node, old), b) in updated.nodes.iter_mut().zip(&p.nodes).zip(boxes) {
             node.bounds = b;
@@ -1931,7 +1938,7 @@ impl DiagramSession {
                 if let Some(parent) = node.group_id
                     && moves.contains_key(&node.id)
                     && !moves.contains_key(&parent)
-                    && let Some(frame) = positions.get(&parent)
+                    && let Some(frame) = frames.get(&parent)
                 {
                     let b = node.bounds;
                     if !frame.contains(b.x, b.y) || !frame.contains(b.x + b.w, b.y + b.h) {
@@ -2376,6 +2383,7 @@ impl DiagramSession {
             dest.edges.push(e);
         }
         dest.parent_first()?;
+        dest.refit();
         self.checkpoint();
         self.next_id = next;
         self.pages[page] = dest;
@@ -2525,7 +2533,8 @@ impl DiagramSession {
     }
 
     /// Remember a move. A shape that lands in a lane or frame that is painted
-    /// after it goes above that, or it could no longer be seen.
+    /// after it goes above that, or it could no longer be seen. The groups
+    /// around it that have no size of their own fit it again.
     fn moved(&mut self, page: usize, mut movement: Movement, bytes: usize) {
         let nodes = &self.pages[page].nodes;
         let joined: Vec<_> = movement
@@ -2536,14 +2545,17 @@ impl DiagramSession {
             .map(|(n, _)| n.id)
             .collect();
         let raised = self.pages[page].raised(&joined);
-        let Some(order) = raised else {
+        if raised.is_none() && self.pages[page].misfits().is_empty() {
             self.record(bytes, Some(Change::Move(page, movement)));
             return;
-        };
+        }
         movement.swap(&mut self.pages[page]);
         self.checkpoint();
         movement.swap(&mut self.pages[page]);
-        self.pages[page].nodes = order;
+        if let Some(order) = raised {
+            self.pages[page].nodes = order;
+        }
+        self.pages[page].refit();
     }
 
     /// Resize node `node_id` to `new_bounds`.
@@ -2562,8 +2574,19 @@ impl DiagramSession {
             return Ok(());
         }
         let page = &self.pages[page_idx];
-        let mut updated = page.translated(&[(pos, new_bounds)])?;
         let old = page.nodes[pos].bounds;
+        if page.nodes[pos].fit.is_some() {
+            let there = Box2::new(new_bounds.x, new_bounds.y, old.w, old.h);
+            let mut updated = page.translated(&[(pos, there)])?;
+            if (old.w, old.h) != (new_bounds.w, new_bounds.h) {
+                updated.stretch(node_id, new_bounds)?;
+            }
+            updated.raise(&[node_id]);
+            self.checkpoint();
+            self.pages[page_idx] = updated;
+            return Ok(());
+        }
+        let mut updated = page.translated(&[(pos, new_bounds)])?;
         if page.nodes[pos].frame == Some(false) && (old.w, old.h) != (new_bounds.w, new_bounds.h) {
             updated.scale_contents(node_id, old, new_bounds)?;
         }
@@ -2870,6 +2893,7 @@ impl DiagramSession {
         self.checkpoint();
         let page = &mut self.pages[page_idx];
         Self::remove_page_nodes(page, &ids);
+        page.refit();
         Ok(())
     }
 
@@ -3126,6 +3150,7 @@ impl DiagramSession {
         let index = self.edge_index(page, id)?;
         self.checkpoint();
         self.pages[page].edges.remove(index);
+        self.pages[page].refit();
         Ok(())
     }
 
@@ -3334,14 +3359,15 @@ impl DiagramPage {
         // Scale the offsets written to mxGeometry, not absolute positions.
         // Subtracting a fractional parent from an already rounded world
         // coordinate can lose a bit when the reader adds the parent back.
-        let bounds: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n.bounds)).collect();
+        let bases: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n.base())).collect();
         let offsets: HashMap<_, _> = self
             .nodes
             .iter()
             .map(|n| {
-                let mut offset = n.group_id.map_or((n.bounds.x, n.bounds.y), |parent| {
-                    n.relative_to(bounds[&parent])
-                });
+                let base = bases[&n.id];
+                let mut offset = n
+                    .group_id
+                    .map_or((base.x, base.y), |parent| n.relative_to(bases[&parent]));
                 if children.contains(&n.id) {
                     offset.0 *= sx;
                     offset.1 *= sy;
@@ -3369,12 +3395,15 @@ impl DiagramPage {
             }
             ensure!(parent.is_none(), "invalid frame depth or cycle");
             n.local_position = Some(local);
-            let b = &mut n.bounds;
-            b.x = local.0 + dx;
-            b.y = local.1 + dy;
-            b.w *= sx;
-            b.h *= sy;
-            validate_box(*b)?;
+            let place = (local.0 + dx, local.1 + dy);
+            let corner = if n.fit.is_some() {
+                scale((n.bounds.x, n.bounds.y))
+            } else {
+                place
+            };
+            let b = Box2::new(corner.0, corner.1, n.bounds.w * sx, n.bounds.h * sy);
+            validate_box(b)?;
+            n.rebase(b, place);
         }
         let inside = |key: &u64| *key == id || children.contains(key);
         for edge in &mut self.edges {
@@ -3499,13 +3528,13 @@ impl DiagramPage {
         delta.nodes.push((index, next, parent, local));
         let shift = (next.x - root.bounds.x, next.y - root.bounds.y);
         let mut moves = HashMap::from([(root.id, shift)]);
-        let mut positions = HashMap::from([(root.id, root.bounds)]);
+        let mut positions = HashMap::from([(root.id, root.base())]);
         if !children.is_empty() {
             positions.extend(
                 self.nodes
                     .iter()
                     .filter(|n| children.contains(&n.id))
-                    .map(|n| (n.id, n.bounds)),
+                    .map(|n| (n.id, n.base())),
             );
             for (i, n) in self
                 .nodes
@@ -3661,7 +3690,7 @@ impl DiagramPage {
             page.nodes[i].group_id =
                 page.container_among(&containers, n.bounds, n.layer, &descendants);
         }
-        let positions: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n.bounds)).collect();
+        let positions: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n.base())).collect();
         for (n, old) in page.nodes.iter_mut().zip(&self.nodes) {
             n.local_position = match n.group_id {
                 Some(id) if old.group_id == Some(id) && moves.contains_key(&id) => {
@@ -4851,7 +4880,7 @@ fn prepare_label(html: Option<&str>, old: &str, new: String) -> Result<LabelEdit
 fn update_label(
     plain: &mut String,
     html: &mut Option<std::sync::Arc<str>>,
-    runs: &mut std::sync::Arc<[crate::label::Run]>,
+    runs: &mut std::sync::Arc<Vec<crate::label::Run>>,
     lost: &mut bool,
     edit: LabelEdit,
 ) {
@@ -4967,6 +4996,7 @@ impl DiagramNode {
             runs: Default::default(),
             lost_formatting: false,
             bounds,
+            fit: None,
             rotation_deg: 0.0,
             label,
             rtl: None,
@@ -4977,7 +5007,7 @@ impl DiagramNode {
             font_family: "Alexandria".into(),
             text_color: INK,
             plain_ink: false,
-            halo: None,
+            halo: false,
             locked: false,
             state: CellState::default(),
             group: false,
@@ -5061,7 +5091,7 @@ impl DiagramNode {
             font: self.font_family.clone(),
             color: self.text_color,
             plain_ink: self.plain_ink(),
-            halo: self.halo,
+            halo: self.halo.then(|| crate::plain_ink::around(self.text_color)),
             size: self.font_size,
             rtl: Some(false),
             ..Default::default()
@@ -5138,7 +5168,7 @@ impl DiagramNode {
                     _ => self.text_color,
                 },
                 plain_ink: self.plain_ink() && self.subtitle_color.is_none(),
-                halo: self.halo,
+                halo: self.halo.then(|| crate::plain_ink::around(self.text_color)),
                 rtl: self.rtl,
                 eastern_digits: false,
                 math,
@@ -5184,7 +5214,7 @@ impl DiagramNode {
             size: self.font_size,
             color: self.text_color,
             plain_ink: self.plain_ink(),
-            halo: self.halo,
+            halo: self.halo.then(|| crate::plain_ink::around(self.text_color)),
             rtl: self.rtl,
             math,
             ..TextBox::default()
@@ -5226,9 +5256,11 @@ impl DiagramNode {
         (text, angle, subtitle)
     }
 
+    /// Its place in the file, in the shape or group with this [`Self::base`].
     pub(crate) fn relative_to(&self, parent: Box2) -> (f32, f32) {
+        let own = self.base();
         self.local_position
-            .unwrap_or((self.bounds.x - parent.x, self.bounds.y - parent.y))
+            .unwrap_or((own.x - parent.x, own.y - parent.y))
     }
 
     fn local_after_move(&self, next: Box2, parent: Option<u64>) -> Option<(f32, f32)> {
@@ -5456,6 +5488,7 @@ pub mod comments;
 mod connect;
 mod data;
 mod find;
+pub(crate) mod fit;
 mod hold;
 pub(crate) mod lane;
 pub(crate) mod links;

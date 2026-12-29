@@ -105,7 +105,7 @@ pub struct EdgeLabel {
     pub text: String,
     pub place: Place,
     pub(crate) html: Option<Arc<str>>,
-    pub(crate) runs: Arc<[crate::label::Run]>,
+    pub(crate) runs: Arc<Vec<crate::label::Run>>,
     pub(crate) lost_formatting: bool,
     /// The draw.io style as it was read, so that nothing in it gets lost.
     pub(crate) style: String,

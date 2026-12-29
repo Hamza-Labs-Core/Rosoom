@@ -1464,7 +1464,8 @@ fn page_xml(
             ));
         }
         let mut escaped = String::new();
-        let mut b = node.bounds;
+        let own = node.base();
+        let mut b = own;
         // Source cells already retain the exact attribute. Newly pasted cells
         // have no such backing, even when the destination has its own Origin.
         if saving
@@ -1535,6 +1536,10 @@ fn page_xml(
         if !node.font_family.is_empty() && !style.contains("fontFamily=") {
             style.push_str(&format!("fontFamily={};", node.font_family));
         }
+        if let Some(fit) = &node.fit {
+            let unsaid = fit.unsaid(&style);
+            style.push_str(&unsaid);
+        }
         style.push_str(node.state.style());
         if let Some(from) = whole.filter(|_| !keep_factors) {
             crate::edit::split_opacity(&mut style, from);
@@ -1562,9 +1567,9 @@ fn page_xml(
             parent = format!("n{}", container.id);
             // The stored position belongs to the logical node. The fitted
             // image inside it still needs the inset in parent coordinates.
-            let (x, y) = node.relative_to(container.bounds);
-            b.x = x + (b.x - node.bounds.x);
-            b.y = y + (b.y - node.bounds.y);
+            let (x, y) = node.relative_to(container.base());
+            b.x = x + (b.x - own.x);
+            b.y = y + (b.y - own.y);
         }
         // Both snapshots omit the value of an untouched HTML label. The
         // overlay retains the original attribute, including its exact escaping.
@@ -1599,14 +1604,20 @@ fn page_xml(
         {
             value = Some(dim);
         }
+        // The size of what is in it is no size of its own.
+        let size = if node.fit.is_some() {
+            String::new()
+        } else {
+            format!(" width=\"{}\" height=\"{}\"", b.w, b.h)
+        };
         out.push_str("        ");
         let key = format!("n{}", node.id);
         let end = open_cell(&key, value.as_deref(), node.data.as_deref(), &mut out);
         out.push_str(&format!(
             " style=\"{style}\" vertex=\"1\" parent=\"{parent}\"{collapsed}{state}>\n\
-                 <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"{other}\n\
+                 <mxGeometry x=\"{}\" y=\"{}\"{size} as=\"geometry\"{other}\n\
                  </mxCell>{end}\n",
-            b.x, b.y, b.w, b.h
+            b.x, b.y
         ));
     }
     let schematic_junctions = page.schematic_junctions();
@@ -1951,7 +1962,8 @@ fn page_xml(
         let mut origin = (0., 0.);
         if let Some(n) = edge.group_id.and_then(|id| by_id.get(&id).copied()) {
             parent = format!("n{}", n.id);
-            origin = (n.bounds.x, n.bounds.y);
+            let base = n.base();
+            origin = (base.x, base.y);
         }
         let local = |(x, y): (f32, f32)| (x - origin.0, y - origin.1);
         let src_attr = edge

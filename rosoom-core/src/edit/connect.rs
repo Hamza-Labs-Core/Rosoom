@@ -1388,6 +1388,7 @@ impl DiagramSession {
         let updated = self.pages[page].routed(edge.with_terminal(start, to));
         self.checkpoint();
         self.pages[page].edges[index] = updated;
+        self.pages[page].refit();
         Ok(true)
     }
 
@@ -1438,6 +1439,7 @@ impl DiagramSession {
         for (index, edge) in changed {
             self.pages[page].edges[index] = edge;
         }
+        self.pages[page].refit();
         Ok(true)
     }
 

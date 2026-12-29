@@ -165,16 +165,19 @@ fn a_drawing_the_editor_cannot_take_is_shown_view_only() {
     assert_eq!((ui.get_page(), ui.get_doc_width()), (2, 640.));
 }
 
+/// A group is as large as what is in it when the file gives it no size: it is
+/// chosen, moved and renamed like any other, and nothing says it is left out.
 #[test]
-fn a_label_of_a_group_that_is_not_shown_is_mentioned() {
+fn a_group_without_a_size_is_open_for_editing() {
     let dir = Folder::new("bare-group");
     let page = |style: &str, size: &str| {
         format!(
             r#"<mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="g" value="Team" style="group;{style}" vertex="1" parent="1"><mxGeometry {size} as="geometry"/></mxCell><mxCell id="in" value="Order" style="html=0;" vertex="1" parent="g"><mxGeometry x="20" y="60" width="100" height="50" as="geometry"/></mxCell></root></mxGraphModel>"#
         )
     };
-    for (name, xml, hidden) in [
-        ("bare.drawio", page("transparentBounds=1;", ""), true),
+    for (name, xml, rtl) in [
+        ("bare.drawio", page("transparentBounds=1;", ""), false),
+        ("bare-ar.drawio", page("transparentBounds=1;", ""), true),
         (
             "sized.drawio",
             page("", r#"width="240" height="140""#),
@@ -182,9 +185,27 @@ fn a_label_of_a_group_that_is_not_shown_is_mentioned() {
         ),
     ] {
         let ui = start(Some(&dir.file(name, &xml)));
+        speak(rtl);
         assert!(!ui.get_view_only());
-        assert_eq!(!ui.get_unshown().is_empty(), hidden, "{name}");
-        assert_eq!(!ui.get_unshown_ar().is_empty(), hidden, "{name}");
+        assert_eq!(ui.get_unshown(), "", "{name}");
+        assert_eq!(ui.get_unshown_ar(), "", "{name}");
+        ui.invoke_command(Command::SelectAll);
+        assert_eq!(ui.get_selection().kind, 7, "{name}: the group");
+        assert_eq!(ui.get_selection().label, "Team");
+        let word = if rtl { "المبيعات" } else { "Sales" };
+        ui.invoke_edit(Field::Label, word.into());
+        assert_eq!(ui.get_error(), "");
+        let copy = dir.0.join(format!("saved-{name}"));
+        ui.invoke_write_file(copy.to_str().unwrap().into(), true);
+        let bytes = fs::read(&copy).unwrap();
+        let s = rosoom_core::edit::DiagramSession::from_drawio(&bytes).unwrap();
+        let group = s.pages()[0].nodes.iter().find(|n| n.group).unwrap();
+        assert_eq!(group.label, word, "{name}");
+        if name.starts_with("bare") {
+            let b = group.bounds;
+            assert_eq!([b.x, b.y, b.w, b.h], [20., 60., 100., 50.]);
+        }
+        speak(false);
     }
 }
 

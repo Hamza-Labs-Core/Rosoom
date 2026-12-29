@@ -392,7 +392,7 @@ impl DiagramPage {
     pub fn wear_plain_looks(&mut self, looks: &HashMap<Lettering, PlainInk>) {
         for n in self.nodes.iter_mut().filter(|n| n.plain_ink()) {
             if let Some(look) = looks.get(&Lettering::Shape(n.id)) {
-                (n.text_color, n.halo, n.plain_ink) = (look.color, look.halo, false);
+                (n.text_color, n.halo, n.plain_ink) = (look.color, look.halo.is_some(), false);
             }
         }
         for e in &mut self.edges {

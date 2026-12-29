@@ -5,7 +5,7 @@
 //! dark and another part on something light, they also get a line around them.
 //! Only what is shown changes, never the file.
 use crate::{
-    Color, Fill, FillRule, Item, Page, Path, Shape, SvgTree, TextBox, Transform,
+    Box2, Color, Fill, FillRule, Item, Page, Path, Shape, SvgTree, TextBox, Transform,
     picture::{contrast, over},
 };
 use std::collections::HashMap;
@@ -53,6 +53,12 @@ pub(crate) fn ink_on(ink: Color, under: Color) -> Color {
     } else {
         ink
     }
+}
+
+/// The line around letters in black or white.
+pub(crate) fn around(ink: Color) -> Color {
+    let other = if ink[0] == 0 { 255 } else { 0 };
+    [other, other, other, ink[3]]
 }
 
 /// Give these letters the look they are shown in. It says which one the first
@@ -122,6 +128,8 @@ enum Paint<'a> {
 /// Something that was painted, with the way from the page back to it.
 struct Cover<'a> {
     bounds: Rect,
+    /// The same on the page.
+    seen: Rect,
     back: Transform,
     opacity: f32,
     paint: Paint<'a>,
@@ -371,6 +379,7 @@ impl<'a> Under<'a> {
         let index = self.covers.len();
         self.covers.push(Cover {
             bounds,
+            seen,
             back,
             opacity,
             paint,
@@ -429,8 +438,69 @@ impl<'a> Under<'a> {
         }
     }
 
+    /// The colour under this whole box, if it surely has only one. Most labels
+    /// lie in the middle of a shape or on the page, and this is much quicker
+    /// than looking where their letters are.
+    fn even(&self, b: Box2, at: Transform) -> Option<Color> {
+        let area = Rect::from_xywh(b.x, b.y, b.w, b.h)?.transform(at)?;
+        let (left, top) = square(area.left(), area.top());
+        let (right, bottom) = square(area.right(), area.bottom());
+        if right - left > 2 || bottom - top > 2 {
+            return None;
+        }
+        let meets = |index: &&usize| {
+            let seen = self.covers[**index].seen;
+            seen.left() < area.right()
+                && seen.right() > area.left()
+                && seen.top() < area.bottom()
+                && seen.bottom() > area.top()
+        };
+        let mut highest = self.wide.iter().rev().find(meets);
+        for x in left..=right {
+            for y in top..=bottom {
+                if let Some(near) = self.near.get(&(x, y)) {
+                    highest = highest.max(near.iter().rev().find(meets));
+                }
+            }
+        }
+        let Some(&index) = highest else {
+            return Some(self.paper);
+        };
+        let cover = &self.covers[index];
+        let Paint::Tone(shape, color) = cover.paint else {
+            return None;
+        };
+        if faded(color, cover.opacity)[3] < 255 {
+            return None;
+        }
+        let (x, y) = (
+            (area.left() + area.right()) / 2.,
+            (area.top() + area.bottom()) / 2.,
+        );
+        [
+            (x, y),
+            (area.left(), area.top()),
+            (area.right(), area.top()),
+            (area.left(), area.bottom()),
+            (area.right(), area.bottom()),
+        ]
+        .into_iter()
+        .all(|(x, y)| {
+            let mut place = Point::from_xy(x, y);
+            cover.back.map_point(&mut place);
+            inside(&shape.path, shape.rule, place)
+        })
+        .then_some(color)
+    }
+
     /// How these letters are shown.
     fn look(&self, text: &TextBox, at: Transform) -> PlainInk {
+        if let Some(color) = self.even(text.content_box(), at) {
+            return PlainInk {
+                color: ink_on(text.color, color),
+                halo: None,
+            };
+        }
         let seen = |x: f32, y: f32| {
             let mut place = Point::from_xy(x, y);
             at.map_point(&mut place);
@@ -464,10 +534,9 @@ impl<'a> Under<'a> {
                 (clear, _) = look(&across, &[0.2, 0.5, 0.8]);
             }
         }
-        let other = if color[0] == 0 { 255 } else { 0 };
         PlainInk {
             color,
-            halo: (!clear).then_some([other, other, other, color[3]]),
+            halo: (!clear).then(|| around(color)),
         }
     }
 }

@@ -323,6 +323,7 @@ impl DiagramSession {
         ensure!(!ids.is_empty(), "select a connector");
         self.checkpoint();
         self.pages[page].edges.retain(|e| !ids.contains(&e.id));
+        self.pages[page].refit();
         Ok(())
     }
 }

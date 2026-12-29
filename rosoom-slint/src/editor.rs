@@ -756,20 +756,12 @@ impl Editor {
             || self.import_unshown.iter().any(|[en, _]| !en.is_empty())
             || self.import_notice.is_some()
     }
-    fn page_unshown(&self, page_at: usize, hides_group_label: bool) -> [String; 2] {
+    fn page_unshown(&self, page_at: usize) -> [String; 2] {
         let imported = self
             .import_unshown
             .get(page_at)
             .cloned()
             .unwrap_or_default();
-        let group_msg = if hides_group_label {
-            [
-                "The label of a group is not shown here. It stays in the file, but not in copies or new groups.",
-                "لا تظهر هنا تسمية إحدى المجموعات. تبقى في الملف، ولا تنتقل إلى النسخ ولا إلى المجموعات الجديدة.",
-            ]
-        } else {
-            [""; 2]
-        };
         [0, 1].map(|i| {
             let mut parts = Vec::new();
             if !imported[i].is_empty() {
@@ -779,9 +771,6 @@ impl Editor {
                 && !notice[i].is_empty()
             {
                 parts.push(notice[i].as_str());
-            }
-            if !group_msg[i].is_empty() {
-                parts.push(group_msg[i]);
             }
             parts.join(" · ")
         })
@@ -1053,7 +1042,7 @@ impl Editor {
         if !ui.get_fold_signs().iter().eq(signs.iter().cloned()) {
             ui.set_fold_signs(model(signs.into_iter()));
         }
-        let [en, ar] = self.page_unshown(self.page, page.hides_a_label());
+        let [en, ar] = self.page_unshown(self.page);
         ui.set_unshown(en.into());
         ui.set_unshown_ar(ar.into());
         let title = if page.name.trim().is_empty() {
@@ -2729,10 +2718,7 @@ fn show_file(
             if let Some(slot) = editor.import_unshown.get_mut(editor.page) {
                 *slot = lines;
             }
-            let [en, ar] = editor.page_unshown(
-                editor.page,
-                editor.session.pages()[editor.page].hides_a_label(),
-            );
+            let [en, ar] = editor.page_unshown(editor.page);
             ui.set_unshown(en.into());
             ui.set_unshown_ar(ar.into());
         }
@@ -2782,10 +2768,7 @@ fn show_file(
         apply_policy(ui, true);
         editor.import_unshown = build_unshown_by_page(doc.pages.len(), &doc.unshown);
         editor.saving.visio_missing = doc.unshown.len();
-        let [en, ar] = editor.page_unshown(
-            editor.page,
-            editor.session.pages()[editor.page].hides_a_label(),
-        );
+        let [en, ar] = editor.page_unshown(editor.page);
         ui.set_unshown(en.into());
         ui.set_unshown_ar(ar.into());
         ui.set_can_replace(false);
@@ -2813,10 +2796,7 @@ fn show_file(
                 apply_policy(ui, true);
                 editor.import_unshown = build_unshown_by_page(page_count, &unshown);
                 editor.saving.visio_missing = unshown.len();
-                let [en, ar] = editor.page_unshown(
-                    editor.page,
-                    editor.session.pages()[editor.page].hides_a_label(),
-                );
+                let [en, ar] = editor.page_unshown(editor.page);
                 ui.set_unshown(en.clone().into());
                 ui.set_unshown_ar(ar.clone().into());
                 ui.set_can_replace(false);
@@ -2925,10 +2905,7 @@ fn show_file(
     {
         let replaceable_visio = matches!(ext.as_str(), "vsdx" | "vsdm");
         editor.import_unshown = build_unshown_by_page(pages.len(), &unshown);
-        let [en, ar] = editor.page_unshown(
-            editor.page,
-            editor.session.pages()[editor.page].hides_a_label(),
-        );
+        let [en, ar] = editor.page_unshown(editor.page);
         ui.set_unshown(en.clone().into());
         ui.set_unshown_ar(ar.clone().into());
         if replaceable_visio {

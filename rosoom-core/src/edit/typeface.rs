@@ -123,7 +123,7 @@ impl Retype {
     fn clear(
         &self,
         html: &mut Option<std::sync::Arc<str>>,
-        runs: &mut std::sync::Arc<[label::Run]>,
+        runs: &mut std::sync::Arc<Vec<label::Run>>,
     ) -> Result<bool> {
         let Some(part) = self.part() else {
             return Ok(false);

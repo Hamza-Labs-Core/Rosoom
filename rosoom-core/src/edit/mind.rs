@@ -259,6 +259,7 @@ impl DiagramSession {
         );
         self.checkpoint();
         self.pages[page] = p;
+        self.pages[page].refit();
         self.next_id = next;
         Ok(())
     }
