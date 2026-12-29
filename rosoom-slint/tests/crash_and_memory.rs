@@ -32,7 +32,8 @@ const PATIENCE: Duration = Duration::from_secs(300);
 const CASE: &str = "ROSOOM_MEMORY_CASE";
 const FOLDER: &str = "ROSOOM_MEMORY_FOLDER";
 
-/// The most memory a run may use, in MiB.
+/// The most memory a run may use, in MiB: about half more than what it needs
+/// on the system that needs most.
 #[derive(Clone, Copy)]
 enum Limit {
     Terminal,
@@ -44,10 +45,10 @@ enum Limit {
 impl Limit {
     fn mib(self) -> u64 {
         let (release, debug) = match self {
-            Self::Terminal => (250, 350),
-            Self::TerminalLarge => (250, 350),
-            Self::Window => (250, 350),
-            Self::WindowLarge => (250, 350),
+            Self::Terminal => (50, 110),
+            Self::TerminalLarge => (110, 170),
+            Self::Window => (150, 250),
+            Self::WindowLarge => (170, 250),
         };
         if DEBUG { debug } else { release }
     }
@@ -131,7 +132,7 @@ impl Gate {
         }
     }
 
-    fn end(self) {
+    fn end(mut self) {
         // What the app itself wrote down in all of these runs.
         let mut left = vec![self.folder.join("state")];
         while let Some(path) = left.pop() {
@@ -140,7 +141,9 @@ impl Gate {
             } else if path.extension().is_some_and(|e| e == "log") {
                 let log = fs::read_to_string(path).unwrap();
                 let errors: Vec<_> = log.lines().filter(|l| l.contains(" ERROR ")).collect();
-                assert!(errors.is_empty(), "{errors:#?}");
+                if !errors.is_empty() {
+                    self.wrong.push(format!("in the log: {errors:#?}"));
+                }
             }
         }
         assert!(self.wrong.is_empty(), "\n{}", self.wrong.join("\n\n"));
@@ -193,12 +196,16 @@ fn convert_all(gate: &mut Gate, name: &str, source: &Path, limit: Limit) -> Vec<
         let file = gate.folder.join(format!("{name}.{format}"));
         let mut command = gate.command(APP);
         command.arg(source).arg(&file);
-        gate.check(&format!("{name}: drawio → {format}"), limit, &mut command);
+        gate.check(&format!("{name}: saved as {format}"), limit, &mut command);
 
         let back = gate.folder.join(format!("{name}-from-{format}.drawio"));
         let mut command = gate.command(APP);
         command.arg(&file).arg(&back);
-        gate.check(&format!("{name}: {format} → drawio"), limit, &mut command);
+        gate.check(
+            &format!("{name}: {format} opened again"),
+            limit,
+            &mut command,
+        );
         let found = shapes(&back);
         if found == 0 || (name == "large" && found != SHAPES) {
             let wrong = format!("{name}: {found} shapes came back from {format}");
@@ -261,7 +268,7 @@ fn the_app_ends_well_and_stays_in_its_memory() {
     let files = convert_all(&mut gate, "large", &source, Limit::TerminalLarge);
     // A drawing that Rosoom wrote, and one that it has to lay out.
     for file in files.iter().filter(|f| {
-        ["drawio", "odg", "mmd"]
+        ["drawio", "odg", "svg", "mmd"]
             .iter()
             .any(|e| f.ends_with(format!("large.{e}")))
     }) {
@@ -355,8 +362,8 @@ fn windows_that_are_closed_leave_no_memory_behind() {
     }
     fs::write(dir.path().join("large.drawio"), large()).unwrap();
     for (case, limit, growth) in [
-        ("small", Limit::Window, 16),
-        ("large", Limit::WindowLarge, 32),
+        ("small", Limit::Window, 8),
+        ("large", Limit::WindowLarge, 16),
     ] {
         let mut command = again(&gate, case);
         gate.check(&format!("{case}: many windows"), limit, &mut command);

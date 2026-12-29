@@ -277,6 +277,22 @@ pub fn picture_gif(
 mod tests {
     use super::*;
     use rosoom_core::{edit::DiagramSession, write::*};
+    /// Every letter of an Arabic label is an element of its own there.
+    #[test]
+    fn a_large_arabic_diagram_is_an_editable_svg_too() -> Result<()> {
+        let mut session = DiagramSession::new_blank(5000., 4000.)?;
+        for i in 0..2000 {
+            let (x, y) = ((i % 50) as f32 * 98. + 10., (i / 50) as f32 * 98. + 10.);
+            let kind = rosoom_core::edit::NodeKind::Rectangle;
+            let label = format!("طلب رقم {i}");
+            session.add_node(0, kind, Box2::new(x, y, 70., 50.), &label)?;
+        }
+        let svg = editable_svg(&session, 0)?;
+        let again = DiagramSession::from_drawio(svg.as_bytes())?;
+        assert_eq!(again.pages()[0].nodes.len(), 2000);
+        Ok(())
+    }
+
     #[test]
     fn an_editable_svg_holds_every_page() -> Result<()> {
         let mut session = DiagramSession::new_blank(240., 120.)?;
