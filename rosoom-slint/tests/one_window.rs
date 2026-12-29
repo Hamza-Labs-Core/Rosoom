@@ -10,6 +10,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
 };
 
@@ -24,11 +25,15 @@ include!("support/speak.rs");
 const VIEW_EN: &str = "View only: this diagram has parts Rosoom cannot edit.";
 const VIEW_AR: &str = "للعرض فقط: يحتوي هذا المخطط على أجزاء لا يستطيع رسوم تحريرها.";
 
-/// A folder of its own for one test, removed at the end.
+/// A folder of its own for one test, removed at the end. The tests run at the
+/// same time, so two with one name still get two folders.
 struct Folder(PathBuf);
 impl Folder {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("rosoom-one-{name}-{}", std::process::id()));
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let own = format!("rosoom-one-{name}-{}-{n}", std::process::id());
+        let dir = std::env::temp_dir().join(own);
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         Self(dir)

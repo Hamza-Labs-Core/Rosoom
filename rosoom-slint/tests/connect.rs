@@ -1952,7 +1952,7 @@ fn by_words_the_mark_goes_whole_in_the_label_of_a_connector() {
     let xml = format!(
         r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="{value}" style="html=1;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="150" y="400" as="sourcePoint"/><mxPoint x="600" y="400" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel>"#
     );
-    let path = std::env::temp_dir().join(format!("rosoom-rows-{}.drawio", std::process::id()));
+    let path = std::env::temp_dir().join(format!("rosoom-by-words-{}.drawio", std::process::id()));
     std::fs::write(&path, xml).unwrap();
     let h = Hand::opened(Some(&path));
     // The label as the file has it.
