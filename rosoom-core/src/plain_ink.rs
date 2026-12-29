@@ -5,7 +5,7 @@
 //! dark and another part on something light, they also get a line around them.
 //! Only what is shown changes, never the file.
 use crate::{
-    Box2, Color, Fill, FillRule, Item, Page, Path, Shape, SvgTree, TextBox, Transform,
+    Color, Fill, FillRule, Item, Page, Path, Shape, SvgTree, TextBox, Transform,
     picture::{contrast, over},
 };
 use std::collections::HashMap;
