@@ -194,7 +194,72 @@ fn opaque([r, g, b, _]: Color) -> Color {
     [r, g, b, 255]
 }
 
+/// One change of the paint of shapes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Repaint {
+    /// None for no fill.
+    Fill(Option<Color>),
+    Stroke(Color),
+    /// Of the border, from 0 to 64.
+    Width(f32),
+    /// Of the label as a whole. [`DiagramSession::retype`] also changes words
+    /// that have a color of their own.
+    Ink(Color),
+}
+
+impl DiagramNode {
+    fn repaint(&mut self, change: Repaint) {
+        match change {
+            Repaint::Fill(fill) => self.fill = fill,
+            Repaint::Stroke(color) => self.stroke = color,
+            Repaint::Width(width) => self.stroke_width = width,
+            Repaint::Ink(ink) => {
+                self.text_color = ink;
+                self.plain_ink = false;
+            }
+        }
+    }
+}
+
 impl DiagramSession {
+    /// Change the paint of shapes, all in one step to undo. False when that
+    /// changes nothing. An error changes no shape: one of them is not there or
+    /// is locked, or a width is not valid.
+    pub fn repaint(&mut self, page: usize, ids: &[u64], changes: &[Repaint]) -> Result<bool> {
+        ensure!(!ids.is_empty(), "select a shape");
+        for change in changes {
+            if let Repaint::Width(width) = change {
+                ensure!((0.0..=64.).contains(width), "invalid stroke width");
+            }
+        }
+        let sheet = self.pages.get(page).context("page index out of bounds")?;
+        // Look each one up only once, as there may be thousands.
+        let nodes = sheet.nodes.iter().enumerate();
+        let places: HashMap<_, _> = nodes.map(|(at, n)| (n.id, at)).collect();
+        let mut changed = Vec::new();
+        for id in ids {
+            let at = *places.get(id).context("node not found")?;
+            let node = &sheet.nodes[at];
+            ensure!(
+                !node.locked && sheet.layers[node.layer].editable(),
+                "node not found"
+            );
+            let mut new = node.clone();
+            changes.iter().for_each(|change| new.repaint(*change));
+            if new != *node {
+                changed.push((at, new));
+            }
+        }
+        if changed.is_empty() {
+            return Ok(false);
+        }
+        self.checkpoint();
+        for (at, node) in changed {
+            self.pages[page].nodes[at] = node;
+        }
+        Ok(true)
+    }
+
     /// Change the look of connectors, all in one step to undo. False when that
     /// changes nothing.
     pub fn restyle(&mut self, page: usize, ids: &[u64], changes: &[Restyle]) -> Result<bool> {

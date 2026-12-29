@@ -23,6 +23,17 @@ pub struct Run {
     pub color: Option<Color>,
     pub link: Option<String>,
 }
+/// Two that are equal have the same hash, as far as sizes are numbers.
+impl std::hash::Hash for Run {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.range.hash(state);
+        (self.bold, self.italic, self.underline).hash(state);
+        self.font.hash(state);
+        // The two zeros are equal.
+        self.size.map(|s| (s + 0.).to_bits()).hash(state);
+        (self.color, &self.link).hash(state);
+    }
+}
 fn attr<'a>(mut s: &'a str, key: &str) -> Option<&'a str> {
     while !s.trim_start().is_empty() {
         s = s.trim_start();
@@ -200,7 +211,7 @@ pub(crate) fn is_cut(raw: &str) -> bool {
 }
 
 /// What a label has besides words.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Inside {
     pub list: bool,
     pub table: bool,

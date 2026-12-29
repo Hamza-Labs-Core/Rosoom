@@ -5422,7 +5422,7 @@ mod typeface;
 mod words;
 mod writing;
 pub use arrange::{Motion, Order, Spread};
-pub use caption::{EdgeLabel, LabelSpot, Place};
+pub use caption::{EdgeLabel, LabelFormat, LabelSpot, Place};
 pub(crate) use caption::{label_line, letters};
 pub(crate) use caption::{set_style, style_value};
 pub(crate) use connect::{
@@ -5435,7 +5435,7 @@ pub use data::{BadData, CellData, DataChange};
 pub use find::{Found, LabelHit, LabelQuery, ReplaceReport, SpellPassage, collect_skip_ranges};
 pub use hold::Held;
 pub use lane::{PoolPart, PoolText, new_pool_size};
-pub use look::{Look, Restyle};
+pub use look::{Look, Repaint, Restyle};
 pub use mind::Mind;
 pub use next::Next;
 pub(crate) use orth::{JETTY, Tip, bends as drawio_bends, jetty};
