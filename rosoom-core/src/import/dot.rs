@@ -691,7 +691,7 @@ fn pixels(points: f32) -> f32 {
 }
 
 fn numbers<const N: usize>(text: &str) -> Option<[f32; N]> {
-    let mut out = [0.; N];
+    let mut out = [0f32; N];
     let mut parts = text.trim().trim_end_matches('!').split(',');
     for v in &mut out {
         *v = parts.next()?.trim().parse().ok()?;
