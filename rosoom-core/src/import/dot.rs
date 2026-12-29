@@ -300,8 +300,8 @@ struct Scope {
 
 #[derive(Clone, Copy)]
 enum Item {
-    Shape(usize),
-    Cluster(usize),
+    Shape,
+    Cluster,
 }
 
 #[derive(Default)]
@@ -505,7 +505,7 @@ impl Parser<'_> {
             cluster: scope.cluster,
             attributes: (*scope.nodes).clone(),
         });
-        graph.order.push(Item::Shape(i));
+        graph.order.push(Item::Shape);
         self.counted()?;
         Ok(i)
     }
@@ -531,7 +531,7 @@ impl Parser<'_> {
                     inner.cluster = Some(known.unwrap_or_else(|| {
                         let i = graph.clusters.len();
                         graph.cluster_ids.insert(id.clone(), i);
-                        graph.order.push(Item::Cluster(i));
+                        graph.order.push(Item::Cluster);
                         graph.clusters.push(Cluster {
                             id,
                             parent: scope.cluster,
@@ -833,8 +833,8 @@ fn page(graph: &Graph, unsupported: &mut UnsupportedTracker) -> PageBuilder {
     let (mut shapes, mut frames) = (shapes.into_iter(), frames.into_iter());
     for item in &graph.order {
         let raw = match item {
-            Item::Shape(_) => shapes.next(),
-            Item::Cluster(_) => frames.next(),
+            Item::Shape => shapes.next(),
+            Item::Cluster => frames.next(),
         };
         if let Some(raw) = raw {
             builder.add_shape(raw);

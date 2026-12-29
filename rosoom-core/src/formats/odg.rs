@@ -2344,11 +2344,27 @@ fn own_flat_copy<'a>(text: &str, root: Node<'a, '_>) -> Option<&'a str> {
         .last_element_child()
         .filter(|n| n.has_tag_name((OWN, "diagram")))?;
     let range = own.range();
-    let around = [text[..range.start].as_bytes(), text[range.end..].as_bytes()];
+    let around = [
+        &text.as_bytes()[..range.start],
+        &text.as_bytes()[range.end..],
+    ];
     (own.attribute((OWN, "check"))? == check(&around)).then(|| own.text())?
 }
 
 impl DiagramSession {
+    /// Rosoom wrote this OpenDocument drawing, and no other program has changed
+    /// it since. Then nothing is in it that a new one would lack.
+    pub fn is_own_odg(bytes: &[u8]) -> bool {
+        if bytes.starts_with(b"PK") {
+            return Package::open(bytes).is_ok_and(|pkg| own_copy(&pkg).is_some());
+        }
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+        std::str::from_utf8(bytes).is_ok_and(|text| {
+            parse_xml(text, MAX_ODF_NODES)
+                .is_ok_and(|doc| own_flat_copy(text, doc.root_element()).is_some())
+        })
+    }
+
     /// Import an OpenDocument Drawing (`.odg` ZIP archive or flat ODF drawing
     /// XML) into a full editable [`DiagramSession`], returning the session and
     /// any unsupported ODF constructs omitted during conversion.
