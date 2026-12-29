@@ -6,6 +6,7 @@
 //!
 //! The two gates need a display, and nothing else that measures at the same
 //! time: `cargo test --test crash_and_memory -- --ignored --test-threads=1`.
+use rosoom_core::edit::DiagramSession;
 use rosoom_slint::{EditorWindow, editor, finish_painting};
 use slint::{ComponentHandle, PhysicalSize};
 use std::{
@@ -31,6 +32,7 @@ const PATIENCE: Duration = Duration::from_secs(300);
 /// What this program does when a test starts it again.
 const CASE: &str = "ROSOOM_MEMORY_CASE";
 const FOLDER: &str = "ROSOOM_MEMORY_FOLDER";
+const FILE: &str = "ROSOOM_MEMORY_FILE";
 
 /// The most memory a run may use, in MiB: about half more than what it needs
 /// on the system that needs most.
@@ -183,9 +185,14 @@ fn small() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/example.drawio")
 }
 
-fn shapes(file: &Path) -> usize {
-    let xml = fs::read_to_string(file).unwrap_or_default();
-    xml.matches(r#"vertex="1""#).count()
+/// The app reads the file, as a large page is compressed in it. Another program
+/// does that, as this one has to stay small.
+fn shapes(gate: &Gate, file: &Path) -> usize {
+    let count = gate.folder.join("shapes");
+    let _ = fs::remove_file(&count);
+    let read = again(gate, "count").env(FILE, file).output().unwrap();
+    assert!(read.status.success(), "{read:?}");
+    fs::read_to_string(count).unwrap().parse().unwrap()
 }
 
 /// Saves the drawing in every format, and opens each of these files again to
@@ -206,7 +213,7 @@ fn convert_all(gate: &mut Gate, name: &str, source: &Path, limit: Limit) -> Vec<
             limit,
             &mut command,
         );
-        let found = shapes(&back);
+        let found = shapes(gate, &back);
         if found == 0 || (name == "large" && found != SHAPES) {
             let wrong = format!("{name}: {found} shapes came back from {format}");
             gate.wrong.push(wrong);
@@ -329,6 +336,13 @@ fn a_program_for_the_other_tests() {
             drop(held);
         }
         "panic" => panic!("on purpose"),
+        "count" => {
+            let bytes = fs::read(std::env::var_os(FILE).unwrap()).unwrap_or_default();
+            let found: usize = DiagramSession::from_drawio(&bytes).map_or(0, |session| {
+                session.pages().iter().map(|p| p.nodes.len()).sum()
+            });
+            fs::write(folder.join("shapes"), found.to_string()).unwrap();
+        }
         "small" => {
             let files: Vec<_> = FORMATS
                 .iter()
@@ -366,6 +380,9 @@ fn windows_that_are_closed_leave_no_memory_behind() {
         ("large", Limit::WindowLarge, 16),
     ] {
         let mut command = again(&gate, case);
+        // macOS keeps large blocks that were given back, up to about 150 MiB,
+        // and counts them as used. Without that, what grows is a leak.
+        command.env("MallocLargeCache", "0");
         gate.check(&format!("{case}: many windows"), limit, &mut command);
         let peaks = fs::read_to_string(dir.path().join("peaks")).unwrap_or_default();
         let _ = fs::remove_file(dir.path().join("peaks"));
