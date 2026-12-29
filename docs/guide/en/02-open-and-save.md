@@ -184,7 +184,7 @@ Mermaid and Graphviz files open in the same way. See [Open formats](02-open-and-
 
 To bring a diagram in:
 
-1. Press <kbd>Ctrl+O</kbd>, drag the file onto the window, or press <kbd>Ctrl+K</kbd> and choose **Import from Lucidchart, Gliffy, Miro, GraphML, Excalidraw, Mermaid or Graphviz**.
+1. Press <kbd>Ctrl+O</kbd>, drag the file onto the window, or press <kbd>Ctrl+K</kbd> and choose **Import from Lucidchart, Gliffy, Miro, GraphML, Excalidraw or Graphviz**.
 2. Edit the imported shapes, labels and connectors as usual. If the source file contained vendor-specific widgets such as web embeds, hosted videos or external smart tables, Rosoom lists the omitted items honestly in the status bar.
 3. Press <kbd>Ctrl+S</kbd> or <kbd>Ctrl+Shift+S</kbd> to save your diagram as a standard `.drawio` file that opens in both Rosoom and draw.io. Your original export file on disk is never overwritten.
 
