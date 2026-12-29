@@ -61,6 +61,13 @@ fn around(points: &[(f32, f32)], by: f32) -> Option<sk::Rect> {
     grown(sk::Rect::from_ltrb(l, t, r, b)?, by)
 }
 
+/// A box with all of a placeholder: half of its border is outside of it.
+pub(super) fn placeholder_reach(bounds: Box2) -> Option<sk::Rect> {
+    let border = preset("rect", bounds, &[]).ok()?;
+    let by = border.iter().filter_map(|s| s.stroke.as_ref());
+    grown(box_rect(bounds)?, by.map(shaft_reach).fold(0., f32::max))
+}
+
 /// A box that holds all that an item paints, or None when it paints nothing.
 fn reach(item: &Item, tr: Transform, depth: u8) -> Option<sk::Rect> {
     if depth > 64 {
@@ -73,7 +80,7 @@ fn reach(item: &Item, tr: Transform, depth: u8) -> Option<sk::Rect> {
     };
     let own = match item {
         Item::Text(t) => box_rect(t.clip_box()),
-        Item::Placeholder { bounds, .. } => box_rect(*bounds),
+        Item::Placeholder { bounds, .. } => placeholder_reach(*bounds),
         Item::Svg(tree) => Some(tree.root().stroke_bounding_box()),
         Item::Shadow(items) => return all(items, tr),
         Item::Group {
@@ -193,6 +200,13 @@ impl<'a> Parts<'a> {
     /// canvas ends and rounded there again, so a slanted line would come out a
     /// little different on both sides, and a thin one up to a pixel aside. On
     /// the canvas of the whole picture the pixels are the same ones.
+    ///
+    /// The shadows of a Visio page are the one exception. All of a picture
+    /// share a store of work, and those for which nothing is left are not
+    /// drawn. A part has the same store for fewer shadows. So on a page with
+    /// more shadows than the whole picture has work for, a part can show one
+    /// that the whole picture leaves out, and so can one of several pictures
+    /// side by side. As long as all of them fit, the pixels are the same.
     pub fn draw(
         &self,
         (left, top, w, h): (i32, i32, u32, u32),
@@ -348,6 +362,83 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_border_of_a_placeholder_is_covered() {
+        let blank = |x: f32, y: f32| Item::Placeholder {
+            bounds: Box2::new(x, y, 60., 40.),
+            reference: "Blank".into(),
+        };
+        let (before, after) = (page(vec![blank(20., 20.)]), page(vec![blank(50.3, 45.7)]));
+        let places = changed_places(&before, &after).unwrap();
+        for scale in [5., 10.] {
+            let there = Transform::from_scale(scale, scale);
+            let shot =
+                |p: &Page| render_whole(p, 1300, 1000, there, &LocalText, &|| false).unwrap();
+            let (a, b) = (shot(&before), shot(&after));
+            let mut differ = 0;
+            for (i, (p, q)) in a.pixels().iter().zip(b.pixels()).enumerate() {
+                if p != q {
+                    differ += 1;
+                    let at = (
+                        ((i % 1300) as f32 + 0.5) / scale,
+                        ((i / 1300) as f32 + 0.5) / scale,
+                    );
+                    assert!(
+                        places.iter().any(|r| r.contains(at.0, at.1)),
+                        "differs at {at:?}, {scale} pixels to a unit"
+                    );
+                }
+            }
+            assert!(differ > 500, "{scale}");
+            // Only the border is left of the bounds and above them.
+            let edge = (20. * scale) as i32;
+            let what = format!("a placeholder at {scale}");
+            let left = (edge - 7, edge + 30, 3, 40);
+            let above = (edge + 30, edge - 7, 40, 3);
+            same_as_whole(&before, scale, &[left], &what);
+            same_as_whole(&before, scale, &[above], &what);
+            // In a group that is seen through it is on a layer of its own.
+            let through = page(vec![Item::Group {
+                opacity: 0.5,
+                transform: Transform::identity(),
+                clip: None,
+                items: before.items.clone(),
+            }]);
+            same_as_whole(&through, scale, &[left, above], &what);
+            let shot = shot(&through);
+            let border = shot.pixel(edge as u32 - 2, edge as u32 + 40).unwrap();
+            let paper = shot.pixel(4, 4).unwrap();
+            assert_ne!(border, paper, "the border in a group at {scale}");
+        }
+    }
+
+    #[test]
+    fn many_shadows_are_the_same_in_parts_and_in_the_whole() {
+        let shadow = |i: usize| {
+            let (column, row) = ((i % 40) as f32, (i / 40) as f32);
+            let (x, y) = (20. + column * 21.3, 15. + row * 13.7);
+            let layers = (0..4).map(|at| {
+                let more = at as f32 * 1.5;
+                let place = Box2::new(x - more, y - more, 24. + 2. * more, 16. + 2. * more);
+                Item::Shape(Shape {
+                    fill: Some(Fill::Solid([0, 0, 0, 40])),
+                    stroke: None,
+                    ..preset("rect", place, &[]).unwrap().remove(0)
+                })
+            });
+            Item::Shadow(layers.collect())
+        };
+        let page = page((0..1_900).map(shadow).collect());
+        // At the larger scale they take most of the work that there is.
+        for scale in [1., 1.25] {
+            let what = format!("shadows at {scale}");
+            let some = [(268, 265, 128, 128), (524, 393, 128, 128)];
+            same_as_whole(&page, scale, &some, &what);
+            // One at the border of a shadow, where only its edge is.
+            same_as_whole(&page, scale, &[(300, 300, 2, 90)], &what);
         }
     }
 

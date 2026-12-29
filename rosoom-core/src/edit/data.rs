@@ -338,7 +338,7 @@ impl DiagramPage {
     }
 }
 
-type Label = (String, Arc<[crate::label::Run]>, Option<Arc<str>>);
+type Label = (String, Arc<Vec<crate::label::Run>>, Option<Arc<str>>);
 
 /// A filled label as it is shown.
 fn content(filled: String, html: bool) -> Label {

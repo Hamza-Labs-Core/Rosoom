@@ -4,6 +4,7 @@
 use super::typeface::{BOLD, ITALIC, UNDERLINE};
 use super::*;
 use crate::formats::drawio;
+use crate::write::Purpose;
 
 /// What shapes give each other besides colours and letters, by draw.io's names.
 const PAINT: [&str; 23] = [
@@ -831,6 +832,11 @@ impl DiagramPage {
             Cell::Shape(id) => {
                 let n = self.nodes.iter().find(|n| n.id == id)?;
                 let mut text = n.style_text(self.width, self.height).ok()?;
+                if n.source_style.is_empty() && self.origin.contains_node(id) {
+                    // The usual look of a plain shape breaks lines, but the file
+                    // does not say so for this one.
+                    set_style(&mut text, "whiteSpace", None);
+                }
                 for (key, own) in INKS.into_iter().zip(n.inks()) {
                     if self.inherits(&n.source_style, key, n.group_id, own, n.plain_ink()) {
                         set_style(&mut text, key, Some("inherit"));
@@ -903,7 +909,7 @@ fn blank(width: f32, height: f32) -> Result<DiagramPage> {
 
 /// The style of the only shape or connector of a page, as a file would have it.
 fn written(page: &DiagramPage, role: &str) -> Result<String> {
-    let xml = crate::write::canonical_page(page, 0, false)?;
+    let xml = crate::write::canonical_page(page, 0, Purpose::Shown)?;
     let doc = roxmltree::Document::parse(&xml)?;
     let mut cells = doc.descendants();
     let cell = cells.find(|n| n.attribute(role) == Some("1"));
@@ -1075,7 +1081,12 @@ impl DiagramNode {
             && style_value(before, "spacing") == style_value(text, "spacing");
         take!(self, old, new: kind, source_style, fill, stroke, stroke_width, font_size,
             font_family, text_color, plain_ink, radius, headline, rtl);
-        let mut style = self.own_style().to_owned();
+        let own = if self.source_style.is_empty() {
+            sheet.unsaid_style(self).to_owned()
+        } else {
+            self.source_style.to_string()
+        };
+        let mut style = own.clone();
         if implicit_spacing {
             set_style(&mut style, "spacing", None);
         }
@@ -1086,7 +1097,9 @@ impl DiagramNode {
                 set_style(&mut style, key, asked);
             }
         }
-        self.set_source(style)?;
+        if style != own {
+            self.set_source(style)?;
+        }
         ensure!(self.source_style.len() <= MAX_STYLE, "style limit");
         Ok(())
     }
@@ -1497,7 +1510,12 @@ impl DiagramSession {
                 continue;
             }
             let mut style = outline.clone();
-            for part in n.own_style().split(';').filter(|p| !p.is_empty()) {
+            let own: &str = if n.source_style.is_empty() {
+                sheet.unsaid_style(n)
+            } else {
+                &n.source_style
+            };
+            for part in own.split(';').filter(|p| !p.is_empty()) {
                 // Bare text and shape=text both describe the old outline. A
                 // label-sized text box must also stop resizing to its contents.
                 let keep = match part.split_once('=') {

@@ -4,8 +4,13 @@
 use super::writing::Words;
 use super::*;
 use rosoom_core::INK;
-use rosoom_core::edit::{Lettering, Retype, Typeface};
+use rosoom_core::edit::{DiagramEdge, Lettering, Retype, Typeface};
 use rosoom_core::{Align, Anchor};
+
+/// How letters without a colour are shown on a page.
+type Looks = Rc<std::collections::HashMap<Lettering, rosoom_core::edit::PlainInk>>;
+/// The last ones, with the page and the state of the drawing they are for.
+pub(super) type KnownLooks = RefCell<Option<((usize, u64), Looks)>>;
 
 /// The fonts that Rosoom draws with, under the names other apps know.
 const FONTS: [&str; 7] = [
@@ -112,10 +117,12 @@ impl Editor {
             }
             return all;
         }
-        let ids: std::collections::HashSet<_> = self.cursor.nodes.iter().collect();
+        // Every shape of the page is looked up, and one or two are selected.
+        let mut ids = self.cursor.nodes.clone();
+        ids.sort_unstable();
         let nodes = self.active().nodes.iter();
         nodes
-            .filter(|n| !n.is_mute() && ids.contains(&n.id))
+            .filter(|n| ids.binary_search(&n.id).is_ok() && !n.is_mute())
             .map(|n| Lettering::Shape(n.id))
             .collect()
     }
@@ -205,9 +212,78 @@ impl Editor {
         Ok(())
     }
 
+    /// The colour that all of these letters are seen in. Those without one in
+    /// the file have the one of the page. `of_words` is for selected words only.
+    fn shown_ink(
+        &self,
+        faces: &[Typeface],
+        labels: &[Lettering],
+        of_words: bool,
+    ) -> Option<rosoom_core::Color> {
+        let page = self.active();
+        let (mut shapes, mut lines) = (Vec::new(), Vec::new());
+        for whose in labels {
+            match whose {
+                Lettering::Shape(id) => shapes.push(*id),
+                Lettering::Line(id, _) => lines.push(*id),
+            }
+        }
+        shapes.sort_unstable();
+        lines.sort_unstable();
+        let shape = |n: &DiagramNode| {
+            let words = n.html_label.as_deref().filter(|_| of_words);
+            // Words may have a black of their own.
+            n.plain_ink()
+                && shapes.binary_search(&n.id).is_ok()
+                && words.is_none_or(|html| !html.contains("color"))
+        };
+        let line = |e: &DiagramEdge| {
+            (e.plain_ink() || !e.labels.is_empty()) && lines.binary_search(&e.id).is_ok()
+        };
+        let plain = !shapes.is_empty() && page.nodes.iter().any(shape)
+            || !lines.is_empty() && page.edges.iter().any(line);
+        let looks = if plain {
+            self.plain_looks()
+        } else {
+            Default::default()
+        };
+        if looks.is_empty() {
+            return shared(faces.iter().map(|f| f.color));
+        }
+        let (seen, named): (Vec<_>, Vec<_>) = labels
+            .iter()
+            .copied()
+            .partition(|whose| looks.contains_key(whose));
+        let seen = seen
+            .iter()
+            .filter_map(|whose| Some(looks.get(whose)?.color));
+        let named = page.typefaces(&named);
+        shared(seen.chain(named.iter().map(|f| f.color)))
+    }
+
+    /// The looks of the letters without a colour. Asked for with each click, so
+    /// they are kept until the drawing changes.
+    fn plain_looks(&self) -> Looks {
+        let now = (self.page, self.session.revision());
+        let known = self.looks.borrow().clone();
+        if let Some((_, looks)) = known.filter(|(then, _)| *then == now) {
+            return looks;
+        }
+        let looks = Rc::new(self.active().plain_looks());
+        tracing::debug!(labels = looks.len(), "looked up the colours of letters");
+        *self.looks.borrow_mut() = Some((now, looks.clone()));
+        looks
+    }
+
     /// What the panel shows about the letters. What differs stays blank.
     pub(super) fn letter_selection(&self, s: &mut Selection) {
-        let faces = self.typefaces();
+        // Looked up once, as this is asked for with each change.
+        let (words, labels) = (self.words_face(), self.lettering());
+        let of_words = words.is_some();
+        let faces = match words {
+            Some(face) => vec![face],
+            None => self.active().typefaces(&labels),
+        };
         s.letters = !faces.is_empty();
         if !s.letters {
             return;
@@ -222,7 +298,10 @@ impl Editor {
         s.bold = faces.iter().all(|f| f.bold);
         s.italic = faces.iter().all(|f| f.italic);
         s.underline = faces.iter().all(|f| f.underline);
-        s.ink = color(shared(faces.iter().map(|f| f.color)).unwrap_or_default());
+        s.ink = color(
+            self.shown_ink(&faces, &labels, of_words)
+                .unwrap_or_default(),
+        );
         let sides = || faces.iter().filter_map(|f| f.align);
         s.aligns = sides().next().is_some();
         s.text_align = place(&SIDES, shared(sides().map(|(side, _)| side)));

@@ -314,13 +314,18 @@ fn a_group_and_its_shapes_pass_values_on() {
       <object id="s" label="%site% %floor% %id%" placeholders="1"><mxCell vertex="1" parent="bare"><mxGeometry x="10" y="10" width="80" height="40" as="geometry"/></mxCell></object>
     </root></mxGraphModel>"#;
     let mut s = open(xml);
-    assert_eq!(s.shown_page(0).nodes[1].label, "Riyadh 3 s");
+    // The group without a size of its own is a group too.
+    assert_eq!(s.pages()[0].nodes.len(), 3);
+    assert_eq!(s.shown_page(0).nodes[2].label, "Riyadh 3 s");
     let group = s.pages()[0].nodes[0].id;
     s.set_data(0, cell(group, data(false, &[("site", "جدة")])))
         .unwrap();
-    assert_eq!(s.shown_page(0).nodes[1].label, "جدة 3 s");
+    assert_eq!(s.shown_page(0).nodes[2].label, "جدة 3 s");
     // Out of the group, its values are out of reach.
     s.ungroup_selection(0, &[group]).unwrap();
+    assert_eq!(s.shown_page(0).nodes[1].label, "%site% 3 s");
+    let bare = s.pages()[0].nodes[0].id;
+    s.ungroup_selection(0, &[bare]).unwrap();
     assert_eq!(s.shown_page(0).nodes[0].label, "%site% %floor% s");
 }
 

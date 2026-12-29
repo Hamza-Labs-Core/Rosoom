@@ -10,7 +10,7 @@ use rosoom_core::{
     SvgTree, TextBox, Transform,
     edit::{DiagramEdge, DiagramNode, DiagramPage},
 };
-use rosoom_render::sk::{Pixmap, Rect};
+use rosoom_render::sk::{PathSegment, Pixmap, Rect};
 use std::{
     collections::{HashMap, HashSet},
     sync::LazyLock,
@@ -433,6 +433,9 @@ fn average(fill: &Fill) -> Option<Color> {
 struct Painted {
     look: Dark,
     all: Vec<(Box2, Seen)>,
+    /// The outlines of those that can have a hole, such as a frame. What lies in
+    /// the hole is on what is below.
+    holes: HashMap<usize, Outline>,
     /// Whether any of them is a tint.
     tinted: bool,
     /// Whether any of them can be so light that light ink is lost on it.
@@ -443,6 +446,85 @@ struct Painted {
     sides: HashSet<Side>,
     /// What `tones` gives for the colours of the lines so far.
     tones: HashMap<Color, Tones>,
+}
+
+/// An outline of several parts, as straight lines where it is on the page.
+struct Outline {
+    lines: Vec<[(f32, f32); 2]>,
+    rule: FillRule,
+}
+
+impl Outline {
+    /// None for a shape without a hole, and for one with so many points that
+    /// looking a place up would take long.
+    fn of(s: &Shape, t: Transform) -> Option<Self> {
+        let begins = |part: &PathSegment| matches!(part, PathSegment::MoveTo(_));
+        if s.path.segments().filter(begins).nth(1).is_none() || s.path.len() > 2000 {
+            return None;
+        }
+        let mut lines = Vec::new();
+        let (mut start, mut last) = ((0., 0.), (0., 0.));
+        for part in s.path.segments() {
+            let from = last;
+            // A curve is close enough to a few straight lines here.
+            let mut curve = |to: (f32, f32), at: &dyn Fn(f32) -> (f32, f32)| {
+                for step in 1..=8u8 {
+                    let next = at(f32::from(step) / 8.);
+                    lines.push([last, next]);
+                    last = next;
+                }
+                last = to;
+            };
+            match part {
+                PathSegment::MoveTo(p) => {
+                    lines.push([last, start]);
+                    (start, last) = ((p.x, p.y), (p.x, p.y));
+                }
+                PathSegment::LineTo(p) => {
+                    lines.push([last, (p.x, p.y)]);
+                    last = (p.x, p.y);
+                }
+                PathSegment::QuadTo(a, b) => curve((b.x, b.y), &|k| {
+                    let mix = |p: f32, a: f32, b: f32| {
+                        let n = 1. - k;
+                        n * n * p + 2. * n * k * a + k * k * b
+                    };
+                    (mix(from.0, a.x, b.x), mix(from.1, a.y, b.y))
+                }),
+                PathSegment::CubicTo(a, b, c) => curve((c.x, c.y), &|k| {
+                    let mix = |p: f32, a: f32, b: f32, c: f32| {
+                        let n = 1. - k;
+                        n * n * n * p + 3. * n * n * k * a + 3. * n * k * k * b + k * k * k * c
+                    };
+                    (mix(from.0, a.x, b.x, c.x), mix(from.1, a.y, b.y, c.y))
+                }),
+                PathSegment::Close => {
+                    lines.push([last, start]);
+                    last = start;
+                }
+            }
+        }
+        lines.push([last, start]);
+        Some(Self {
+            lines: lines.iter().map(|line| line.map(|p| moved(p, t))).collect(),
+            rule: s.rule,
+        })
+    }
+
+    /// Whether the shape is filled there.
+    fn holds(&self, (x, y): (f32, f32)) -> bool {
+        // How often the outline goes around the place.
+        let mut around = 0i32;
+        for [a, b] in &self.lines {
+            if (a.1 <= y) != (b.1 <= y) && a.0 + (y - a.1) / (b.1 - a.1) * (b.0 - a.0) > x {
+                around += if a.1 < b.1 { 1 } else { -1 };
+            }
+        }
+        match self.rule {
+            FillRule::EvenOdd => around % 2 != 0,
+            FillRule::Winding => around != 0,
+        }
+    }
 }
 
 /// A shape at its place, in its colour.
@@ -456,6 +538,7 @@ impl Painted {
         Self {
             look,
             all: Vec::new(),
+            holes: HashMap::new(),
             tinted: false,
             pale: false,
             squares: HashMap::new(),
@@ -486,9 +569,15 @@ impl Painted {
         }
     }
 
+    /// Whether one of them is seen at a place, if nothing covers it.
+    fn is_at(&self, index: usize, (x, y): (f32, f32)) -> bool {
+        let filled = |outline: &Outline| outline.holds((x, y));
+        self.all[index].0.contains(x, y) && self.holes.get(&index).is_none_or(filled)
+    }
+
     /// A shape of a drawn page. Text has no room in a thin one, so it is read on
     /// what is around.
-    fn add_shape(&mut self, s: &Shape, place: Box2) {
+    fn add_shape(&mut self, s: &Shape, place: Box2, t: Transform) {
         let look = self.look;
         let side =
             matches!(&s.fill, Some(Fill::Solid(c)) if self.sides.contains(&side_key(place, *c)));
@@ -511,6 +600,9 @@ impl Painted {
                 Seen::Own(c) | Seen::Blend(c) | Seen::Clear(c) => c[..3].iter().any(|v| *v >= 150),
                 _ => false,
             };
+            if let Some(outline) = Outline::of(s, t) {
+                self.holes.insert(self.all.len(), outline);
+            }
             self.add(place, seen);
         }
     }
@@ -547,7 +639,7 @@ impl Painted {
             (Some(_), _) => large.next(),
             _ => near.next(),
         });
-        self.pile(all.filter(|i| self.all[**i].0.contains(x, y)), &mut vec![])
+        self.pile(all.filter(|i| self.is_at(**i, (x, y))), &mut vec![])
     }
 
     /// The same for nine places on a straight line.
@@ -580,10 +672,11 @@ impl Painted {
         changes[0] = true;
         for i in &met {
             let area = self.all[*i].0;
-            if area.contains(a.0, a.1) && area.contains(b.0, b.1) {
+            let whole = !self.holes.contains_key(i);
+            if whole && area.contains(a.0, a.1) && area.contains(b.0, b.1) {
                 continue;
             }
-            let inside = places.map(|(x, y)| area.contains(x, y));
+            let inside = places.map(|place| self.is_at(*i, place));
             for (change, pair) in changes[1..].iter_mut().zip(inside.windows(2)) {
                 *change |= pair[0] != pair[1];
             }
@@ -592,9 +685,8 @@ impl Painted {
         let mut seen = Seen::Unknown;
         std::array::from_fn(|at| {
             if changes[at] {
-                let (x, y) = places[at];
                 let here = met.iter().rev();
-                seen = self.pile(here.filter(|i| self.all[**i].0.contains(x, y)), &mut clear);
+                seen = self.pile(here.filter(|i| self.is_at(**i, places[at])), &mut clear);
             }
             seen
         })
@@ -925,7 +1017,7 @@ fn settle(items: &mut [Item], t: Transform, painted: &mut Painted) {
                     }
                 }
                 painted.sides.extend(side.map(|c| side_key(place, c)));
-                painted.add_shape(s, place);
+                painted.add_shape(s, place, t);
             }
             Item::Group {
                 transform, items, ..
@@ -1201,6 +1293,10 @@ fn ground(text: &TextBox, t: Transform, painted: &Painted) -> Seen {
     let room = text.content_box();
     let (x, y) = room.center();
     let middle = painted.seen(moved((x, y), t));
+    // Most labels are one line there. Letters are not measured for them.
+    if text.is_short_line() {
+        return middle;
+    }
     // Quick, as most boxes lie on one color.
     let mut ends = [room.y + 1., room.y + room.h - 1.].into_iter();
     if ends.all(|y| painted.seen(moved((x, y), t)) == middle) {
@@ -1259,7 +1355,7 @@ fn lift(items: &mut [Item], t: Transform, painted: &mut Painted) {
                 {
                     stroke.color = readable_color(stroke.color, under, LINE_RATIO, look.ink);
                 }
-                painted.add_shape(s, place);
+                painted.add_shape(s, place, t);
             }
             Item::Connector { points, stroke } => {
                 let dim = look.is_faint(stroke.color);
@@ -1308,6 +1404,12 @@ fn lift(items: &mut [Item], t: Transform, painted: &mut Painted) {
                 text.color = readable(text.color);
                 for color in text.runs.iter_mut().filter_map(|r| r.color.as_mut()) {
                     *color = readable(*color);
+                }
+                if let Some(halo) = &mut text.halo {
+                    // The letters may be light now, so their line is dark.
+                    let on = |c: u8| contrast(text.color, [c, c, c, 255]);
+                    let other = if on(0) > on(255) { 0 } else { 255 };
+                    *halo = [other, other, other, halo[3]];
                 }
             }
             Item::Group {
@@ -2745,6 +2847,97 @@ mod tests {
         );
     }
 
+    /// A box with a hole, by the even-odd rule or by an inner outline that runs
+    /// the other way around.
+    fn frame(outer: Box2, hole: Box2, fill: Fill, even_odd: bool) -> Shape {
+        let mut path = PathBuilder::new();
+        let mut part = |b: Box2, back: bool| {
+            let mut corners = [
+                (b.x, b.y),
+                (b.x + b.w, b.y),
+                (b.x + b.w, b.y + b.h),
+                (b.x, b.y + b.h),
+            ];
+            if back {
+                corners.reverse();
+            }
+            path.move_to(corners[0].0, corners[0].1);
+            for (x, y) in &corners[1..] {
+                path.line_to(*x, *y);
+            }
+            path.close();
+        };
+        part(outer, false);
+        part(hole, !even_odd);
+        Shape {
+            role: PresetPathFill::Normal,
+            rule: if even_odd {
+                FillRule::EvenOdd
+            } else {
+                FillRule::Winding
+            },
+            path: path.finish().unwrap(),
+            fill: Some(fill),
+            stroke: None,
+        }
+    }
+
+    #[test]
+    fn what_lies_in_the_hole_of_a_frame_is_on_the_page() {
+        let (outer, hole) = (
+            Box2::new(100., 100., 400., 400.),
+            Box2::new(140., 140., 320., 320.),
+        );
+        let red = [200, 20, 20, 255];
+        let white = Some(Fill::Solid([255; 4]));
+        for look in looks() {
+            for even_odd in [true, false] {
+                let around = frame(outer, hole, Fill::Solid(red), even_odd);
+                let page = viewed_items(
+                    vec![
+                        Item::Shape(around),
+                        black_line(vec![(160., 200.), (440., 200.)]),
+                        path_box([200., 260., 100., 80.], white.clone(), None),
+                        // On the red itself.
+                        black_line(vec![(160., 120.), (440., 120.)]),
+                    ],
+                    look,
+                );
+                let lines = line_colors(&page);
+                assert!(contrast(lines[0], look.paper) >= LINE_RATIO, "{lines:?}");
+                let on_red = viewed_items(
+                    vec![
+                        path_box([100., 100., 400., 400.], Some(Fill::Solid(red)), None),
+                        black_line(vec![(160., 120.), (440., 120.)]),
+                    ],
+                    look,
+                );
+                assert_eq!(lines[1], line_colors(&on_red)[0]);
+                let Item::Shape(inner) = &page.items[2] else {
+                    panic!("no box");
+                };
+                assert_eq!(inner.fill, Some(Fill::Solid(look.panel)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_around_a_colored_shape_leaves_it_as_it_is() {
+        let (outer, hole) = (
+            Box2::new(100., 100., 400., 400.),
+            Box2::new(140., 140., 320., 320.),
+        );
+        let blue = Some(Fill::Solid([30, 60, 200, 255]));
+        let line = || black_line(vec![(160., 300.), (440., 300.)]);
+        let box_ = || path_box([140., 140., 320., 320.], blue.clone(), None);
+        for look in looks() {
+            let around = frame(outer, hole, Fill::Solid([255; 4]), true);
+            let framed = viewed_items(vec![box_(), Item::Shape(around), line()], look);
+            let alone = viewed_items(vec![box_(), line()], look);
+            assert_eq!(line_colors(&framed), line_colors(&alone));
+        }
+    }
+
     #[test]
     fn nine_places_of_a_line_show_what_each_of_them_shows() {
         for look in looks() {
@@ -2758,8 +2951,15 @@ mod tests {
                     (60. + at * 3., 40. + at)
                 };
                 let place = Box2::new(at * 37. % 900. - 50., at * 91. % 700., w, h);
-                painted.add(place, Seen::of(&Fill::Solid(color), look).unwrap());
+                if i % 5 == 0 {
+                    let hole = Box2::new(place.x + 15., place.y + 9., w - 30., h - 18.);
+                    let frame = frame(place, hole, Fill::Solid(color), i % 2 == 0);
+                    painted.add_shape(&frame, place, Transform::identity());
+                } else {
+                    painted.add(place, Seen::of(&Fill::Solid(color), look).unwrap());
+                }
             }
+            assert!(!painted.holes.is_empty());
             assert!(!painted.large.is_empty() && !painted.squares.is_empty());
             for i in 0..200u8 {
                 let at = f32::from(i);

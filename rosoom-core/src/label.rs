@@ -2,7 +2,7 @@
 //! Bounded inline formatting. No DOM, external resources or script execution.
 use crate::{Align, Color, TextBox};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 mod format;
 mod list;
@@ -22,6 +22,26 @@ pub struct Run {
     pub size: Option<f32>,
     pub color: Option<Color>,
     pub link: Option<String>,
+}
+/// Two that are equal have the same hash, as far as sizes are numbers.
+impl std::hash::Hash for Run {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.range.hash(state);
+        (self.bold, self.italic, self.underline).hash(state);
+        self.font.hash(state);
+        // The two zeros are equal.
+        self.size.map(|s| (s + 0.).to_bits()).hash(state);
+        (self.color, &self.link).hash(state);
+    }
+}
+/// Keep the runs of a label so that its copies share them. Most labels have
+/// none, and all of those share one empty list: every edit copies many of them.
+pub(crate) fn kept(runs: Vec<Run>) -> Arc<Vec<Run>> {
+    static NONE: LazyLock<Arc<Vec<Run>>> = LazyLock::new(Default::default);
+    if runs.is_empty() {
+        return NONE.clone();
+    }
+    Arc::new(runs)
 }
 fn attr<'a>(mut s: &'a str, key: &str) -> Option<&'a str> {
     while !s.trim_start().is_empty() {
@@ -200,7 +220,7 @@ pub(crate) fn is_cut(raw: &str) -> bool {
 }
 
 /// What a label has besides words.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Inside {
     pub list: bool,
     pub table: bool,

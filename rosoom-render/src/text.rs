@@ -97,6 +97,16 @@ impl OutlineBuilder for Outline<'_> {
 }
 impl TextEngine for LocalText {
     fn layout(&self, t: &TextBox) -> Result<Vec<Item>> {
+        if t.halo.is_some() {
+            // The lines lie behind all letters, not over those before them.
+            let letters = self.layout(&TextBox {
+                halo: None,
+                ..t.clone()
+            })?;
+            let mut items: Vec<_> = halos(t, &letters).map(Item::Shape).collect();
+            items.extend(letters);
+            return Ok(items);
+        }
         if t.has_math()
             && let Some(layout) = rosoom_core::math::layout_math_box(t)
         {
@@ -162,6 +172,31 @@ impl TextEngine for LocalText {
         }
         Ok(items)
     }
+}
+
+/// The lines around these letters, if the text has any.
+pub(crate) fn halos(t: &TextBox, letters: &[Item]) -> impl Iterator<Item = Shape> {
+    let shapes = letters.iter().filter_map(|item| match item {
+        Item::Shape(shape) => Some(shape),
+        _ => None,
+    });
+    let halo = t.halo.map(|color| (color, t.halo_width()));
+    shapes.filter_map(move |shape| {
+        let (color, width) = halo?;
+        // The line of a fraction is one itself.
+        let own = shape.stroke.as_ref().map_or(0., |s| s.width);
+        Some(Shape {
+            fill: None,
+            stroke: Some(Stroke {
+                color,
+                width: width + own,
+                cap: LineCap::Round,
+                join: LineJoin::Round,
+                ..Stroke::default()
+            }),
+            ..shape.clone()
+        })
+    })
 }
 
 fn layout_math_items(t: &TextBox, layout: rosoom_core::math::MathBoxLayout) -> Result<Vec<Item>> {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+use crate::write::Purpose;
 
 impl DiagramEdge {
     // A new parent means a new local coordinate space. Keep world coordinates
@@ -255,12 +256,8 @@ impl DiagramPage {
             !p.nodes.is_empty() || !p.edges.is_empty(),
             "empty selection"
         );
+        p.fit_groups();
         Ok(p)
-    }
-
-    /// Has the file a label of a group that is not shown here?
-    pub fn hides_a_label(&self) -> bool {
-        self.origin.hides_a_label()
     }
 
     pub fn clipboard_xml(
@@ -272,7 +269,7 @@ impl DiagramPage {
     }
 
     fn fragment_xml(&self) -> Result<String> {
-        let xml = crate::write::canonical_page(self, 0, true)?;
+        let xml = crate::write::canonical_page(self, 0, Purpose::Saved)?;
         let start = xml.find("<mxGraphModel").context("model")?;
         let end = xml.rfind("</mxGraphModel>").context("model")? + "</mxGraphModel>".len();
         let text = &xml[start..end];
@@ -310,8 +307,6 @@ impl DiagramSession {
         dx: f32,
         dy: f32,
     ) -> Result<Vec<u64>> {
-        // It is not among the nodes, so it would be left out.
-        ensure!(!source.hides_a_label(), Refusal::BareLabel);
         let ids = self.paste_cells(
             page,
             layer,
@@ -370,6 +365,7 @@ impl DiagramSession {
         self.pages[page]
             .edges
             .retain(|e| e.locked || !edges.contains(&e.id));
+        self.pages[page].refit();
         Ok(())
     }
 
@@ -409,6 +405,7 @@ impl DiagramSession {
             .collect();
         self.delete_nodes_raw(page, ids)?;
         self.pages[page].edges.retain(|e| !edges.contains(&e.id));
+        self.pages[page].refit();
         Ok(())
     }
 
@@ -467,7 +464,7 @@ impl DiagramSession {
             .nodes
             .iter()
             .filter(|n| moving.contains(&n.id))
-            .map(|n| (n.id, n.bounds))
+            .map(|n| (n.id, n.base()))
             .collect();
         ensure!(positions.len() == moving.len(), "missing selection");
         let containers = p.containers();
@@ -556,6 +553,7 @@ impl DiagramSession {
                 e.reparent_selection(Some(id));
             }
         }
+        p.refit();
         Ok(id)
     }
 
@@ -613,6 +611,7 @@ impl DiagramSession {
                 e.reparent_selection(parent);
             }
         }
+        p.refit();
         kept.retain(|id| !children.contains(id));
         children.extend(kept);
         Ok(children)

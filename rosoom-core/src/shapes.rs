@@ -1968,8 +1968,8 @@ impl edit::DiagramNode {
             .flatten()
             .map(|c| (self.bounds, c));
         // The title is on top of the body. One without a height has no fill.
-        let start = edit::style_value(&self.source_style, "startSize");
-        let bare = titled && start.and_then(|v| v.parse::<f32>().ok()) == Some(0.);
+        let start = || edit::style_value(&self.source_style, "startSize");
+        let bare = titled && start().and_then(|v| v.parse::<f32>().ok()) == Some(0.);
         body.into_iter()
             .chain(self.fill.filter(|_| !bare).map(|c| (title, c)))
     }

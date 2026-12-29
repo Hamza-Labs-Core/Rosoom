@@ -59,6 +59,11 @@ impl std::fmt::Display for WorkLimit {
 }
 impl std::error::Error for WorkLimit {}
 
+/// Whether a page was not drawn because that would take too much work.
+pub fn is_too_much_work(error: &anyhow::Error) -> bool {
+    error.is::<WorkLimit>()
+}
+
 // Work is counted in nominal nanoseconds, measured on an optimized build:
 // per-sample shader cost, per-scanline active edges and per-call path setup.
 const WORK: f64 = 8.0e8;
@@ -275,7 +280,7 @@ fn group_bounds(items: &[Item], tr: Transform, depth: u8) -> Option<sk::Rect> {
         };
         let r = match i {
             Item::Text(t) => box_rect(t.clip_box()),
-            Item::Placeholder { bounds, .. } => box_rect(*bounds),
+            Item::Placeholder { bounds, .. } => patch::placeholder_reach(*bounds),
             Item::Svg(t) => Some(t.root().stroke_bounding_box()),
             Item::Shadow(items) => group_bounds(items, Transform::identity(), depth + 1),
             Item::Group {
@@ -425,7 +430,7 @@ pub fn render_whole(
         beside: false,
     };
     let output = paint_viewport(p, w, h, tr, text, cancel, canvas)?;
-    ensure!(!output.partial, "incomplete preview");
+    ensure!(!output.partial, WorkLimit);
     Ok(output.pixmap)
 }
 /// Render one of several pictures that are shown side by side: each line goes
@@ -446,7 +451,7 @@ pub fn render_tile(
         beside: true,
     };
     let output = paint_viewport(p, w, h, tr, text, cancel, canvas)?;
-    ensure!(may_be_partial || !output.partial, "incomplete preview");
+    ensure!(may_be_partial || !output.partial, WorkLimit);
     Ok(output)
 }
 /// What a page is drawn on, and how many times the usual work it may take.

@@ -10,11 +10,13 @@ const LOOKED_AT: usize = 64;
 
 /// The picture, and what its letters are for: the topmost thing with a colour
 /// under each of the first shapes with a label. It is made once per drag, and
-/// again only when that changes, or the look of the page. Off the dark page the
-/// letters are the same everywhere.
+/// again only when that changes, or the look of the page. Where nothing is dark
+/// the letters are the same everywhere.
 #[derive(Clone)]
 pub(super) struct StandIn {
     look: Option<Dark>,
+    /// Its letters are the same wherever it goes.
+    fixed: bool,
     /// How far on it was when the ground was last looked at.
     by: Point,
     ground: Vec<Option<u64>>,
@@ -80,7 +82,7 @@ impl StandIn {
         let source = &session.pages()[page];
         let look = dark_look(ui).filter(|_| source.background_color().is_none());
         let mut known = known.filter(|k| k.look == look);
-        if let Some(known) = known.take_if(|k| look.is_none() || k.by == by) {
+        if let Some(known) = known.take_if(|k| k.fixed || k.by == by) {
             return (known, None);
         }
         if let Some(known) = known.take_if(|k| k.next > begun) {
@@ -91,7 +93,9 @@ impl StandIn {
         let count = known.as_ref().map_or((0, 0), |k| k.count);
         let mut under: Vec<&DiagramNode> = Vec::new();
         let mut ground = Vec::new();
-        if look.is_some() {
+        // Letters without a colour go by what is under them on any page.
+        let fixed = look.is_none() && !(source.plain_ink_varies() || around.plain_ink_varies());
+        if !fixed {
             let mut moving = source.below(nodes.to_vec());
             moving.extend(nodes);
             let (left, top) = (b.x + by.0, b.y + by.1);
@@ -133,8 +137,15 @@ impl StandIn {
         });
         let whole = session.shown_page(page);
         let art = drag_image(ui, &whole, nodes, b, under.collect());
+        tracing::debug!(
+            shapes = nodes.len(),
+            under = ground.len(),
+            fixed,
+            "made the picture of what is dragged"
+        );
         let made = Self {
             look,
+            fixed,
             by,
             ground,
             art: art.unwrap_or_default(),
@@ -146,8 +157,8 @@ impl StandIn {
     }
 }
 
-/// Draw these shapes of a page, which have the place `b` there. On the dark page
-/// their letters are for lying on the shapes `under` them.
+/// Draw these shapes of a page, which have the place `b` there. Their letters
+/// are for lying on the shapes `under` them.
 pub(super) fn drag_image(
     ui: &EditorWindow,
     whole: &DiagramPage,
@@ -170,6 +181,9 @@ pub(super) fn drag_image(
         dark::readable_on(&mut page, around, look);
         page
     } else {
+        if !under.is_empty() {
+            wear_looks_on(&mut part, under);
+        }
         part.lower()?
     };
     // Only the shapes, not the page of the file.
@@ -201,6 +215,18 @@ pub(super) fn drag_image(
     Ok(Image::from_rgba8_premultiplied(
         SharedPixelBuffer::clone_from_slice(frame.pixmap.data(), width, height),
     ))
+}
+
+/// Give letters without a colour the look they have over these shapes, which are
+/// not in the picture themselves.
+fn wear_looks_on(part: &mut DiagramPage, mut under: Vec<DiagramNode>) {
+    // A copy lies over the shape it is of, which has the same number.
+    for (i, n) in under.iter_mut().enumerate() {
+        n.id = u64::MAX - i as u64;
+    }
+    let mut both = part.clone();
+    both.nodes.splice(0..0, under);
+    part.wear_plain_looks(&both.plain_looks());
 }
 
 impl Editor {

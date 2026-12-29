@@ -214,6 +214,9 @@ fn every_key_is_one_step_in_both_scripts() {
     for (keys, letters) in all {
         let mut after = Vec::new();
         for letter in letters {
+            // On an Arabic keyboard, V types a bracket with Shift.
+            let place = if *letter == "{" { "v" } else { "" };
+            h.0.set_key_place(place.into());
             h.0.invoke_command(Command::SelectAll);
             h.chord(&keys(letter));
             assert!(h.0.get_error().is_empty(), "{}", h.0.get_error());
@@ -223,6 +226,26 @@ fn every_key_is_one_step_in_both_scripts() {
             assert_eq!(before, h.text(), "{letter} is not one step");
         }
         assert!(after.iter().all(|a| *a == after[0]), "{letters:?} differ");
+    }
+}
+
+/// An English keyboard has the brackets beside P.
+#[test]
+fn a_bracket_key_does_not_arrange_shapes() {
+    let h = Hand::three();
+    let before = h.text();
+    for all in [false, true] {
+        if all {
+            h.0.invoke_command(Command::SelectAll);
+        } else {
+            h.button(110., 110., true);
+            h.button(110., 110., false);
+        }
+        for letter in ["[", "{"] {
+            h.0.set_key_place("".into());
+            h.chord(&shifted(letter));
+            assert_eq!(before, h.text(), "{letter}");
+        }
     }
 }
 
@@ -238,6 +261,9 @@ fn forward_and_backward_with_the_keys() {
     h.button(110., 110., true);
     h.button(110., 110., false);
     for (letter, want) in [("F", "BAC"), ("B", "ABC"), ("[", "BAC"), ("لآ", "ABC")] {
+        // On an Arabic keyboard, F types a bracket with Shift.
+        let place = if letter == "[" { "f" } else { "" };
+        h.0.set_key_place(place.into());
         h.chord(&shifted(letter));
         assert_eq!(order(&h), want, "{letter}");
     }

@@ -529,43 +529,185 @@ fn joined(id: &str, from: &str, to: &str) -> String {
     )
 }
 
+/// The ends of a connector on the page.
+fn ends(s: &DiagramSession, label: &str) -> [(f32, f32); 2] {
+    let page = &s.pages()[0];
+    let edge = page.edges.iter().find(|e| e.label == label).expect(label);
+    let line = page.outline(edge);
+    [line[0], line[line.len() - 1]]
+}
+
+/// Its box is that of what is in it, and its place in the file is an origin.
 #[test]
-fn a_group_without_a_size_is_not_edited_where_something_could_be_lost() {
-    let why = |cells: &[String]| {
-        let error = DiagramSession::from_drawio(file(&cells.concat()).as_bytes()).err();
-        error.map(|e| Refusal::of(&e).unwrap_or_else(|| panic!("{e:#}")))
-    };
-    let shape = |id: &str, parent: &str| cell(id, parent, id, BOX, [30, 40, 60, 20]);
-    let sized = |id: &str, parent: &str| cell(id, parent, "", "group;", [100, 100, 300, 200]);
-    let (a, o) = (shape("a", "g"), shape("o", "1"));
-    for label in ["Bare", ""] {
-        let g = bare("g", "1", label);
-        for (from, to) in [("o", "g"), ("g", "o")] {
-            let cells = [g.clone(), a.clone(), o.clone(), joined("l", from, to)];
-            assert_eq!(why(&cells), Some(Refusal::BareEnd), "{label} {from}");
+fn a_group_without_a_size_is_as_large_as_what_is_in_it() {
+    for (name, inner) in [("Team", "Inner"), ("الفريق", "الداخلية")] {
+        let at = |id: &str, parent: &str, label: &str, style: &str, [x, y]: [i32; 2]| {
+            format!(
+                r#"<mxCell id="{id}" value="{label}" style="group;transparentBounds=1;{style}" vertex="1" parent="{parent}"><mxGeometry x="{x}" y="{y}" as="geometry"/></mxCell>"#
+            )
+        };
+        let cells = [
+            at("g", "1", name, "fontSize=14;", [100, 50]),
+            cell("a", "g", "A", BOX, [20, 40, 60, 30]),
+            at("in", "g", inner, "groupPadding=10 20;", [-40, 100]),
+            cell("b", "in", "B", BOX, [10, 20, 60, 30]),
+            cell("o", "1", "O", BOX, [400, 100, 60, 40]),
+            joined("l", "o", "g"),
+        ];
+        let xml = file(&cells.concat());
+        let mut s = open(&xml);
+        assert_eq!(edited(&s), viewed(&xml));
+        let first = saved(&s);
+        // B is at 70, 170 and has 20 at its sides, and 10 above and below.
+        assert_eq!(bounds(&s, inner), [50., 160., 100., 50.]);
+        assert_eq!(bounds(&s, name), [50., 90., 130., 120.]);
+        assert_eq!(node(&s, "B").group_id, Some(node(&s, inner).id));
+        assert_eq!(ends(&s, "l")[1].0, 180., "at its border");
+
+        let id = |s: &DiagramSession, label: &str| node(s, label).id;
+        // What is in it moves: it grows, and only that shape is written.
+        s.move_node(0, id(&s, "A"), 100., -30.).unwrap();
+        assert_eq!(bounds(&s, name), [50., 60., 230., 150.]);
+        assert_eq!(ends(&s, "l")[1].0, 280.);
+        let after = holds(&s);
+        for cell in cells.iter().filter(|c| !c.contains(r#"id="a""#)) {
+            assert!(after.contains(cell.as_str()), "{cell}\n{after}");
         }
-        // A connector to what is in it is no reason.
-        let cells = [g.clone(), a.clone(), o.clone(), joined("l", "o", "a")];
-        assert_eq!(why(&cells), None);
-        // In a group with a size or without one, or in a shape, or around one.
-        let refused = (!label.is_empty()).then_some(Refusal::BareLabel);
-        let inner = bare("g", "out", label);
-        for outer in [sized("out", "1"), bare("out", "1", ""), shape("out", "1")] {
-            assert_eq!(why(&[outer, inner.clone(), a.clone()]), refused);
+        assert!(s.undo());
+        assert_eq!(saved(&s), first);
+        assert_eq!(bounds(&s, name), [50., 90., 130., 120.]);
+
+        // The whole group moves: only its origin is written.
+        for _ in 0..3 {
+            s.move_node(0, id(&s, name), 10., 20.).unwrap();
         }
-        for inner in [sized("in", "g"), bare("in", "g", "")] {
-            assert_eq!(why(&[g.clone(), inner, shape("a", "in")]), refused);
+        assert_eq!(bounds(&s, name), [80., 150., 130., 120.]);
+        let after = holds(&s);
+        assert!(after.contains(r#"<mxGeometry x="130" y="110" as="geometry"/>"#));
+        for cell in &cells[1..] {
+            assert!(after.contains(cell.as_str()), "{cell}\n{after}");
         }
+        while s.undo() {}
+        assert_eq!(saved(&s), first);
+
+        // A larger box: what is in it grows.
+        let next = Box2::new(20., 40., 260., 240.);
+        s.resize_node(0, id(&s, name), next).unwrap();
+        assert_eq!(bounds(&s, "A"), [160., 40., 120., 60.]);
+        let b = bounds(&s, name);
+        assert!(
+            (b[0] - 20.).abs() < 25. && (b[2] - 260.).abs() < 50.,
+            "{b:?}"
+        );
+        let xml = holds(&s);
+        same(&s, &open(&xml), "resized");
+        assert!(s.undo());
+        assert_eq!(saved(&s), first);
+
+        // Turned and flipped with what is in it.
+        for motion in [Motion::FlipAcross, Motion::TurnRight] {
+            assert!(s.stir_nodes(0, &[id(&s, name)], motion).unwrap());
+            same(&s, &open(&holds(&s)), "stirred");
+        }
+        while s.undo() {}
+        assert_eq!(saved(&s), first);
+
+        // Without A it is as large as the other one in it, and with nothing in
+        // it, it is where it was.
+        s.remove_selection(0, &[id(&s, "A")]).unwrap();
+        assert_eq!(bounds(&s, name), [50., 160., 100., 50.]);
+        same(&s, &open(&holds(&s)), "less");
+        s.remove_selection(0, &[id(&s, inner)]).unwrap();
+        assert_eq!(bounds(&s, name), [100., 50., 1., 1.]);
+        same(&s, &open(&holds(&s)), "empty");
+        while s.undo() {}
+        assert_eq!(saved(&s), first);
+
+        // Its label goes along in a copy.
+        let copied = s.pages()[0].clipboard_xml(&[id(&s, name)], None).unwrap();
+        let mut blank = DiagramSession::new_blank(850., 500.).unwrap();
+        blank
+            .paste_page(0, 0, &open(&copied).pages()[0], 5., 5.)
+            .unwrap();
+        assert_eq!(bounds(&blank, name), [55., 95., 130., 120.]);
+        assert_eq!(bounds(&blank, inner), [55., 165., 100., 50.]);
+        let xml = holds(&blank);
+        assert_eq!(xml.matches("transparentBounds=1").count(), 2, "{xml}");
+        assert_eq!(xml.matches("groupPadding").count(), 1, "{xml}");
+        // One in it that is moved makes the copy grow as well.
+        let b = id(&blank, "B");
+        blank.move_node(0, b, 200., 0.).unwrap();
+        assert_eq!(bounds(&blank, inner), [255., 165., 100., 50.]);
+        assert_eq!(bounds(&blank, name), [125., 95., 230., 120.]);
+        same(&blank, &open(&holds(&blank)), "copied");
+
+        // Taken apart, what was in it stays where it was.
+        let line = s.pages()[0].edges[0].id;
+        s.delete_edge(0, line).unwrap();
+        s.ungroup_selection(0, &[id(&s, name)]).unwrap();
+        assert_eq!(bounds(&s, "A"), [120., 90., 60., 30.]);
+        assert_eq!(bounds(&s, inner), [50., 160., 100., 50.]);
+        same(&s, &open(&holds(&s)), "taken apart");
     }
-    // Pasting would leave the label out, so it is refused too.
-    let source = open(&file(&(bare("g", "1", "Bare") + &a)));
-    assert!(source.pages()[0].hides_a_label());
-    let mut s = DiagramSession::new_blank(850., 500.).unwrap();
-    let error = s.paste_page(0, 0, &source.pages()[0], 0., 0.).unwrap_err();
-    assert_eq!(Refusal::of(&error), Some(Refusal::BareLabel));
-    assert!(s.pages()[0].nodes.is_empty());
-    // A label that is shown is not said to be hidden.
-    assert!(!open(&drawing()).pages()[0].hides_a_label());
+}
+
+/// The bends and the free ends of a line in it count too.
+#[test]
+fn a_line_makes_a_group_without_a_size_larger() {
+    let line = r#"<mxCell id="l" value="l" style="html=0;endArrow=none;edgeStyle=none;" edge="1" parent="g" source="a"><mxGeometry relative="1" as="geometry"><mxPoint x="5" y="5" as="sourcePoint"/><mxPoint x="200" y="60" as="targetPoint"/><Array as="points"><mxPoint x="150" y="120"/></Array></mxGeometry></mxCell>"#;
+    let xml = file(&(bare("g", "1", "Team") + &cell("a", "g", "A", BOX, [30, 40, 60, 20]) + line));
+    let mut s = open(&xml);
+    let first = saved(&s);
+    // The place of the end that is at A does not count.
+    assert_eq!(bounds(&s, "Team"), [30., 40., 170., 80.]);
+    assert_eq!(edited(&s), viewed(&xml));
+    let edge = s.pages()[0].edges[0].id;
+    assert!(s.move_edge(0, edge, 0., 50.).unwrap());
+    assert_eq!(bounds(&s, "Team"), [30., 40., 170., 130.]);
+    same(&s, &open(&saved(&s)), "moved");
+    s.delete_edge(0, edge).unwrap();
+    assert_eq!(bounds(&s, "Team"), [30., 40., 60., 20.]);
+    while s.undo() {}
+    assert_eq!(saved(&s), first);
+    assert_eq!(bounds(&s, "Team"), [30., 40., 170., 80.]);
+}
+
+/// One that is hidden or locked is no reason to keep the file from being
+/// edited, and neither is one that something else is around.
+#[test]
+fn groups_without_a_size_are_open_for_editing() {
+    let a = cell("a", "g", "A", BOX, [30, 40, 60, 20]);
+    let o = cell("o", "1", "O", BOX, [300, 40, 60, 20]);
+    let outer = cell("out", "1", "Outer", BOX, [10, 20, 200, 100]);
+    let locked = bare("g", "1", "Team").replace("group;", "group;locked=1;");
+    let hidden = bare("g", "1", "Team").replace("vertex", r#"visible="0" vertex"#);
+    // Without the key, but with no size either.
+    let plain = bare("g", "1", "Team").replace("transparentBounds=1;", "");
+    // A size that draw.io does not look at.
+    let sized = cell(
+        "g",
+        "1",
+        "Team",
+        "group;transparentBounds=1;",
+        [0, 0, 500, 500],
+    );
+    for (group, corner) in [
+        (bare("g", "1", "Team"), [30., 40.]),
+        (outer + &bare("g", "out", "Team"), [40., 60.]),
+        (locked, [30., 40.]),
+        (hidden, [30., 40.]),
+        (plain, [30., 40.]),
+        (sized, [30., 40.]),
+    ] {
+        let xml = file(&[&*group, &a, &o, &joined("l", "o", "g")].concat());
+        let mut s = open(&xml);
+        let [x, y] = corner;
+        assert_eq!(bounds(&s, "Team"), [x, y, 60., 20.], "{group}");
+        assert_eq!(edited(&s), viewed(&xml), "{group}");
+        let o = node(&s, "O").id;
+        s.move_node(0, o, 10., 10.).unwrap();
+        assert!(saved(&s).contains(&group), "{group}");
+    }
 }
 
 /// A shape or a group: its label, that of its group, whether it is one, and
@@ -637,7 +779,7 @@ fn no_edit_of_groups_loses_anything_in_the_file() {
             shape("C", "h", [240, 40]),
             bare("k", "h", ""),
             shape("D", "k", [240, 140]),
-            // One with a label of its own that is not shown.
+            // One with a label of its own.
             bare("g", "1", "Bare"),
             shape("E", "g", [500, 60]),
             shape("F", "g", [500, 160]),
@@ -710,10 +852,8 @@ fn no_edit_of_groups_loses_anything_in_the_file() {
                 assert_eq!(parts(&before).1, parts(&s).1, "{when}");
             }
             let xml = saved(&s);
-            assert!(xml.contains(r#"value="Bare""#), "{when}: {xml}");
             let again = open(&xml);
             same(&s, &again, &when);
-            assert!(again.pages()[0].hides_a_label(), "{when}");
             match roll(4) {
                 0 if done.is_ok() && s.undo() => {
                     // A turn that changes nothing is no step of its own.
@@ -801,13 +941,12 @@ fn a_group_without_a_size_does_not_keep_the_file_from_being_edited() {
     let shapes =
         cell("a", "g", "A", BOX, [30, 40, 60, 20]) + &cell("b", "g", "B", BOX, [130, 40, 60, 20]);
     let mut s = open(&file(&(bare.to_owned() + &shapes)));
-    // The label stays in the file, and all else is there again.
+    // The group stays as it is in the file, and all else is there again.
     let check = |s: &DiagramSession, when: &str, labels: &[&str]| {
         let xml = saved(s);
         assert!(xml.contains(bare), "{when}: {xml}");
         let again = open(&xml);
         same(s, &again, when);
-        assert!(again.pages()[0].hides_a_label(), "{when}");
         let mut found: Vec<_> = again.pages()[0].nodes.iter().map(|n| &n.label).collect();
         found.sort();
         assert_eq!(found, labels, "{when}");
@@ -816,27 +955,27 @@ fn a_group_without_a_size_does_not_keep_the_file_from_being_edited() {
     let ids = [node(&s, "A").id, node(&s, "B").id];
     let mut steps = vec![s.clone()];
     s.move_node(0, ids[0], 5., 5.).unwrap();
-    let again = check(&s, "moved", &["A", "B"]);
+    let again = check(&s, "moved", &["A", "B", "Bare"]);
     assert_eq!(bounds(&again, "A"), [35., 45., 60., 20.]);
 
-    // Shapes of the group are copied, though the page hides a label.
+    // Shapes of the group are copied without it.
     steps.push(s.clone());
     let copied = s.pages()[0].clipboard_xml(&ids, None).unwrap();
     s.paste_page(0, 0, &open(&copied).pages()[0], 0., 100.)
         .unwrap();
-    check(&s, "pasted", &["A", "A", "B", "B"]);
+    check(&s, "pasted", &["A", "A", "B", "B", "Bare"]);
     steps.push(s.clone());
     s.duplicate_selection(0, 0, &ids, None, (0., 200.)).unwrap();
-    check(&s, "duplicated", &["A", "A", "A", "B", "B", "B"]);
+    check(&s, "duplicated", &["A", "A", "A", "B", "B", "B", "Bare"]);
     steps.push(s.clone());
     s.remove_selection(0, &ids).unwrap();
-    check(&s, "deleted", &["A", "A", "B", "B"]);
+    check(&s, "deleted", &["A", "A", "B", "B", "Bare"]);
 
     let labels: [&[&str]; 4] = [
-        &["A", "B"],
-        &["A", "B"],
-        &["A", "A", "B", "B"],
-        &["A", "A", "A", "B", "B", "B"],
+        &["A", "B", "Bare"],
+        &["A", "B", "Bare"],
+        &["A", "A", "B", "B", "Bare"],
+        &["A", "A", "A", "B", "B", "B", "Bare"],
     ];
     for (before, labels) in steps.iter().zip(labels).rev() {
         assert!(s.undo());
@@ -888,11 +1027,6 @@ fn a_file_that_is_refused_says_why() {
             Refusal::OnConnector,
             line("") + &shape("badge", "line", "") + &shape("inner", "badge", "")
                 + &line(r#" source="inner""#).replace("line", "second"),
-        ),
-        (Refusal::BareEnd, bare("bare", "1", "") + &line(r#" source="bare""#)),
-        (
-            Refusal::BareLabel,
-            shape("out", "1", "group;") + &bare("bare", "out", "Team"),
         ),
         (
             Refusal::LongStyle,

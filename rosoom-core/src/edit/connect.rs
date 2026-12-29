@@ -1135,9 +1135,16 @@ impl DiagramPage {
         };
         let (from_node, from_point) = split(from);
         let (to_node, to_point) = split(to);
+        // On a dark page the usual ink would be lost.
+        let plain_ink = self.loses(if curved { stroke.color } else { INK });
+        let label_color = if plain_ink {
+            Some(crate::plain_ink::BLACK)
+        } else {
+            curved.then_some(stroke.color)
+        };
         DiagramEdge {
             html_label: None,
-            runs: Default::default(),
+            runs: crate::label::kept(vec![]),
             lost_formatting: false,
             local_from: None,
             local_to: None,
@@ -1157,9 +1164,10 @@ impl DiagramPage {
             labels: Vec::new(),
             along_curve: false,
             rtl: None,
-            label_color: curved.then_some(stroke.color),
+            label_color,
             label_color_explicit: false,
-            plain_ink: false,
+            plain_ink,
+            halo: None,
             font_size: None,
             font_family: "Alexandria".into(),
             font_style: 0,
@@ -1380,6 +1388,7 @@ impl DiagramSession {
         let updated = self.pages[page].routed(edge.with_terminal(start, to));
         self.checkpoint();
         self.pages[page].edges[index] = updated;
+        self.pages[page].refit();
         Ok(true)
     }
 
@@ -1430,6 +1439,7 @@ impl DiagramSession {
         for (index, edge) in changed {
             self.pages[page].edges[index] = edge;
         }
+        self.pages[page].refit();
         Ok(true)
     }
 

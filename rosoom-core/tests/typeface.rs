@@ -3,7 +3,9 @@
 //! and what stays as it was.
 use rosoom_core::{
     Align, Anchor, Box2,
-    edit::{DiagramSession, Lettering, NodeKind, Place, Port, Retype, RouteKind, Terminal},
+    edit::{
+        DiagramSession, Lettering, NodeKind, Place, Port, Repaint, Retype, RouteKind, Terminal,
+    },
     write::write_drawio,
 };
 
@@ -225,4 +227,127 @@ fn web_fonts_follow_only_the_original_family() {
     assert_eq!(write_drawio(&s).unwrap(), before);
     assert!(s.redo());
     assert_eq!(write_drawio(&s).unwrap(), after);
+}
+
+/// A connector with two labels, of which some letters look different.
+fn formatted(own: &str, more: &str) -> DiagramSession {
+    let value = |html: &str| html.replace('<', "&lt;").replace('>', "&gt;");
+    let file = format!(
+        r##"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="{}" style="html=1;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="20" y="20" as="sourcePoint"/><mxPoint x="420" y="20" as="targetPoint"/></mxGeometry></mxCell><mxCell id="l" value="{}" style="edgeLabel;html=1;" vertex="1" connectable="0" parent="e"><mxGeometry x="0.6" relative="1" as="geometry"/></mxCell></root></mxGraphModel>"##,
+        value(own),
+        value(more)
+    );
+    DiagramSession::from_drawio(file.as_bytes()).unwrap()
+}
+
+#[test]
+fn the_formatting_of_a_connectors_labels_can_be_read_and_compared() {
+    use std::hash::{DefaultHasher, Hasher};
+    let sum = |s: &DiagramSession| {
+        let mut all = DefaultHasher::new();
+        s.pages()[0].edges[0].hash_label_format(&mut all);
+        all.finish()
+    };
+    let (own, more) = ("Pay now", "نعم 7");
+    let plain = formatted(own, more);
+    let labels = [
+        ("Pay <b>now</b>", more),
+        ("<b>Pay</b> now", more),
+        ("Pay <i>now</i>", more),
+        ("Pay <u>now</u>", more),
+        ("Pay <font color='#ff0000'>now</font>", more),
+        ("Pay <font color='#0000ff'>now</font>", more),
+        ("Pay <font style='font-size: 20px'>now</font>", more),
+        ("Pay <font face='Courier New'>now</font>", more),
+        (own, "<b>نعم</b> 7"),
+        (own, "نعم <b>7</b>"),
+        ("Pay now<hr>", more),
+    ];
+    let mut known = vec![sum(&plain)];
+    for (own, more) in labels {
+        let s = formatted(own, more);
+        let edge = &s.pages()[0].edges[0];
+        assert_eq!((edge.label.trim(), edge.labels.len()), ("Pay now", 1));
+        let this = sum(&s);
+        assert!(!known.contains(&this), "{own} | {more}");
+        known.push(this);
+        assert_eq!(this, sum(&formatted(own, more)), "{own} | {more}");
+        assert_eq!(this, sum(&reopen(&s)), "after a save: {own} | {more}");
+    }
+
+    // Which letters they are, for each label.
+    let s = formatted("Pay <b>now</b>", "نعم <font color='#ff0000'>7</font>");
+    let edge = &s.pages()[0].edges[0];
+    let of = |label| edge.label_format(label).unwrap();
+    let bold = of(None).runs.iter().find(|r| r.bold).unwrap();
+    assert_eq!(&edge.label[bold.range.clone()], "now");
+    let one = edge.labels[0].id;
+    let red = of(Some(one)).runs.iter();
+    let mut red = red.filter(|r| r.color == Some([255, 0, 0, 255]));
+    assert_eq!(&edge.labels[0].text[red.next().unwrap().range.clone()], "7");
+    assert!(!of(None).inside.rule);
+    assert!(edge.label_format(Some(one + 1000)).is_none());
+    let ruled = formatted("Pay now<hr>", more);
+    let ruled = ruled.pages()[0].edges[0].label_format(None).unwrap().inside;
+    assert!(ruled.rule);
+}
+
+#[test]
+fn many_shapes_are_painted_in_one_step() {
+    let mut s = DiagramSession::new_blank(4000., 4000.).unwrap();
+    let mut ids = Vec::new();
+    for i in 0..512 {
+        let (x, y) = ((i % 25) as f32 * 150., (i / 25) as f32 * 90.);
+        let place = Box2::new(x, y, 120., 60.);
+        ids.push(s.add_node(0, NodeKind::Rectangle, place, "طلب").unwrap());
+    }
+    let before = s.pages()[0].clone();
+    let changes = [
+        Repaint::Fill(Some(RED)),
+        Repaint::Stroke([1, 2, 3, 255]),
+        Repaint::Width(4.),
+        Repaint::Ink([255; 4]),
+    ];
+    assert!(s.repaint(0, &ids, &changes).unwrap());
+    assert!(!s.repaint(0, &ids, &changes).unwrap(), "nothing new");
+    for doc in [&s, &reopen(&s)] {
+        assert_eq!(doc.pages()[0].nodes.len(), 512);
+        for n in &doc.pages()[0].nodes {
+            assert_eq!((n.fill, n.stroke), (Some(RED), [1, 2, 3, 255]));
+            assert_eq!((n.stroke_width, n.text_color), (4., [255; 4]));
+        }
+    }
+    let after = s.pages()[0].clone();
+    assert!(s.undo());
+    assert!(s.pages()[0] == before, "one step takes all of it back");
+    assert!(s.redo());
+    assert!(s.pages()[0] == after);
+    assert!(s.repaint(0, &ids[..2], &[Repaint::Fill(None)]).unwrap());
+    assert_eq!(s.pages()[0].nodes[1].fill, None);
+    assert_eq!(s.pages()[0].nodes[2].fill, Some(RED));
+}
+
+#[test]
+fn a_shape_that_cannot_be_painted_leaves_all_as_they_were() {
+    let (mut s, _) = drawing();
+    let ids: Vec<u64> = s.pages()[0].nodes.iter().map(|n| n.id).collect();
+    let red = [Repaint::Fill(Some(RED))];
+    let before = s.pages()[0].clone();
+    let revision = s.revision();
+    for width in [f32::NAN, -1., 65.] {
+        assert!(
+            s.repaint(0, &ids, &[red[0], Repaint::Width(width)])
+                .is_err()
+        );
+    }
+    assert!(s.repaint(0, &[], &red).is_err());
+    assert!(s.repaint(7, &ids, &red).is_err());
+    assert!(s.repaint(0, &[ids[0], 987_654], &red).is_err());
+    assert_eq!(s.revision(), revision);
+    assert!(s.pages()[0] == before);
+    let mut layer = s.pages()[0].layers[0].clone();
+    layer.locked = true;
+    s.change_layer(0, 0, layer).unwrap();
+    assert!(s.repaint(0, &ids, &red).is_err());
+    assert_eq!(s.pages()[0].nodes[0].fill, before.nodes[0].fill);
 }

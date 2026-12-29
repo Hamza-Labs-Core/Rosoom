@@ -3341,8 +3341,10 @@ impl<'a> PageLowerer<'a> {
             rtl,
             paragraphs,
             plain_ink: default_char.color.is_none(),
+            halo: None,
             math: false,
         };
+        tb.no_wrap |= tb.content_box().w <= 0.;
         tb.fit_lines();
 
         if is_1d && eff_tb.bg_filled.unwrap_or(true) {

@@ -214,6 +214,27 @@ impl Walker<'_> {
     }
 
     fn text(&mut self, t: &TextBox) {
+        if t.halo.is_some() {
+            let plain = TextBox {
+                halo: None,
+                ..t.clone()
+            };
+            if let (Some(bounds), Ok(letters)) = (box_rect(t.clip_box()), LocalText.layout(&plain))
+            {
+                self.on.push_clip(&PathBuilder::from_rect(bounds), false);
+                for shape in text::halos(t, &letters) {
+                    let Some(line) = &shape.stroke else { continue };
+                    let pen = Pen {
+                        cap: line.cap,
+                        join: line.join,
+                        ..Pen::new(line.width)
+                    };
+                    self.on.stroke(&shape.path, &Ink::Solid(line.color), &pen);
+                }
+                self.on.pop();
+            }
+            return self.text(&plain);
+        }
         if t.has_math()
             && let Some(layout) = rosoom_core::math::layout_math_box(t)
         {

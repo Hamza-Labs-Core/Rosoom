@@ -105,13 +105,25 @@ pub struct EdgeLabel {
     pub text: String,
     pub place: Place,
     pub(crate) html: Option<Arc<str>>,
-    pub(crate) runs: Arc<[crate::label::Run]>,
+    pub(crate) runs: Arc<Vec<crate::label::Run>>,
     pub(crate) lost_formatting: bool,
     /// The draw.io style as it was read, so that nothing in it gets lost.
     pub(crate) style: String,
+    /// The line around its letters in a picture of the page. No file says it.
+    pub(crate) halo: Option<crate::Color>,
     /// The width and height in the file, if it has them.
     pub(crate) size: (Option<f32>, Option<f32>),
     pub(crate) data: Option<Arc<super::CellData>>,
+}
+
+/// The formatting inside a label of a connector.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LabelFormat<'a> {
+    /// Letters with a look of their own, by their place in the text. What a run
+    /// does not say is as in the rest of the label.
+    pub runs: &'a [crate::label::Run],
+    /// What the runs do not show.
+    pub inside: crate::label::Inside,
 }
 
 pub(crate) fn style_value<'a>(style: &'a str, key: &str) -> Option<&'a str> {
@@ -163,9 +175,10 @@ impl EdgeLabel {
             text,
             place,
             html: None,
-            runs: Default::default(),
+            runs: crate::label::kept(vec![]),
             lost_formatting: false,
             style,
+            halo: None,
             size: (None, None),
             data: None,
         }
@@ -247,6 +260,7 @@ impl EdgeLabel {
             font: edge.label_font(),
             color: ink,
             plain_ink: self.plain_ink(),
+            halo: self.halo,
             math,
             ..TextBox::default()
         };
@@ -483,6 +497,36 @@ impl DiagramEdge {
         self.label_html(label)
             .map(crate::label::inside)
             .unwrap_or_default()
+    }
+
+    /// The formatting inside one of the labels: its own, or the one with that
+    /// number. None when there is no such label. [`DiagramPage::typeface`]
+    /// tells how the label looks as a whole.
+    pub fn label_format(&self, label: Option<u64>) -> Option<LabelFormat<'_>> {
+        let runs = match label {
+            None => &self.runs,
+            Some(id) => &self.labels.iter().find(|l| l.id == id)?.runs,
+        };
+        Some(LabelFormat {
+            runs,
+            inside: self.label_inside(label),
+        })
+    }
+
+    /// Feed the formatting inside all of its labels to a hasher, and nothing
+    /// else of the connector. Two connectors with the same labels of which some
+    /// letters differ in their look give different values. The same labels give
+    /// the same value, also after a save. No text is made for it, so it is fast
+    /// enough for each edit of a large page.
+    pub fn hash_label_format(&self, state: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        let own = std::iter::once((&self.html_label, &self.runs));
+        let others = self.labels.iter().map(|l| (&l.html, &l.runs));
+        for (html, runs) in own.chain(others) {
+            let inside = html.as_deref().map(crate::label::inside);
+            inside.unwrap_or_default().hash(state);
+            runs.hash(state);
+        }
     }
 
     pub fn label_rtl(&self, label: Option<u64>) -> Option<bool> {

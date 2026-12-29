@@ -165,16 +165,19 @@ fn a_drawing_the_editor_cannot_take_is_shown_view_only() {
     assert_eq!((ui.get_page(), ui.get_doc_width()), (2, 640.));
 }
 
+/// A group is as large as what is in it when the file gives it no size: it is
+/// chosen, moved and renamed like any other, and nothing says it is left out.
 #[test]
-fn a_label_of_a_group_that_is_not_shown_is_mentioned() {
+fn a_group_without_a_size_is_open_for_editing() {
     let dir = Folder::new("bare-group");
     let page = |style: &str, size: &str| {
         format!(
             r#"<mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="g" value="Team" style="group;{style}" vertex="1" parent="1"><mxGeometry {size} as="geometry"/></mxCell><mxCell id="in" value="Order" style="html=0;" vertex="1" parent="g"><mxGeometry x="20" y="60" width="100" height="50" as="geometry"/></mxCell></root></mxGraphModel>"#
         )
     };
-    for (name, xml, hidden) in [
-        ("bare.drawio", page("transparentBounds=1;", ""), true),
+    for (name, xml, rtl) in [
+        ("bare.drawio", page("transparentBounds=1;", ""), false),
+        ("bare-ar.drawio", page("transparentBounds=1;", ""), true),
         (
             "sized.drawio",
             page("", r#"width="240" height="140""#),
@@ -182,9 +185,27 @@ fn a_label_of_a_group_that_is_not_shown_is_mentioned() {
         ),
     ] {
         let ui = start(Some(&dir.file(name, &xml)));
+        speak(rtl);
         assert!(!ui.get_view_only());
-        assert_eq!(!ui.get_unshown().is_empty(), hidden, "{name}");
-        assert_eq!(!ui.get_unshown_ar().is_empty(), hidden, "{name}");
+        assert_eq!(ui.get_unshown(), "", "{name}");
+        assert_eq!(ui.get_unshown_ar(), "", "{name}");
+        ui.invoke_command(Command::SelectAll);
+        assert_eq!(ui.get_selection().kind, 7, "{name}: the group");
+        assert_eq!(ui.get_selection().label, "Team");
+        let word = if rtl { "المبيعات" } else { "Sales" };
+        ui.invoke_edit(Field::Label, word.into());
+        assert_eq!(ui.get_error(), "");
+        let copy = dir.0.join(format!("saved-{name}"));
+        ui.invoke_write_file(copy.to_str().unwrap().into(), true);
+        let bytes = fs::read(&copy).unwrap();
+        let s = rosoom_core::edit::DiagramSession::from_drawio(&bytes).unwrap();
+        let group = s.pages()[0].nodes.iter().find(|n| n.group).unwrap();
+        assert_eq!(group.label, word, "{name}");
+        if name.starts_with("bare") {
+            let b = group.bounds;
+            assert_eq!([b.x, b.y, b.w, b.h], [20., 60., 100., 50.]);
+        }
+        speak(false);
     }
 }
 
@@ -271,6 +292,71 @@ fn a_plain_svg_opens_view_only() {
     // One page needs no list of pages, and no button for one.
     assert!(!ui.get_rail_shown());
     assert!(shown(&ui, "Pages").is_empty());
+}
+
+/// Such as a stick that was pulled out.
+#[test]
+fn a_file_for_a_folder_that_is_gone_says_so() {
+    let dir = Folder::new("gone");
+    let ui = start(None);
+    ui.invoke_insert(1);
+    for (rtl, want) in [
+        (
+            false,
+            "The drive or folder is gone. Connect the drive again or choose another folder.",
+        ),
+        (
+            true,
+            "القرص أو المجلد لم يعد موجودًا. أعد توصيل القرص أو اختر مجلدًا آخر.",
+        ),
+    ] {
+        speak(rtl);
+        for (name, export) in [("plan.drawio", false), ("plan.svg", true)] {
+            let target = dir.0.join("stick").join(name);
+            ui.invoke_write_file(target.to_str().unwrap().into(), export);
+            assert_eq!(ui.get_error(), want, "{name}");
+            assert!(ui.get_dirty() && !target.exists());
+        }
+    }
+    speak(false);
+    let target = dir.0.join("plan.drawio");
+    ui.invoke_write_file(target.to_str().unwrap().into(), false);
+    assert_eq!(ui.get_error(), "");
+    assert!(!ui.get_dirty() && target.exists());
+}
+
+/// A page that takes too much work to draw is shown, and the window says why it
+/// cannot be edited.
+#[test]
+fn a_diagram_that_is_too_large_to_edit_says_so() {
+    let dir = Folder::new("large");
+    let cell = |i: usize, label: &str| {
+        format!(
+            r#"<mxCell id="c{i}" value="{label}" style="whiteSpace=wrap;html=0;fontSize=6;" vertex="1" parent="1"><mxGeometry x="20" y="20" width="700" height="700" as="geometry"/></mxCell>"#
+        )
+    };
+    let file = |name: &str, count: usize| {
+        let label = "stock ".repeat(660);
+        let cells: String = (0..count).map(|i| cell(i, &label)).collect();
+        let xml = format!(
+            r#"<mxGraphModel pageWidth="800" pageHeight="800"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"#
+        );
+        dir.file(name, &xml)
+    };
+    let ui = start(Some(&file("large.drawio", 60)));
+    assert!(ui.get_view_only() && ui.get_too_large());
+    let en = "View only: this diagram is too large to edit in Rosoom.";
+    let ar = "للعرض فقط: هذا المخطط أكبر من أن يحرّره رسوم.";
+    assert!(!shown(&ui, en).is_empty());
+    speak(true);
+    assert!(!shown(&ui, ar).is_empty());
+    speak(false);
+    // Another drawing that can only be viewed is not called too large.
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect x="20" y="20" width="260" height="160" fill="#0891b2"/></svg>"##;
+    open(&ui, &dir.file("shape.svg", svg));
+    assert!(ui.get_view_only() && !ui.get_too_large());
+    open(&ui, &file("small.drawio", 2));
+    assert!(!ui.get_view_only());
 }
 
 #[test]

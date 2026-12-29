@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+use crate::edit::fit::Fit;
 use crate::edit::table::{Holds, lines_between, painted_lines};
 use crate::sections::{Flow, Sections};
+use crate::write::Purpose;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 /// A number of a place or a size. One that is too large says so.
@@ -889,6 +891,28 @@ fn unspaced(c: char) -> bool {
             | '\u{20000}'..='\u{3ffff}'
     )
 }
+/// A part of a text on one line, with the letters that it has there.
+fn piece(t: &TextBox, range: std::ops::Range<usize>) -> TextBox {
+    let runs = t.runs.iter().filter_map(|run| {
+        let from = run.range.start.max(range.start);
+        let to = run.range.end.min(range.end);
+        (from < to).then(|| crate::label::Run {
+            range: from - range.start..to - range.start,
+            ..run.clone()
+        })
+    });
+    TextBox {
+        runs: runs.collect(),
+        text: t.text[range].into(),
+        no_wrap: true,
+        ..t.clone()
+    }
+}
+/// The largest letters of a text.
+fn largest(t: &TextBox) -> f32 {
+    let sizes = t.runs.iter().filter_map(|run| run.size);
+    sizes.fold(t.size, f32::max)
+}
 /// A word that is wider than its shape stays whole and sticks out, as in
 /// draw.io. The box grows for it, since text is broken and cut there.
 fn keep_words(t: &mut TextBox) {
@@ -902,15 +926,7 @@ fn keep_words(t: &mut TextBox) {
     if t.has_math() {
         let wide = crate::math::scan_math_spans(&t.text)
             .into_iter()
-            .map(|s| {
-                let piece = TextBox {
-                    text: t.text[s.outer].into(),
-                    runs: Vec::new(),
-                    no_wrap: true,
-                    ..t.clone()
-                };
-                piece.natural_width()
-            })
+            .map(|s| piece(t, s.outer).natural_width())
             .fold(0f32, f32::max);
         if wide > limit {
             let more = wide + 0.5 - room;
@@ -924,19 +940,16 @@ fn keep_words(t: &mut TextBox) {
         return;
     }
     let mut wide = 0f32;
+    let size = largest(t);
     for word in t.text.split_whitespace().take(200) {
         for part in word.split_inclusive('-') {
             // Measure only what may be too wide. Some scripts have no spaces
             // and break between any two letters.
-            if part.chars().count() as f32 * t.size * 1.1 <= limit || part.chars().any(unspaced) {
+            if part.chars().count() as f32 * size * 1.1 <= limit || part.chars().any(unspaced) {
                 continue;
             }
-            let word = TextBox {
-                text: part.into(),
-                runs: Vec::new(),
-                ..t.clone()
-            };
-            wide = wide.max(word.natural_width());
+            let start = part.as_ptr() as usize - t.text.as_ptr() as usize;
+            wide = wide.max(piece(t, start..start + part.len()).natural_width());
         }
     }
     if wide <= limit {
@@ -982,14 +995,12 @@ fn fit_beside(t: &mut TextBox) {
     let wide = if t.no_wrap || t.has_math() {
         natural
     } else {
-        let mut word = t.clone();
-        word.runs = Vec::new();
         t.text
             .split_whitespace()
             .take(200)
             .map(|w| {
-                word.text = w.into();
-                word.natural_width() + edges
+                let start = w.as_ptr() as usize - t.text.as_ptr() as usize;
+                piece(t, start..start + w.len()).natural_width() + edges
             })
             .fold(0., f32::max)
     };
@@ -1220,10 +1231,104 @@ fn cell_id<'a>(cell: Node<'a, '_>) -> Option<&'a str> {
     field(cell, "id").or_else(|| field(wrapper(cell), "id"))
 }
 
-/// Is it a group with a label of its own?
-pub(crate) fn is_named_group(cell: Node) -> bool {
-    crate::shapes::key(field(cell, "style").unwrap_or_default()) == "group"
-        && !cell_label(cell).trim().is_empty()
+/// The groups that are as large as what is in them, as draw.io works it out:
+/// those that say so, and those that have no size that can be used. `model` has
+/// the cells in it.
+fn fitted<'a, 'b>(
+    model: Node<'a, 'b>,
+    cells: impl Iterator<Item = Node<'a, 'b>> + Clone,
+    parents: &HashMap<&'a str, Node<'a, 'b>>,
+) -> HashMap<&'a str, (Box2, Fit)> {
+    fn geometry<'c, 'd>(cell: Node<'c, 'd>) -> Option<Node<'c, 'd>> {
+        cell.children().find(|n| tag(*n) == "mxGeometry")
+    }
+    // Most pages have none, and it takes long to look at the style of each cell.
+    let text = &model.document().input_text()[model.range()];
+    if memchr::memmem::find(text.as_bytes(), b"group").is_none() {
+        return HashMap::new();
+    }
+    let corner = |g: Node| Some((val(g, "x", 0.).ok()?, val(g, "y", 0.).ok()?));
+    let is_vertex = |c: Node| field(c, "vertex") == Some("1");
+    let origin = |cell: Node| {
+        let (mut x, mut y) = (0., 0.);
+        let mut next = Some(cell);
+        for _ in 0..=64 {
+            let Some(c) = next else { break };
+            if is_vertex(c) {
+                let (dx, dy) = corner(geometry(c)?)?;
+                (x, y) = (x + dx, y + dy);
+            }
+            next = field(c, "parent").and_then(|id| parents.get(id)).copied();
+        }
+        Some((x, y))
+    };
+    let mut groups = Vec::new();
+    for c in cells.clone().filter(|c| is_vertex(*c)) {
+        let raw = field(c, "style").unwrap_or_default();
+        if !raw.contains("group")
+            || crate::shapes::key(raw) != "group"
+            || matches!(field(c, "collapsed"), Some("1" | "true"))
+        {
+            continue;
+        }
+        let found = || {
+            let (id, g) = (cell_id(c)?, geometry(c)?);
+            let at = origin(c).filter(|_| field(g, "relative") != Some("1"))?;
+            let sized = field(g, "width").is_some()
+                && field(g, "height").is_some()
+                && bounds(g).is_ok_and(|b| {
+                    crate::edit::validate_box(Box2::new(at.0, at.1, b.w, b.h)).is_ok()
+                });
+            (!sized || said(raw, "transparentBounds") == Some("1")).then(|| {
+                let fit = Fit::new(at, Fit::room(said(raw, "groupPadding")));
+                (id, field(c, "parent"), fit)
+            })
+        };
+        groups.extend(found());
+    }
+    if groups.is_empty() {
+        return HashMap::new();
+    }
+    let origins: HashMap<&str, (f32, f32)> = groups
+        .iter()
+        .map(|(id, _, fit)| (*id, fit.origin()))
+        .collect();
+    let mut parts = Vec::new();
+    for c in cells {
+        let Some((holder, g)) = field(c, "parent").zip(geometry(c)) else {
+            continue;
+        };
+        let Some(&(x, y)) = origins.get(holder) else {
+            continue;
+        };
+        if field(c, "edge") == Some("1") {
+            let place = |p: Node| corner(p).map(|(px, py)| (x + px, y + py));
+            let free = |end: &str, role: &str| {
+                let mut points = g.children().filter(|_| field(c, end).is_none());
+                points
+                    .find(|p| field(*p, "as") == Some(role))
+                    .and_then(place)
+            };
+            let ends = [free("source", "sourcePoint"), free("target", "targetPoint")];
+            let bends = g
+                .descendants()
+                .filter(|n| tag(*n) == "mxPoint" && field(*n, "as").is_none())
+                .filter_map(place);
+            parts.extend(crate::edit::fit::points(bends, ends).map(|b| (holder, b)));
+        } else if is_vertex(c)
+            && field(g, "relative") != Some("1")
+            && !cell_id(c).is_some_and(|id| origins.contains_key(id))
+            && let Ok(mut b) = bounds(g)
+        {
+            (b.x, b.y) = (b.x + x, b.y + y);
+            parts.push((holder, b));
+        }
+    }
+    let mut boxes = crate::edit::fit::boxes(&groups, parts);
+    groups
+        .into_iter()
+        .filter_map(|(id, _, fit)| Some((id, (boxes.remove(id)?, fit))))
+        .collect()
 }
 
 fn cell_label<'a>(cell: Node<'a, '_>) -> &'a str {
@@ -1290,9 +1395,10 @@ fn edge_caption(cell: Node, raw: &str, st: &Style) -> Option<crate::edit::EdgeLa
             text,
             place: label_place(cell)?,
             html: html.then(|| value.into()),
-            runs: runs.into(),
+            runs: crate::label::kept(runs),
             lost_formatting: false,
             style: raw.into(),
+            halo: None,
             size: (size("width")?, size("height")?),
             data: crate::placeholders::data(cell),
         },
@@ -1412,6 +1518,7 @@ fn model(
         }
         offsets.insert(id, (dx, dy));
     }
+    let fits = fitted(m, cells.clone(), &parents);
     let cells = cells.filter(|n| {
         ![cell_id(*n), field(*n, "source"), field(*n, "target")]
             .into_iter()
@@ -1472,7 +1579,9 @@ fn model(
         else {
             continue;
         };
-        if let Some(&(dx, dy)) = cell_id(c).and_then(|id| offsets.get(id)) {
+        if let Some((fit, _)) = cell_id(c).and_then(|id| fits.get(id)) {
+            b = *fit;
+        } else if let Some(&(dx, dy)) = cell_id(c).and_then(|id| offsets.get(id)) {
             b.x += dx;
             b.y += dy;
         }
@@ -2897,10 +3006,7 @@ fn editable_groups(
             bail!(Refusal::Nested)
         };
         let mut ids = HashMap::new();
-        let mut groups = Vec::new();
-        // Those with a label but no size. They stay in the file, out of the
-        // editor.
-        let mut bare: std::collections::HashSet<&str> = Default::default();
+        let fits = fitted(m, cells.clone(), &indexed);
         let mut captions: HashMap<&str, Vec<(Node, crate::edit::EdgeLabel)>> = HashMap::new();
         let parents: std::collections::HashSet<&str> =
             cells.clone().filter_map(|c| field(c, "parent")).collect();
@@ -2951,26 +3057,23 @@ fn editable_groups(
                 continue;
             }
             let state = cell_state(c, raw)?;
-            // A group that is left out can't hide or lock what is in it.
-            let plain = state == CellState::default();
+            let fit = cell_id(c).and_then(|id| fits.get(id)).copied();
             if key == "group" {
-                groups.push(c);
                 let geom = c
                     .children()
                     .find(|n| tag(*n) == "mxGeometry")
                     .context("missing group geometry")?;
                 ensure!(field(geom, "relative") != Some("1"), Refusal::Relative);
                 parent_offset(c)?;
-                if !keep_groups
-                    || cell_id(c).is_none()
-                    || field(geom, "width").is_none()
-                    || field(geom, "height").is_none()
-                {
-                    ensure!(plain, Refusal::Sizeless);
+                // Nothing can be in one without an ID.
+                if !keep_groups || cell_id(c).is_none() {
+                    let lost = keep_groups && !cell_label(c).trim().is_empty();
+                    ensure!(!lost, "a group without an ID");
                     simplified = true;
-                    bare.extend(cell_id(c).filter(|_| is_named_group(c)));
                     continue;
                 }
+                let sized = field(geom, "width").is_some() && field(geom, "height").is_some();
+                ensure!(sized || fit.is_some(), Refusal::Sizeless);
             }
             // A group is an invisible coordinate space. Only its label can be
             // seen. Ignore the rest, which the source overlay keeps as it is.
@@ -3019,24 +3122,19 @@ fn editable_groups(
                 .find(|n| tag(*n) == "mxGeometry")
                 .context("missing geometry")?;
             ensure!(field(geom, "relative") != Some("1"), Refusal::Relative);
-            let mut b = match bounds(geom) {
-                Ok(b) => b,
-                Err(_) if group && plain => {
-                    simplified = true;
-                    bare.extend(cell_id(c).filter(|_| is_named_group(c)));
-                    continue;
-                }
-                Err(err) => return Err(err),
-            };
             let (dx, dy, layer) = parent_offset(c)?;
-            b.x += dx;
-            b.y += dy;
-            if group && crate::edit::validate_box(b).is_err() {
-                ensure!(plain, Refusal::Sizeless);
-                simplified = true;
-                bare.extend(cell_id(c).filter(|_| is_named_group(c)));
-                continue;
-            }
+            let b = if let Some((b, _)) = fit {
+                b
+            } else {
+                let mut b = bounds(geom)?;
+                b.x += dx;
+                b.y += dy;
+                ensure!(
+                    !group || crate::edit::validate_box(b).is_ok(),
+                    Refusal::Sizeless
+                );
+                b
+            };
             ensure!(
                 b.x.is_finite() && b.y.is_finite() && b.x.abs() <= 100000. && b.y.abs() <= 100000.,
                 Refusal::Far
@@ -3066,9 +3164,9 @@ fn editable_groups(
             if st.get("rosoomDimAuto") == Some(&"1") {
                 label.clear();
             }
-            page.nodes.push(DiagramNode {
+            let mut node = DiagramNode {
                 html_edited: false,
-                runs: runs.into(),
+                runs: crate::label::kept(runs),
                 lost_formatting: false,
                 local_position: None,
                 id: next_id,
@@ -3103,6 +3201,7 @@ fn editable_groups(
                     None
                 },
                 bounds: b,
+                fit: fit.map(|(_, fit)| Box::new(fit)),
                 rotation_deg: if group {
                     turn.unwrap_or(0.)
                 } else if icon.is_some() || crate::cloud::embedded_logo(raw) {
@@ -3139,6 +3238,7 @@ fn editable_groups(
                 font_family: st.get("fontFamily").copied().unwrap_or_default().into(),
                 text_color: paint("fontColor", "textOpacity", sheet::INK),
                 plain_ink: st.get("fontColor").and_then(|v| color(v)).is_none(),
+                halo: false,
                 locked: false,
                 state,
                 group,
@@ -3168,16 +3268,20 @@ fn editable_groups(
                 } else {
                     None
                 },
-            });
+            };
             if group {
-                let n = page.nodes.last_mut().unwrap();
-                n.fill = None;
-                n.stroke = [0; 4];
+                node.fill = None;
+                node.stroke = [0; 4];
             }
+            if fit.is_some() {
+                // The origin that it has is that of the file.
+                node.settle_at(b);
+            }
+            page.nodes.push(node);
             next_id += 1;
         }
-        // Bare draw.io groups have no editable shape. Keep the closest
-        // editable ancestor and let the source overlay retain any intervening groups.
+        // The closest ancestor in the editor. The source overlay keeps what it
+        // has not.
         let editable_parent = |c: Node| {
             let mut parent = field(c, "parent");
             for _ in 0..64 {
@@ -3201,22 +3305,6 @@ fn editable_groups(
             {
                 node.group_id = editable_parent(c);
             }
-        }
-        // Its label would be left behind when the groups around it or in it are
-        // taken apart or moved.
-        for group in groups {
-            let above = |c: Node| {
-                let parent = *indexed.get(field(c, "parent")?)?;
-                (field(parent, "vertex") == Some("1")).then_some(parent)
-            };
-            let mut around = std::iter::successors(above(group), |c| above(*c)).take(64);
-            // Without an ID it is never in the editor.
-            let named =
-                |c: Node| cell_id(c).map_or_else(|| is_named_group(c), |id| bare.contains(id));
-            ensure!(
-                !(named(group) && above(group).is_some()) && !around.any(named),
-                Refusal::BareLabel
-            );
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
             if attached(c).is_some() {
@@ -3280,11 +3368,7 @@ fn editable_groups(
                         if indexed.get(id).is_some_and(|end| attached(*end).is_some()) {
                             return Refusal::OnConnector;
                         }
-                        let raw = indexed.get(id).and_then(|end| field(*end, "style"));
-                        match raw.map(crate::shapes::key) {
-                            Some("group") => Refusal::BareEnd,
-                            _ => Refusal::NoEnd,
-                        }
+                        Refusal::NoEnd
                     })?;
                     let port = if let (Some(rx), Some(ry)) = (st.get(x), st.get(y)) {
                         match (num(rx)?, num(ry)?) {
@@ -3386,7 +3470,7 @@ fn editable_groups(
                 && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
                 && st.get("curved") != Some(&"1");
             let mut edge = DiagramEdge {
-                runs: runs.into(),
+                runs: crate::label::kept(runs),
                 lost_formatting: false,
                 html_label: (st.get("html") == Some(&"1")).then(|| cell_label(c).into()),
                 local_from: None,
@@ -3410,6 +3494,7 @@ fn editable_groups(
                 label_color: Some(label_color),
                 label_color_explicit: true,
                 plain_ink: named.is_none(),
+                halo: None,
                 font_size,
                 font_family: st.get("fontFamily").copied().unwrap_or_default().into(),
                 font_style: st
@@ -3469,23 +3554,25 @@ fn editable_groups(
             page.edges.push(edge);
         }
         page.relock();
+        // Rosoom shapes some curves itself, so their bends are not in the page.
+        page.fit_groups();
         // Charge expanded geometry before retaining the page or decompressing
         // another. Drop the temporary scene immediately.
         simplified |= !captions.is_empty();
-        let mut cost = scene_cost(&page.lower()?.items);
+        let mut cost = scene_cost(&page.lower_unsettled(None, None)?.items);
         if cost > remaining && page.edges.iter().any(|e| !e.labels.is_empty()) {
             // Too much to show. The labels stay in the file, out of sight.
             page.edges.iter_mut().for_each(|e| e.labels.clear());
             keys.retain(|_, key| !key.starts_with('l'));
             simplified = true;
-            cost = scene_cost(&page.lower()?.items);
+            cost = scene_cost(&page.lower_unsettled(None, None)?.items);
         }
         remaining = remaining.checked_sub(cost).context(Refusal::Large)?;
         page.origin = crate::preserve::Origin::capture(
             m,
             diagrams.next(),
             namespaces.clone(),
-            crate::write::canonical_page(&page, pages.len(), false)?,
+            crate::write::canonical_page(&page, pages.len(), Purpose::Opened)?,
             keys,
         )?;
         pages.push(page);

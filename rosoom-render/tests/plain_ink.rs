@@ -203,3 +203,95 @@ fn arabic_letters_that_are_cut_off_do_not_count() {
         check(&style, &(below + &text), false);
     }
 }
+
+/// In a PNG, and on paper, where the line around letters is a line too.
+#[test]
+fn letters_half_on_dark_can_be_read_on_both_sides() {
+    for word in ["HHHHHHHH", "سلسلسلسل"] {
+        let night = cell("", "fillColor=#102030;", [40, 40, 200, 100]);
+        let text = format!(
+            r#"<mxCell id="t" value="{word}" style="text;html=0;align=center;verticalAlign=middle;fontSize=24;" vertex="1" parent="1"><mxGeometry x="140" y="60" width="200" height="60" as="geometry"/></mxCell>"#
+        );
+        let xml = format!(
+            r##"<mxGraphModel background="#FFFFFF" pageWidth="640" pageHeight="480"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{night}{text}</root></mxGraphModel>"##
+        );
+        let s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        for target in [Background::Any, Background::White, Background::Dark] {
+            let (_, light) = tones(&s, target, Box2::new(200., 62., 38., 56.));
+            let (dark, _) = tones(&s, target, Box2::new(242., 62., 38., 56.));
+            assert!(
+                light > 200,
+                "{word} {target:?}: light on the shape, {light}"
+            );
+            assert!(dark < 60, "{word} {target:?}: dark on the page, {dark}");
+        }
+        let page = s.pages()[0].lower().unwrap();
+        let mut paper = Lines::default();
+        rosoom_render::draw_page(&page, None, &mut paper, &|| false).unwrap();
+        assert!(!paper.0.is_empty(), "{word}");
+        assert!(paper.0.iter().all(|c| *c == paper.0[0] && c[0] == c[2]));
+    }
+}
+
+/// The colours of what is drawn with a pen.
+#[derive(Default)]
+struct Lines(Vec<Color>);
+impl rosoom_render::Surface for Lines {
+    fn push_transform(&mut self, _: rosoom_core::Transform) {}
+    fn push_clip(&mut self, _: &rosoom_core::Path, _: bool) {}
+    fn push_opacity(&mut self, _: f32) {}
+    fn pop(&mut self) {}
+    fn fill(&mut self, _: &rosoom_core::Path, _: &rosoom_render::Ink, _: bool) {}
+    fn stroke(&mut self, _: &rosoom_core::Path, ink: &rosoom_render::Ink, _: &rosoom_render::Pen) {
+        if let rosoom_render::Ink::Solid(color) = ink {
+            self.0.push(*color);
+        }
+    }
+    fn text(
+        &mut self,
+        _: &str,
+        _: &rosoom_render::Line,
+        _: f32,
+        _: f32,
+        _: &dyn Fn(&rosoom_render::Glyph) -> (Color, f32),
+    ) {
+    }
+    fn pixels(&mut self, _: &std::sync::Arc<[u8]>, _: (u32, u32), _: Box2) {}
+}
+
+/// The dark page asks what is under each line, and skips the measuring for
+/// a label that says it is a short one.
+#[test]
+fn a_short_line_is_one_line_in_the_middle() {
+    use rosoom_core::{Align, Anchor, TextBox};
+    let mut short = vec![];
+    for label in [
+        "Ab",
+        "الطلب",
+        "Order 12",
+        "Ab\nCd",
+        "Many more words than fit there",
+    ] {
+        let text = TextBox {
+            bounds: Box2::new(10., 20., 160., 40.),
+            text: label.into(),
+            size: 14.,
+            align: Align::Center,
+            anchor: Anchor::Middle,
+            ..Default::default()
+        };
+        if !text.is_short_line() {
+            continue;
+        }
+        short.push(label);
+        let lines = text.shaped_lines().unwrap();
+        assert_eq!(lines.len(), 1, "{label}");
+        let sizes = text.line_sizes(&lines);
+        let x = text.left_at(0, lines[0].width) + lines[0].width / 2.;
+        let y = text.first_baseline(&sizes) - sizes[0] * 0.3;
+        let middle = text.content_box().center();
+        assert!((x - middle.0).abs() < 0.01, "{label}: {x}");
+        assert!((y - middle.1).abs() < 0.01, "{label}: {y}");
+    }
+    assert_eq!(short, ["Ab", "الطلب", "Order 12"]);
+}

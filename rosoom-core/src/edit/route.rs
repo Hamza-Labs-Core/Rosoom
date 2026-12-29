@@ -1923,8 +1923,11 @@ impl DiagramPage {
     }
 
     /// Route the connectors of shapes that were just changed in place.
+    /// Groups without a size of their own fit what is in them first.
     pub(crate) fn settle(&mut self, changed: &[u64]) {
-        if !self.edges.iter().any(|e| e.auto_route) {
+        let mut changed = changed.to_vec();
+        changed.extend(self.fit_groups());
+        if changed.is_empty() || !self.edges.iter().any(|e| e.auto_route) {
             return;
         }
         let moved = self
@@ -1933,10 +1936,16 @@ impl DiagramPage {
             .filter(|n| changed.contains(&n.id))
             .map(|n| (n.id, n.bounds))
             .collect();
-        for (i, bends) in self.rerouted(&moved) {
+        let routes = self.rerouted(&moved);
+        if routes.is_empty() {
+            return;
+        }
+        for (i, bends) in routes {
             self.edges[i].waypoints = bends;
             self.edges[i].local_waypoints = None;
         }
+        // Their bends can reach out of the group that they are in.
+        self.fit_groups();
     }
 
     /// Recompute automatic bends omitted while the child was folded away.
@@ -2420,6 +2429,7 @@ impl DiagramSession {
         }
         self.checkpoint();
         self.pages[page].edges[index] = edge;
+        self.pages[page].refit();
         Ok(true)
     }
 

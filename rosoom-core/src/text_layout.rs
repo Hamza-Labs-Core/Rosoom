@@ -11,6 +11,11 @@ thread_local! {
 }
 type Key = (String, String, u32, bool, bool, Option<bool>);
 
+/// A new line begins after each of these, however much room there is.
+const BREAKS: [char; 7] = [
+    '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+];
+
 /// The size of a text as it is drawn.
 #[derive(Clone)]
 pub(crate) struct Natural {
@@ -99,10 +104,12 @@ impl TextBox {
 
     /// Make room for all its lines, from where they are anchored: what its
     /// file shows outside the box is not left out. A line that was as wide as
-    /// the box before it was rounded is not broken either.
+    /// the box before it was rounded is not broken either, and one that is not
+    /// to be broken is seen where margins leave no width at all.
     pub(crate) fn fit_lines(&mut self) {
-        let over = self.natural().width - self.content_box().w;
-        if !self.no_wrap && over > 0. && over <= 1. {
+        let room = self.content_box().w;
+        let over = self.natural().width - room;
+        if self.no_wrap && room <= 0. || !self.no_wrap && over > 0. && over <= 1. {
             self.bounds.x -= over / 2. + 0.01;
             self.bounds.w += over + 0.02;
         }
@@ -132,21 +139,113 @@ impl TextBox {
         (first - drawn.up, last + drawn.down)
     }
 
-    /// The middle of its letters, which can be far from the middle of its box.
-    /// What is cut off at the box does not count.
-    pub(crate) fn letters_middle(&self) -> (f32, f32) {
-        let room = self.content_box();
-        let (mut x, mut y) = room.center();
-        let align = self.align_at(0);
-        if align == Align::Center && self.anchor == Anchor::Middle && self.paragraphs.is_empty() {
-            return (x, y);
+    /// It stands around the middle of its box.
+    fn is_centred(&self) -> bool {
+        self.anchor == Anchor::Middle && self.align == Align::Center && self.paragraphs.is_empty()
+    }
+
+    /// The most room that its letters can take on one line. They are not
+    /// measured, as this is asked for with each frame.
+    fn widest(&self) -> f32 {
+        let sizes = self.runs.iter().filter_map(|run| run.size);
+        self.text.chars().count() as f32 * sizes.fold(self.size, f32::max) * 1.1
+    }
+
+    /// Whether it surely is one line in the middle of its box, so that its
+    /// letters lie there and nowhere else. It is not measured for this.
+    pub fn is_short_line(&self) -> bool {
+        self.is_centred()
+            && !self.text.contains(BREAKS)
+            && (self.no_wrap || self.widest() <= self.content_box().w)
+    }
+
+    /// A box with every place at which [`crate::plain_ink`] looks for what is
+    /// under its letters: the middle, and all but the ends of what
+    /// [`Self::letters_place`] would say. Nothing is measured for it.
+    pub(crate) fn letters_most(&self) -> Box2 {
+        let (seen, room) = (self.clip_box(), self.content_box());
+        let (x, y) = room.center();
+        // How far they can be seen from the middle, to each side.
+        let across = (x - seen.x, seen.x + seen.w - x);
+        let down = (y - seen.y, seen.y + seen.h - y);
+        let ends = [across.0, across.1, down.0, down.1, room.w];
+        if !self.is_centred() || !ends.iter().all(|end| *end > 0.) {
+            return seen;
         }
-        let drawn = self.drawn();
-        let seen = self.clip_box();
-        let middle = |from: f32, to: f32, least: f32, most: f32| {
-            (from.max(least).min(most) + to.max(least).min(most)) / 2.
+        let (mut wide, mut high) = (f32::INFINITY, f32::INFINITY);
+        if !self.has_math() {
+            wide = self.widest();
+            let lines = if self.no_wrap {
+                1.
+            } else {
+                (wide / room.w.max(1.)).ceil().max(1.)
+            };
+            if !self.text.contains(BREAKS) {
+                let sizes = self.runs.iter().filter_map(|run| run.size);
+                high = sizes.fold(self.size, f32::max) * 1.3 * lines;
+            }
+        }
+        if !self.no_wrap {
+            wide = wide.min(room.w.max(1.));
+        }
+        // The letters go to the end of what is seen on a side at most, and the
+        // outermost places are a `share` of their whole size away from there.
+        let reach = |size: f32, (a, b): (f32, f32), share: f32| {
+            let (a, b) = (a.min(size / 2.), b.min(size / 2.));
+            let less = a.min(b) * share;
+            (a * (1. - share) - less, b * (1. - share) - less)
         };
-        let (left, right) = self.sides().unwrap_or_else(|| {
+        let (left, right) = reach(wide, across, 0.06);
+        let (up, below) = reach(high, down, 0.2);
+        Box2::new(x - left, y - up, left + right, up + below)
+    }
+
+    /// A box that its letters surely fill, for one line in the middle.
+    pub(crate) fn letters_least(&self) -> Option<Box2> {
+        if !self.is_centred() || self.text.contains(BREAKS) || self.has_math() {
+            return None;
+        }
+        let room = self.content_box();
+        let sizes = self.runs.iter().filter_map(|run| run.size);
+        let size = sizes.fold(self.size, f32::min);
+        let filled = crate::arrow::estimate_label_size(&self.text, size).0 * 0.75;
+        // One word fills its room, however wide it is. More of them may be
+        // broken into lines that are shorter.
+        let broken =
+            !self.no_wrap && self.widest() > room.w && self.text.contains(char::is_whitespace);
+        if broken || filled > room.w {
+            return None;
+        }
+        let ((x, y), high) = (room.center(), (size * 1.3).min(self.clip_box().h));
+        Some(Box2::new(x - filled / 2., y - high / 2., filled, high))
+    }
+
+    /// The middle of its letters, which can be far from the middle of its box,
+    /// and the box around them. What is cut off at the box does not count.
+    pub(crate) fn letters_place(&self) -> ((f32, f32), Box2) {
+        let room = self.content_box();
+        let (x, y) = room.center();
+        let align = self.align_at(0);
+        let centred = self.is_centred();
+        let drawn = if centred {
+            // About the same is enough here, and breaking lines takes long.
+            let mut natural = self.natural();
+            let lines = (natural.width / room.w.max(1.)).ceil();
+            if !self.no_wrap && lines > 1. {
+                natural.width = room.w;
+                natural.sizes.iter_mut().for_each(|size| *size *= lines);
+            }
+            natural
+        } else {
+            self.drawn()
+        };
+        let seen = self.clip_box();
+        let cut = |from: f32, to: f32, least: f32, size: f32| {
+            let most = least + size.max(0.);
+            (from.max(least).min(most), to.max(least).min(most))
+        };
+        let sides = if centred { None } else { self.sides() };
+        let (left, right) = sides.unwrap_or_else(|| {
             let left = match align {
                 Align::Left => room.x,
                 Align::Center => x - drawn.width / 2.,
@@ -154,15 +253,26 @@ impl TextBox {
             };
             (left, left + drawn.width)
         });
-        x = middle(left, right, seen.x, seen.x + seen.w);
+        let (left, right) = cut(left, right, seen.x, seen.w);
         let height = drawn.sizes.iter().sum::<f32>() * 1.3;
         let top = match self.anchor {
             Anchor::Top => room.y,
             Anchor::Middle => y - height / 2.,
             Anchor::Bottom => room.y + room.h - height,
         };
-        y = middle(top, top + height, seen.y, seen.y + seen.h);
-        (x, y)
+        let (top, bottom) = cut(top, top + height, seen.y, seen.h);
+        let middle = if centred {
+            (x, y)
+        } else {
+            ((left + right) / 2., (top + bottom) / 2.)
+        };
+        (middle, Box2::new(left, top, right - left, bottom - top))
+    }
+
+    /// How wide the line around its letters is that keeps them apart from what
+    /// is beneath them. Half of it is inside the letters.
+    pub fn halo_width(&self) -> f32 {
+        self.size * 0.2
     }
 
     /// Its size without wrapping.
@@ -432,5 +542,37 @@ impl TextBox {
             Anchor::Middle => cy + first * 0.30 - extra * 0.5,
             Anchor::Bottom => b.y + b.h - sizes.last().copied().unwrap_or(self.size) * 0.25 - extra,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The dark page asks what is under each line, and skips the measuring for
+    /// a label that says it is a short one.
+    #[test]
+    fn a_short_line_is_picked_without_measuring() {
+        let mut short = vec![];
+        for label in [
+            "Ab",
+            "الطلب",
+            "Order 12",
+            "Ab\nCd",
+            "Many more words than fit there",
+        ] {
+            let text = TextBox {
+                bounds: Box2::new(10., 20., 160., 40.),
+                text: label.into(),
+                size: 14.,
+                align: Align::Center,
+                anchor: Anchor::Middle,
+                ..Default::default()
+            };
+            if text.is_short_line() {
+                short.push(label);
+            }
+        }
+        assert_eq!(short, ["Ab", "الطلب", "Order 12"]);
     }
 }

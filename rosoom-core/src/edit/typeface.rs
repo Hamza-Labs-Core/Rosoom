@@ -123,7 +123,7 @@ impl Retype {
     fn clear(
         &self,
         html: &mut Option<std::sync::Arc<str>>,
-        runs: &mut std::sync::Arc<[label::Run]>,
+        runs: &mut std::sync::Arc<Vec<label::Run>>,
     ) -> Result<bool> {
         let Some(part) = self.part() else {
             return Ok(false);
@@ -253,6 +253,15 @@ impl DiagramNode {
 }
 
 impl DiagramPage {
+    /// The style of a shape of this page that has none of its own.
+    pub(super) fn unsaid_style(&self, node: &DiagramNode) -> &'static str {
+        if self.origin.contains_node(node.id) {
+            node.kind.filed_style()
+        } else {
+            node.kind.drawio_style()
+        }
+    }
+
     /// Change the style of a shape of this page. One that the file has without
     /// a style is no new shape: it keeps draw.io's room at the border, as a
     /// save writes none.
@@ -264,10 +273,10 @@ impl DiagramPage {
         let filed =
             node.source_style.is_empty() && !node.group && self.origin.contains_node(node.id);
         if filed {
-            node.source_style = node.kind.drawio_style().to_owned().into();
+            node.source_style = node.kind.filed_style().to_owned().into();
         }
         let done = change(node)?;
-        if filed && *node.source_style == *node.kind.drawio_style() {
+        if filed && *node.source_style == *node.kind.filed_style() {
             node.source_style = Default::default();
         }
         Ok(done)

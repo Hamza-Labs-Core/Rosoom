@@ -689,6 +689,7 @@ fn hear_window(ui: &EditorWindow) {
                 PhysicalKey::Code(KeyCode::KeyC) => "c",
                 PhysicalKey::Code(KeyCode::KeyV) => "v",
                 PhysicalKey::Code(KeyCode::KeyD) => "d",
+                PhysicalKey::Code(KeyCode::KeyF) => "f",
                 _ => "",
             };
             w.set_key_place(place.into());

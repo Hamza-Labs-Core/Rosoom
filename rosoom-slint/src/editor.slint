@@ -2419,6 +2419,8 @@ export component EditorWindow inherits Window {
     // Why a drawing can only be viewed, where that is known.
     in property <string> refused;
     in property <string> refused-ar;
+    // It is not for its parts that a diagram can only be viewed, but for its size.
+    in property <bool> too-large;
     out property <bool> rail-shown: !root.full-screen && rail-open && (!view-only || pages.length > 1);
     out property <bool> inspector-shown: !root.full-screen && inspector-open && !view-only;
     in-out property <bool> rail-open: true;
@@ -2470,7 +2472,7 @@ export component EditorWindow inherits Window {
     callback look-for-style();
     /// The format painter: 1 for the next shape or connector, 2 until Esc.
     in property <int> painting;
-    /// Where the pressed key is: "c", "v" or "d", as on an English keyboard. With
+    /// Where the pressed key is: "c", "v", "d" or "f", as on an English keyboard. With
     /// Shift these type brackets in Arabic, which other keyboards have elsewhere.
     in property <string> key-place;
     /// New shapes or connectors get a style that someone has set.
@@ -4971,10 +4973,10 @@ export component EditorWindow inherits Window {
                     if e.text == Key.Delete { root.command(Command.remove); return accept; }
                     if e.modifiers.alt && !root.has-inline-focus {
                         if e.modifiers.shift && root.selection.node {
-                            if e.text == "f" || e.text == "F" || e.text == "ب" || e.text == "[" { root.palette-run(67); return accept; }
+                            if e.text == "f" || e.text == "F" || e.text == "ب" || (e.text == "[" && root.key-place == "f") { root.palette-run(67); return accept; }
                             if e.text == "b" || e.text == "B" || e.text == "لا" || e.text == "لآ" { root.palette-run(68); return accept; }
                             if e.text == "h" || e.text == "H" || e.text == "ا" || e.text == "أ" { root.palette-run(71); return accept; }
-                            if e.text == "v" || e.text == "V" || e.text == "ر" || e.text == "{" { root.palette-run(72); return accept; }
+                            if e.text == "v" || e.text == "V" || e.text == "ر" || (e.text == "{" && root.key-place == "v") { root.palette-run(72); return accept; }
                             if e.text == "s" || e.text == "S" || e.text == "س" || e.text == "ٍ" { root.palette-run(75); return accept; }
                         }
                         if e.text == "f" || e.text == "ب" { root.command(Command.front); return accept; }
@@ -5013,7 +5015,7 @@ export component EditorWindow inherits Window {
                             StateIcon { state:StateKind.custom; icon:DiagramIcons.locked; color:Tokens.ink-body; text:notice.text; }
                             notice := Text {
                                 color:Tokens.ink; font-size:12.5px; vertical-alignment:center; accessible-role:none;
-                                text:root.file-locked ? (root.rtl ? "هذا الملف مقفل للقراءة." : "This file is locked for reading.") : root.rtl ? "للعرض فقط: يحتوي هذا المخطط على أجزاء لا يستطيع رسوم تحريرها." : "View only: this diagram has parts Rosoom cannot edit.";
+                                text:root.file-locked ? (root.rtl ? "هذا الملف مقفل للقراءة." : "This file is locked for reading.") : root.too-large ? (root.rtl ? "للعرض فقط: هذا المخطط أكبر من أن يحرّره رسوم." : "View only: this diagram is too large to edit in Rosoom.") : root.rtl ? "للعرض فقط: يحتوي هذا المخطط على أجزاء لا يستطيع رسوم تحريرها." : "View only: this diagram has parts Rosoom cannot edit.";
                             }
                             if !root.file-locked && root.refused != "": Text {
                                 color:Tokens.ink-body; font-size:11.5px; vertical-alignment:center; overflow:elide;
