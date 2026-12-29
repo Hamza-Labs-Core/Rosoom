@@ -645,6 +645,13 @@ fn svg_view(
          <svg xmlns=\"http://www.w3.org/2000/svg\" data-rosoom-export=\"1\" width=\"{width}\" height=\"{height}\" viewBox=\"{} {} {} {}\"",
         view.x, view.y, view.w, view.h
     ));
+    // Each Arabic letter is an element. A file for people has the room of a
+    // diagram, which is what the reader gives it when it opens it again.
+    let most = if portable.is_some() {
+        crate::formats::USUAL.nodes
+    } else {
+        30_000
+    };
     optional_attr("content", portable.and_then(|p| p.diagram), &mut out);
     out.push_str(">\n");
 
@@ -1091,7 +1098,7 @@ fn svg_view(
     roxmltree::Document::parse_with_options(
         &out,
         roxmltree::ParsingOptions {
-            nodes_limit: 30000,
+            nodes_limit: most,
             allow_dtd: false,
             ..Default::default()
         },
