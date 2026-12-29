@@ -149,7 +149,8 @@ fn every_open_format_can_be_exported_without_changing_the_open_file() {
         ui.invoke_write_file(text(&path), true);
         assert_eq!(ui.get_error(), "", "{ext}");
         assert_eq!(ui.get_doc_name(), "source.drawio");
-        let page = &read(&path).pages()[0];
+        let copy = read(&path);
+        let page = &copy.pages()[0];
         assert_eq!((page.nodes.len(), page.edges.len()), (2, 1), "{ext}");
         assert_eq!(page.edges[0].label, "ثم");
         // An existing file is not replaced.
@@ -249,7 +250,7 @@ fn the_dialogs_say_what_a_format_keeps_in_both_languages() {
         let ui = start(None, arabic);
         ui.invoke_save_as();
         assert!(ui.get_dialog_open());
-        let mut hint = |path: &str| {
+        let hint = |path: &str| {
             ui.set_dialog_path(path.into());
             ui.get_file_hint().to_string()
         };
@@ -342,7 +343,8 @@ fn a_file_is_converted_on_the_command_line() {
             let to = dir.path().join(format!("{name}.{ext}"));
             assert!(formats::converts_to(&to), "{ext}");
             formats::convert(&from, &to).unwrap();
-            let page = &read(&to).pages()[0];
+            let copy = read(&to);
+            let page = &copy.pages()[0];
             assert_eq!((page.nodes.len(), page.edges.len()), (2, 1), "{name} {ext}");
             // Nothing is written over.
             let before = fs::read(&to).unwrap();
