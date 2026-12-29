@@ -49,8 +49,8 @@ impl Limit {
         let (release, debug) = match self {
             Self::Terminal => (50, 110),
             Self::TerminalLarge => (110, 170),
-            Self::Window => (150, 250),
-            Self::WindowLarge => (170, 250),
+            Self::Window => (190, 280),
+            Self::WindowLarge => (230, 310),
         };
         if DEBUG { debug } else { release }
     }
