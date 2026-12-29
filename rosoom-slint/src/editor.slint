@@ -3883,10 +3883,12 @@ export component EditorWindow inherits Window {
         : root.export-format == "svg" && !root.exporting
         ? (root.rtl ? "تُظهر الصورة الصفحة الحالية. ويحتوي الملف على المخطط كله لتحرّره في رسوم لاحقًا." : "The picture shows the current page. The file has the whole diagram, so you can edit it in Rosoom later.")
         : "";
-    private property <string> usual-hint: root.parts-lost && root.writes-drawio(root.dialog-path)
+    // An exported SVG is a picture first, and has the diagram only if asked.
+    private property <bool> holds-diagram: root.writes-drawio(root.dialog-path) && !(root.exporting && root.export-format == "svg");
+    private property <string> usual-hint: root.parts-lost && root.holds-diagram
         ? (root.rtl ? "لن يحتوي الملف الجديد على أجزاء الملف الأصلي التي لا يعرضها رسوم." : "The new file will not have the parts of the original file that Rosoom does not show.")
             + (!root.label-formatting-lost ? "" : root.rtl ? "\nستُحفظ بعض التسميات التي عدّلتها دون جزء من تنسيقها." : "\nSome labels you edited will be saved without part of their formatting.")
-        : root.label-formatting-lost && root.writes-drawio(root.dialog-path)
+        : root.label-formatting-lost && root.holds-diagram
         ? (root.rtl ? "ستُحفظ بعض التسميات التي عدّلتها دون قوائمها أو جداولها أو خطوطها الفاصلة. اختر مسارًا جديدًا." : "Some labels you edited will be saved without their lists, tables or dividing lines. Choose a new path.")
         : root.format-hint != "" ? root.format-hint
         : root.simplified

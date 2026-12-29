@@ -85,6 +85,13 @@ pub(super) fn replaceable(file: &Path) -> bool {
     matches!(ext.as_str(), "dio" | "xml" | "vsdx" | "vsdm") || Format::of(&ext).is_some()
 }
 
+/// Nothing of the old file goes into the new one, so a file with parts that are
+/// not shown is never replaced.
+pub(super) fn written_anew(file: &Path) -> bool {
+    let format = Format::of(&output_extension(file));
+    format.is_some_and(|format| format.is_open_document() || format.is_text())
+}
+
 fn is_visio(file: &Path) -> bool {
     rosoom_core::policy::is_visio_extension(&output_extension(file))
 }
