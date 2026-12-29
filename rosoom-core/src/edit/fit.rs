@@ -323,6 +323,7 @@ mod tests {
             .unwrap()
             .clone();
         n.fit = Some(Box::new(Fit::new((33.3, 7.7), [0.; 4])));
+        n.settle_at(n.bounds);
         n.fit_to(Box2::new(41.13, 9.9, 20., 20.));
         let base = n.base();
         assert_eq!((base.x, base.y), (33.3, 7.7));

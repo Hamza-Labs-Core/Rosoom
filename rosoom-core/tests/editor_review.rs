@@ -56,17 +56,17 @@ fn nested_wrappers_flatten_with_warning_and_keep_labels_and_attachments() {
     assert_eq!(reopen(&layered).pages()[0].layers.len(), 2);
     let restored = reopen(&s);
     let page = &restored.pages()[0];
-    assert_eq!(page.nodes.len(), 2);
-    assert_eq!(
-        (page.nodes[0].bounds.x, page.nodes[0].bounds.y),
-        (113., 174.)
-    );
-    assert_eq!(page.nodes[0].label, "Review طلب");
-    assert_eq!(page.nodes[1].label, "Parent");
+    // The group without a size stays one.
+    assert_eq!(page.nodes.len(), 3);
+    let group = page.nodes.iter().find(|n| n.group).unwrap();
+    let named = |label: &str| page.nodes.iter().find(|n| n.label == label).unwrap();
+    let (child, parent) = (named("Review طلب"), named("Parent"));
+    assert_eq!((child.bounds.x, child.bounds.y), (113., 174.));
+    assert_eq!(parent.group_id, Some(group.id));
     assert_eq!(page.edges[0].label, "Route");
     assert_eq!(page.edges[0].waypoints, [(115., 175.)]);
-    assert_eq!(page.edges[0].from_node.unwrap().0, page.nodes[0].id);
-    assert_eq!(page.edges[0].to_node.unwrap().0, page.nodes[1].id);
+    assert_eq!(page.edges[0].from_node.unwrap().0, child.id);
+    assert_eq!(page.edges[0].to_node.unwrap().0, parent.id);
     for attr in [r#"parent="n""#, r#"parent="missing""#] {
         assert!(
             import(&format!(

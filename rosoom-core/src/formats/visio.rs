@@ -1480,6 +1480,8 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             return;
         };
         label.bounds = bounds;
+        // Margins that leave no width would leave no line either.
+        label.no_wrap |= label.content_box().w <= 0.;
         // Its letters are measured, up to three times.
         self.state.work += label.text.len() * 3;
         label.fit_lines();

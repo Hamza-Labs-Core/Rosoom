@@ -222,6 +222,55 @@ fn unsafe_label_edit(rtl: bool) -> &'static str {
     }
 }
 
+/// Why the system did not write a new file, and what to do. None for any other
+/// failure.
+fn unwritten(error: &anyhow::Error, rtl: bool) -> Option<&'static str> {
+    use std::io::ErrorKind;
+    let error = error.downcast_ref::<std::io::Error>()?;
+    // ERROR_NOT_READY, ERROR_BAD_NETPATH, ERROR_DEV_NOT_EXIST,
+    // ERROR_NETNAME_DELETED, ERROR_BAD_NET_NAME, ERROR_NO_SUCH_DEVICE,
+    // ERROR_DEVICE_NOT_CONNECTED and ERROR_DEVICE_REMOVED. Elsewhere EIO, ENXIO
+    // and ENODEV.
+    let gone: &[i32] = if cfg!(windows) {
+        &[21, 53, 55, 64, 67, 433, 1167, 1617]
+    } else {
+        &[5, 6, 19]
+    };
+    let (reason, en, ar) = match error.kind() {
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => (
+            "full",
+            "The drive is full. Free some space or choose another drive.",
+            "القرص ممتلئ. وفّر مساحة أو اختر قرصًا آخر.",
+        ),
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => (
+            "read_only",
+            "This drive or folder is read-only. Choose another folder.",
+            "هذا القرص أو المجلد للقراءة فقط. اختر مجلدًا آخر.",
+        ),
+        ErrorKind::NotFound
+        | ErrorKind::NotADirectory
+        | ErrorKind::HostUnreachable
+        | ErrorKind::NetworkUnreachable
+        | ErrorKind::NetworkDown
+        | ErrorKind::StaleNetworkFileHandle => GONE,
+        _ if error
+            .raw_os_error()
+            .is_some_and(|code| gone.contains(&code)) =>
+        {
+            GONE
+        }
+        _ => return None,
+    };
+    // The path is private. The number of the system says enough.
+    tracing::debug!(reason, code = error.raw_os_error(), "new file not written");
+    Some(if rtl { ar } else { en })
+}
+const GONE: (&str, &str, &str) = (
+    "gone",
+    "The drive or folder is gone. Connect the drive again or choose another folder.",
+    "القرص أو المجلد لم يعد موجودًا. أعد توصيل القرص أو اختر مجلدًا آخر.",
+);
+
 fn too_long(rtl: bool) -> &'static str {
     if rtl {
         "هذه التسمية أطول من أن يعدّلها رسوم، فبقيت كما هي."
@@ -2957,6 +3006,9 @@ fn show_file(
     let why = |rtl| Refusal::of(&error).map_or("", |why| why.reason(rtl));
     ui.set_refused(why(false).into());
     ui.set_refused_ar(why(true).into());
+    let too_large = rosoom_render::is_too_much_work(&error);
+    ui.set_too_large(too_large);
+    tracing::debug!(too_large, "the editor did not take the drawing");
     Ok(OpenedKind::Document)
 }
 
@@ -4266,9 +4318,13 @@ fn editor_internal(
                 let large = result
                     .as_ref()
                     .is_err_and(|e| e.is::<PictureTooLarge>());
+                let known = result.as_ref().err();
+                let known = known.and_then(|error| unwritten(error, w.get_rtl()));
                 if s.sync(&w).is_err() || result.is_err() {
                     w.set_error(
-                        if large && w.get_rtl() {
+                        if let Some(reason) = known {
+                            reason
+                        } else if large && w.get_rtl() {
                             "الصورة كبيرة جدًا: أكثر من 8192 بكسل في أحد أضلاعها. اختر PNG بدقة 4K أو PNG بدقة 8K."
                         } else if large {
                             "The picture is too large: more than 8192 pixels on a side. Choose PNG in 4K or PNG in 8K."
@@ -4572,6 +4628,55 @@ fn editor_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_was_not_written_has_a_reason() {
+        use anyhow::Context;
+        use std::io::{Error, ErrorKind};
+        let told = |error: Error| {
+            let failed: std::result::Result<(), Error> = Err(error);
+            let error = failed.context("write temporary diagram").unwrap_err();
+            [false, true].map(|rtl| unwritten(&error, rtl))
+        };
+        let full = [
+            "The drive is full. Free some space or choose another drive.",
+            "القرص ممتلئ. وفّر مساحة أو اختر قرصًا آخر.",
+        ];
+        let read_only = [
+            "This drive or folder is read-only. Choose another folder.",
+            "هذا القرص أو المجلد للقراءة فقط. اختر مجلدًا آخر.",
+        ];
+        let gone = [GONE.1, GONE.2];
+        for (kind, want) in [
+            (ErrorKind::StorageFull, full),
+            (ErrorKind::QuotaExceeded, full),
+            (ErrorKind::PermissionDenied, read_only),
+            (ErrorKind::ReadOnlyFilesystem, read_only),
+            (ErrorKind::NotFound, gone),
+            (ErrorKind::NetworkUnreachable, gone),
+        ] {
+            assert_eq!(told(kind.into()), want.map(Some), "{kind:?}");
+        }
+        // As the system itself says it.
+        let codes = if cfg!(windows) {
+            [(112, full), (19, read_only), (21, gone)]
+        } else {
+            [(28, full), (30, read_only), (19, gone)]
+        };
+        for (code, want) in codes {
+            assert_eq!(
+                told(Error::from_raw_os_error(code)),
+                want.map(Some),
+                "{code}"
+            );
+        }
+        // Anything else gets the general answer.
+        assert_eq!(told(ErrorKind::AlreadyExists.into()), [None; 2]);
+        assert_eq!(
+            unwritten(&anyhow::anyhow!("no such extension"), false),
+            None
+        );
+    }
 
     #[test]
     fn keyboard_map_in_editor() {

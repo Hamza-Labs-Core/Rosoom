@@ -831,6 +831,14 @@ impl DiagramPage {
             Cell::Shape(id) => {
                 let n = self.nodes.iter().find(|n| n.id == id)?;
                 let mut text = n.style_text(self.width, self.height).ok()?;
+                if n.source_style.is_empty() {
+                    // The usual look of a plain shape breaks lines. Say so only
+                    // for one that the file does not have, or where it does too.
+                    let said = self.origin.styles_of(|of| of == id).remove(&id);
+                    if said.is_some_and(|style| style_value(&style, "whiteSpace").is_none()) {
+                        set_style(&mut text, "whiteSpace", None);
+                    }
+                }
                 for (key, own) in INKS.into_iter().zip(n.inks()) {
                     if self.inherits(&n.source_style, key, n.group_id, own, n.plain_ink()) {
                         set_style(&mut text, key, Some("inherit"));

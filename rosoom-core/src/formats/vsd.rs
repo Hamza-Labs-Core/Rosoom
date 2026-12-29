@@ -3344,6 +3344,7 @@ impl<'a> PageLowerer<'a> {
             halo: None,
             math: false,
         };
+        tb.no_wrap |= tb.content_box().w <= 0.;
         tb.fit_lines();
 
         if is_1d && eff_tb.bg_filled.unwrap_or(true) {

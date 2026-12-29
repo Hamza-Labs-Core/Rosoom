@@ -890,6 +890,28 @@ fn unspaced(c: char) -> bool {
             | '\u{20000}'..='\u{3ffff}'
     )
 }
+/// A part of a text on one line, with the letters that it has there.
+fn piece(t: &TextBox, range: std::ops::Range<usize>) -> TextBox {
+    let runs = t.runs.iter().filter_map(|run| {
+        let from = run.range.start.max(range.start);
+        let to = run.range.end.min(range.end);
+        (from < to).then(|| crate::label::Run {
+            range: from - range.start..to - range.start,
+            ..run.clone()
+        })
+    });
+    TextBox {
+        runs: runs.collect(),
+        text: t.text[range].into(),
+        no_wrap: true,
+        ..t.clone()
+    }
+}
+/// The largest letters of a text.
+fn largest(t: &TextBox) -> f32 {
+    let sizes = t.runs.iter().filter_map(|run| run.size);
+    sizes.fold(t.size, f32::max)
+}
 /// A word that is wider than its shape stays whole and sticks out, as in
 /// draw.io. The box grows for it, since text is broken and cut there.
 fn keep_words(t: &mut TextBox) {
@@ -903,15 +925,7 @@ fn keep_words(t: &mut TextBox) {
     if t.has_math() {
         let wide = crate::math::scan_math_spans(&t.text)
             .into_iter()
-            .map(|s| {
-                let piece = TextBox {
-                    text: t.text[s.outer].into(),
-                    runs: Vec::new(),
-                    no_wrap: true,
-                    ..t.clone()
-                };
-                piece.natural_width()
-            })
+            .map(|s| piece(t, s.outer).natural_width())
             .fold(0f32, f32::max);
         if wide > limit {
             let more = wide + 0.5 - room;
@@ -925,19 +939,16 @@ fn keep_words(t: &mut TextBox) {
         return;
     }
     let mut wide = 0f32;
+    let size = largest(t);
     for word in t.text.split_whitespace().take(200) {
         for part in word.split_inclusive('-') {
             // Measure only what may be too wide. Some scripts have no spaces
             // and break between any two letters.
-            if part.chars().count() as f32 * t.size * 1.1 <= limit || part.chars().any(unspaced) {
+            if part.chars().count() as f32 * size * 1.1 <= limit || part.chars().any(unspaced) {
                 continue;
             }
-            let word = TextBox {
-                text: part.into(),
-                runs: Vec::new(),
-                ..t.clone()
-            };
-            wide = wide.max(word.natural_width());
+            let start = part.as_ptr() as usize - t.text.as_ptr() as usize;
+            wide = wide.max(piece(t, start..start + part.len()).natural_width());
         }
     }
     if wide <= limit {
@@ -983,14 +994,12 @@ fn fit_beside(t: &mut TextBox) {
     let wide = if t.no_wrap || t.has_math() {
         natural
     } else {
-        let mut word = t.clone();
-        word.runs = Vec::new();
         t.text
             .split_whitespace()
             .take(200)
             .map(|w| {
-                word.text = w.into();
-                word.natural_width() + edges
+                let start = w.as_ptr() as usize - t.text.as_ptr() as usize;
+                piece(t, start..start + w.len()).natural_width() + edges
             })
             .fold(0., f32::max)
     };

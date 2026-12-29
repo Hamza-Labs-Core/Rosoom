@@ -294,6 +294,56 @@ fn a_label_beside_its_shape_has_room_for_its_text() {
     }
 }
 
+/// A word keeps together also where its own letters are larger or bold.
+#[test]
+fn a_formatted_word_is_not_broken_in_a_narrow_shape() {
+    for (html, plain) in [
+        (
+            "Our <font style=\"font-size: 24px\">wonderful</font> plan",
+            "Our wonderful plan",
+        ),
+        (
+            "The <b>internationalization</b> team",
+            "The internationalization team",
+        ),
+        (
+            "خطة <font style=\"font-size: 24px\">الاستقلالية</font> الجديدة",
+            "خطة الاستقلالية الجديدة",
+        ),
+        ("فريق <b>المستشفيات</b> الجديد", "فريق المستشفيات الجديد"),
+    ] {
+        let html = html
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;");
+        for width in (30..150).step_by(4) {
+            let xml = format!(
+                r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" value="{html}" style="html=1;whiteSpace=wrap;" vertex="1" parent="1"><mxGeometry x="200" y="40" width="{width}" height="200" as="geometry"/></mxCell></root></mxGraphModel>"#
+            );
+            let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+            for page in [
+                rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0),
+                session.pages()[0].lower().unwrap(),
+            ] {
+                let mut texts = page.items.into_iter().filter_map(|i| match i {
+                    Item::Text(t) if t.text == plain => Some(t),
+                    _ => None,
+                });
+                let text = texts.next().expect("the label");
+                // The tests for the web have no fonts.
+                let Ok(lines) = text.shaped_lines() else {
+                    return;
+                };
+                for line in &lines[1..] {
+                    let at = line.range.start;
+                    let before = plain[..at].chars().next_back();
+                    assert_eq!(before, Some(' '), "{width}: {plain} is broken at {at}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn a_waypoint_is_a_dot_in_the_colour_of_its_line() {
     let red = [255, 0, 0, 255];

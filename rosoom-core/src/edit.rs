@@ -5137,6 +5137,10 @@ impl DiagramNode {
         let math = crate::math::may_contain_math(label) && self.cell_math(page_math);
         let mut subtitle = None;
         let mut bounds = label_bounds;
+        if self.fit.is_some() {
+            // With nothing in it, it is lower than its own letters.
+            bounds.h = bounds.h.max(self.font_size);
+        }
         let mut title = label;
         if self.headline
             && self.html_label.is_none()

@@ -294,6 +294,71 @@ fn a_plain_svg_opens_view_only() {
     assert!(shown(&ui, "Pages").is_empty());
 }
 
+/// Such as a stick that was pulled out.
+#[test]
+fn a_file_for_a_folder_that_is_gone_says_so() {
+    let dir = Folder::new("gone");
+    let ui = start(None);
+    ui.invoke_insert(1);
+    for (rtl, want) in [
+        (
+            false,
+            "The drive or folder is gone. Connect the drive again or choose another folder.",
+        ),
+        (
+            true,
+            "القرص أو المجلد لم يعد موجودًا. أعد توصيل القرص أو اختر مجلدًا آخر.",
+        ),
+    ] {
+        speak(rtl);
+        for (name, export) in [("plan.drawio", false), ("plan.svg", true)] {
+            let target = dir.0.join("stick").join(name);
+            ui.invoke_write_file(target.to_str().unwrap().into(), export);
+            assert_eq!(ui.get_error(), want, "{name}");
+            assert!(ui.get_dirty() && !target.exists());
+        }
+    }
+    speak(false);
+    let target = dir.0.join("plan.drawio");
+    ui.invoke_write_file(target.to_str().unwrap().into(), false);
+    assert_eq!(ui.get_error(), "");
+    assert!(!ui.get_dirty() && target.exists());
+}
+
+/// A page that takes too much work to draw is shown, and the window says why it
+/// cannot be edited.
+#[test]
+fn a_diagram_that_is_too_large_to_edit_says_so() {
+    let dir = Folder::new("large");
+    let cell = |i: usize, label: &str| {
+        format!(
+            r#"<mxCell id="c{i}" value="{label}" style="whiteSpace=wrap;html=0;fontSize=6;" vertex="1" parent="1"><mxGeometry x="20" y="20" width="700" height="700" as="geometry"/></mxCell>"#
+        )
+    };
+    let file = |name: &str, count: usize| {
+        let label = "stock ".repeat(660);
+        let cells: String = (0..count).map(|i| cell(i, &label)).collect();
+        let xml = format!(
+            r#"<mxGraphModel pageWidth="800" pageHeight="800"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"#
+        );
+        dir.file(name, &xml)
+    };
+    let ui = start(Some(&file("large.drawio", 60)));
+    assert!(ui.get_view_only() && ui.get_too_large());
+    let en = "View only: this diagram is too large to edit in Rosoom.";
+    let ar = "للعرض فقط: هذا المخطط أكبر من أن يحرّره رسوم.";
+    assert!(!shown(&ui, en).is_empty());
+    speak(true);
+    assert!(!shown(&ui, ar).is_empty());
+    speak(false);
+    // Another drawing that can only be viewed is not called too large.
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect x="20" y="20" width="260" height="160" fill="#0891b2"/></svg>"##;
+    open(&ui, &dir.file("shape.svg", svg));
+    assert!(ui.get_view_only() && !ui.get_too_large());
+    open(&ui, &file("small.drawio", 2));
+    assert!(!ui.get_view_only());
+}
+
 #[test]
 fn a_small_drawing_can_be_enlarged_and_reduced() {
     let dir = Folder::new("zoom");

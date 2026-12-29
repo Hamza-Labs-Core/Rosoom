@@ -803,6 +803,29 @@ fn a_text_that_is_higher_than_its_box_keeps_its_last_word() {
 }
 
 #[test]
+fn margins_wider_than_the_shape_leave_the_text() {
+    if !has_fonts() {
+        return;
+    }
+    let look = cells(&[("Font", "Arial"), ("Size", "0.138889")]);
+    for words_in in ["Check the stock", "راجع المخزون"] {
+        let room = cells(&[("LeftMargin", "0.3"), ("RightMargin", "0.3")]);
+        let xml = shape(
+            "ID='1' Type='Shape'",
+            (5., 5.),
+            (0.5, 0.75),
+            &format!(
+                "{room}<Section N='Character'><Row IX='0'>{look}</Row></Section><Text>{words_in}</Text>"
+            ),
+        );
+        let items = items(&page(&xml));
+        let label = words(&items)[0].clone();
+        assert_whole(&label, 1);
+        assert!((label.bounds.center().0 - 480.).abs() < 0.1, "{label:?}");
+    }
+}
+
+#[test]
 fn the_label_of_a_line_that_just_fits_is_not_broken() {
     if !has_fonts() {
         return;

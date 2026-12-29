@@ -148,11 +148,9 @@ fn what_was_pasted_is_the_same_when_the_file_opens_again() {
     paste(&mut s, "Red", &["شكل", "Round"]);
     paste(&mut s, "Thick", &["Thin"]);
     let again = DiagramSession::from_drawio(write_drawio(&s).unwrap().as_bytes()).unwrap();
-    // The file keeps the order that it had. It says nothing about wrapping, and
-    // a style does not change that.
+    // The file keeps the order that it had.
     let parts = |s: &DiagramSession, label: &str| {
         let mut parts: Vec<String> = text(s, label).split(';').map(str::to_owned).collect();
-        parts.retain(|p| p != "whiteSpace=wrap");
         parts.sort();
         parts
     };
@@ -231,6 +229,29 @@ fn clearing_leaves_a_shape_as_a_new_one() {
     assert!(!s.clear_style(0, &all).unwrap().changed);
     assert!(s.undo());
     assert_eq!(shape(&s, "Red").stroke_width, 3.);
+}
+
+#[test]
+fn the_text_of_a_style_says_no_more_than_the_file() {
+    let mut s = session();
+    for label in ["Red", "شكل", "Round", "Words"] {
+        let style = text(&s, label);
+        assert!(!style.contains("whiteSpace"), "{label}: {style}");
+        assert!(!set_text(&mut s, label, &style).unwrap(), "{label}");
+    }
+    assert!(!s.can_undo());
+    // A shape that says it goes on saying it, and so does a new one.
+    let wrapped = format!("{}whiteSpace=wrap;", text(&s, "شكل"));
+    assert!(set_text(&mut s, "شكل", &wrapped).unwrap());
+    assert!(text(&s, "شكل").contains("whiteSpace=wrap;"));
+    let style = saved(&s, "شكل");
+    assert!(style.contains("whiteSpace=wrap;"), "{style}");
+    assert!(s.undo());
+    assert!(!text(&s, "شكل").contains("whiteSpace"));
+    let b = Box2::new(40., 400., 120., 60.);
+    s.insert_shape(0, 0, NodeKind::Rectangle, b, "جديد")
+        .unwrap();
+    assert!(text(&s, "جديد").contains("whiteSpace=wrap;"));
 }
 
 #[test]
