@@ -24,6 +24,7 @@ pub fn start_settings() {
     // A style can be copied from one window to another. Each is a process.
     if let Some(folder) = editor::kept() {
         editor::share_styles(&folder);
+        editor::formats::keep_choice_in(Some(folder.clone()));
         editor::persist_in(folder);
     }
 }
@@ -94,12 +95,26 @@ pub(crate) fn install(ui: &EditorWindow) {
             });
         }
     });
+    let weak = ui.as_weak();
     maktab_kit::install_settings! {
         ui: *ui, app: App::Rosoom, types: crate::editor, window: SettingsWindow,
         applied: |ui: &EditorWindow, look: &Look| {
             ui.set_page_white(look.page < 0);
             editor::set_dark_page(ui, look.page.abs());
             ui.invoke_look_changed();
+        },
+        opened: |window: &crate::SettingsWindow| {
+            window.set_default_format(editor::formats::chosen());
+            let (settings, ui) = (window.as_weak(), weak.clone());
+            window.on_choose_default_format(move |row| {
+                editor::formats::choose(row);
+                if let Some(window) = settings.upgrade() {
+                    window.set_default_format(editor::formats::chosen());
+                }
+                if let Some(ui) = ui.upgrade() {
+                    ui.invoke_default_format_changed();
+                }
+            });
         },
     }
     let weak = ui.as_weak();

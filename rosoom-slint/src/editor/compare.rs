@@ -19,6 +19,8 @@ const COMPARE_TYPES: &[&str] = &[
     "vstx",
     "vstm",
     "odg",
+    "fodg",
+    "otg",
     "excalidraw",
     "graphml",
     "gliffy",
@@ -26,6 +28,10 @@ const COMPARE_TYPES: &[&str] = &[
     "lucid",
     "rtb",
     "json",
+    "mmd",
+    "mermaid",
+    "dot",
+    "gv",
 ];
 
 pub(super) const IMPORT_PICKER_TYPES: &[&str] = &[
@@ -37,6 +43,10 @@ pub(super) const IMPORT_PICKER_TYPES: &[&str] = &[
     "rtb",
     "json",
     "svg",
+    "mmd",
+    "mermaid",
+    "dot",
+    "gv",
 ];
 
 #[derive(Default)]
@@ -52,29 +62,6 @@ impl CompareState {
     pub fn is_active(&self) -> bool {
         self.report.is_some()
     }
-}
-
-fn load_baseline_session(path: &Path) -> Result<DiagramSession> {
-    let bytes = read_file(path)?;
-    if output_extension(path) == "odg"
-        && let Ok((session, _)) = DiagramSession::from_odg(&bytes)
-    {
-        return Ok(session);
-    }
-    if let Ok(session) = DiagramSession::from_drawio(&bytes) {
-        return Ok(session);
-    }
-    if let Ok(Some(imported)) =
-        rosoom_core::import::import_diagram(&bytes, path.file_name().and_then(|s| s.to_str()))
-    {
-        return Ok(imported.session);
-    }
-    let doc = rosoom_core::parse_as(&bytes, &data::shown(Some(path)))?;
-    ensure!(!doc.pages.is_empty(), "empty baseline diagram");
-    if doc.pages.iter().all(|p| p.visio.is_some()) {
-        return rosoom_render::edit_visio(doc.pages.iter());
-    }
-    bail!("unsupported comparison format")
 }
 
 pub(super) fn install(
@@ -128,7 +115,7 @@ pub(super) fn install(
             let span = tracing::info_span!("diagram_compare");
             let _enter = span.enter();
             let path = Path::new(raw_path.as_str());
-            let baseline = match load_baseline_session(path) {
+            let baseline = match formats::read(path).map(|(baseline, _)| baseline) {
                 Ok(s) => s,
                 Err(error) => {
                     tracing::warn!(

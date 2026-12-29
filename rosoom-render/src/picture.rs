@@ -102,6 +102,38 @@ pub fn picture_png(
     png_with_diagram(page, options, view, (w, h), text, None)
 }
 
+/// A picture of one page as SVG with the whole diagram in it, so that Rosoom
+/// and draw.io open it for editing.
+pub fn editable_svg(session: &rosoom_core::edit::DiagramSession, page: usize) -> Result<String> {
+    ensure!(page < session.pages().len(), "no such page");
+    let xml = rosoom_core::write::write_drawio(session)?;
+    let diagram = xml[xml.find("<mxfile").unwrap_or(0)..].trim();
+    let page = session.shown_page(page);
+    let shown = page.lower()?;
+    let view = ink_bounds(&shown, &LocalText).map_or_else(
+        || Box2::new(0., 0., shown.width.ceil(), shown.height.ceil()),
+        |r| {
+            let (x, y) = (r.left().floor(), r.top().floor());
+            let (right, low) = (r.right().ceil(), r.bottom().ceil());
+            Box2::new(x, y, (right - x).max(1.), (low - y).max(1.))
+        },
+    );
+    let size = (view.w as u32, view.h as u32);
+    let svg = rosoom_core::write::portable_svg(
+        &page,
+        view,
+        PictureOptions::default(),
+        size,
+        &LocalText,
+        Some(diagram),
+    )?;
+    ensure!(
+        svg.len() <= rosoom_core::MAX_DOCUMENT_BYTES,
+        rosoom_core::FILE_TOO_LARGE
+    );
+    Ok(svg)
+}
+
 pub fn png_with_diagram(
     page: &DiagramPage,
     options: PictureOptions,

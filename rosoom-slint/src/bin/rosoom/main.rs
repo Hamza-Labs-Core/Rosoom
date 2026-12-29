@@ -8,6 +8,7 @@ use maktab_kit::{
     shared::{Choices, Theme},
     update::reopen,
 };
+use rosoom_slint::formats;
 use slint::ComponentHandle;
 use std::{
     cell::RefCell,
@@ -22,21 +23,18 @@ const APP: &str = "Rosoom · رسوم";
 fn validate_snapshot_output(output: &Path, install_dir: Option<&Path>) -> Result<()> {
     let Some(dir) = install_dir else {
         anyhow::bail!(
-            "Unable to determine Rosoom installation folder; refusing snapshot output to {}",
+            "Unable to determine Rosoom installation folder; refusing output to {}",
             output.display()
         );
     };
     if rosoom_slint::update::path_is_inside_dir(output, dir) {
         anyhow::bail!(
-            "Refusing to write snapshot inside the Rosoom installation folder: {}",
+            "Refusing to write inside the Rosoom installation folder: {}",
             output.display()
         );
     }
     if std::fs::symlink_metadata(output).is_ok() {
-        anyhow::bail!(
-            "Refusing to overwrite existing snapshot file: {}",
-            output.display()
-        );
+        anyhow::bail!("Refusing to overwrite existing file: {}", output.display());
     }
     Ok(())
 }
@@ -86,6 +84,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            tracing::error!("the app ended with an error");
             console::fail(APP, &format!("{error:#}"));
             ExitCode::FAILURE
         }
@@ -127,6 +126,11 @@ enum Start {
         output: PathBuf,
         dark: bool,
     },
+    /// Write the diagram of the file in the format of the output.
+    Convert {
+        file: PathBuf,
+        output: PathBuf,
+    },
 }
 
 fn start(args: impl Iterator<Item = std::ffi::OsString>) -> Start {
@@ -134,6 +138,12 @@ fn start(args: impl Iterator<Item = std::ffi::OsString>) -> Start {
     let edit = args.next_if(|a| a == "edit" || a == "--edit").is_some();
     let file = args.next().map(PathBuf::from);
     match (file, args.next()) {
+        (Some(file), Some(output)) if !edit && formats::converts_to(Path::new(&output)) => {
+            Start::Convert {
+                file,
+                output: output.into(),
+            }
+        }
         (Some(file), Some(output)) if !edit => Start::Snapshot {
             file,
             output: output.into(),
@@ -169,6 +179,29 @@ fn snapshot(file: &Path, output: PathBuf, dark: bool) -> Result<()> {
     snapshot_outcome(outcome.take())
 }
 
+/// Write a diagram in another format, without a window. What Rosoom does not
+/// know in the file is not in the new one, and the terminal says so.
+fn convert(file: &Path, output: &Path) -> Result<()> {
+    let install_dir = maktab_kit::update::default_install_dir("Rosoom").ok();
+    validate_snapshot_output(output, install_dir.as_deref())?;
+    let left_out = formats::convert(file, output)
+        .with_context(|| format!("Unable to convert {} / تعذّر تحويل الملف", file.display()))?;
+    if left_out > 0 {
+        eprintln!(
+            "Some parts that Rosoom does not know are not in the new file. / بعض الأجزاء التي لا يعرفها رسوم ليست في الملف الجديد."
+        );
+    }
+    Ok(())
+}
+
+/// The log is next to the folder of the unsaved work.
+fn start_log() {
+    let kept = maktab_kit::recovery::folder("Rosoom");
+    if let Some(folder) = kept.as_deref().and_then(Path::parent) {
+        rosoom_slint::log_file::start(&folder.join("logs"));
+    }
+}
+
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|a| a == "--kubernetes-license") {
@@ -178,6 +211,7 @@ fn run() -> Result<()> {
         );
         return Ok(());
     }
+    start_log();
     rosoom_slint::start_settings();
     // Only a start without arguments brings back what an update closed.
     let (window, failed) = reopen::plain_start(&args, rosoom_slint::update::default_update_config);
@@ -200,6 +234,7 @@ fn run() -> Result<()> {
             Ok(())
         }
         Start::Snapshot { file, output, dark } => snapshot(&file, output, dark),
+        Start::Convert { file, output } => convert(&file, &output),
     }
 }
 

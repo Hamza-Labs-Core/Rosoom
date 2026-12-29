@@ -5,6 +5,7 @@
 mod composing;
 mod editor;
 pub mod leaving;
+pub mod log_file;
 use maktab_kit::store;
 mod shared;
 pub mod update;
@@ -15,8 +16,8 @@ pub use editor::{
     DragFrom, DragItem, EditorWindow, Field, FoundRow, Gesture, HelpWindow, Idea, KitText,
     MaktabHelp, MaktabSettings, Nav, PaletteItem, PrintState, RecoveredAnswer, RuleCheckRow,
     SettingsWindow, SheetRuleRow, Spelling, SpellingState, Tokens, TooltipState, UpdatePhase,
-    editor, editor_with_updater, finish_painting, keep_last_copy, keep_unsaved_work_in, print,
-    share_styles,
+    editor, editor_with_updater, finish_painting, formats, keep_last_copy, keep_unsaved_work_in,
+    print, share_styles,
 };
 use rosoom_core::{Page, Transform};
 use rosoom_render::{LocalText, viewport_report};

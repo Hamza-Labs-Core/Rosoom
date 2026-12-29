@@ -7,7 +7,7 @@ import {
     KitText, UpdateBanner, UpdatePhase, MailIcons,
     PrintState, PrintRow, PrintRowKind, PrintPanel, SaveDialog, SaveQuestion,
     FileNames, UnsavedAnswer, UnsavedDialog, UnsavedOccasion, RecoveredAnswer, RecoveredDialog,
-    MaktabSettings, SettingsWindow, PageView, PageSample,
+    MaktabSettings, SettingsWindow as KitSettingsWindow, SettingsSection, SettingsRow, SettingsChoice, PageView, PageSample,
     MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit, Tooltip, SettingsSwitch, CaretKeys, Field as TextField,
 } from "@maktab-kit/kit.slint";
 import { AboutSlint, Button, CheckBox, ComboBox, Palette, Slider, TextEdit, LineEdit } from "std-widgets.slint";
@@ -17,7 +17,29 @@ import { DiagramIcons } from "icons.slint";
 import { SpellCard, Spelling, SpellingState } from "spelling.slint";
 export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit, Part, FileNames, RecoveredAnswer, PrintState, PrintRow, PrintRowKind, Spelling, SpellingState }
 // The Settings and help windows of the Kit, and what fills them.
-export { CaretKeys, MaktabSettings, SettingsWindow, PageView, PageSample, MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
+export { CaretKeys, MaktabSettings, PageView, PageSample, MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
+
+/// The Settings of all Maktab apps, with what is only for Rosoom.
+export component SettingsWindow inherits KitSettingsWindow {
+    /// 0 is .drawio and 1 is .odg.
+    in-out property <int> default-format;
+    callback choose-default-format(int);
+    SettingsSection {
+        title: Tokens.rtl ? "رسوم" : "Rosoom";
+        SettingsRow {
+            label: Tokens.rtl ? "صيغة المخططات الجديدة" : "Save new diagrams as";
+            hint: Tokens.rtl ? "تحتفظ الصيغتان بكل ما في المخطط. وتفتح برامج المكتب مثل LibreOffice ملفات odg أيضًا."
+                : "Both keep everything in the diagram. Office programs such as LibreOffice open odg files too.";
+            SettingsChoice {
+                label: Tokens.rtl ? "صيغة المخططات الجديدة" : "Save new diagrams as";
+                options: ["drawio", "odg"];
+                option-width: 82px;
+                current: root.default-format;
+                chosen(row) => { root.choose-default-format(row); }
+            }
+        }
+    }
+}
 
 /// A name and its value, of a shape, the page or the file.
 export struct RecentRow { name:string, folder:string, pinned:bool, preview:image }
@@ -3544,6 +3566,10 @@ export component EditorWindow inherits Window {
     pure callback picture-path(string,string) -> string;
     pure callback picture-format(string) -> string;
     private property <string> export-format: root.picture-format(root.dialog-path);
+    // A file with the whole diagram has none of the choices for a picture.
+    private property <bool> file-only: root.export-format == "html" || root.export-format == "vsdx" || root.export-format == "odg"
+        || root.export-format == "fodg" || root.export-format == "otg" || root.export-format == "mmd" || root.export-format == "mermaid"
+        || root.export-format == "dot" || root.export-format == "gv";
     in-out property <bool> cloud-open;
     // A shape or an icon that is dragged from a pane onto the drawing. Rust makes
     // it, shows where it lands and puts it there.
@@ -3838,17 +3864,31 @@ export component EditorWindow inherits Window {
             root.focus-editor();
         }
     }
+    /// The file keeps everything that Rosoom knows of a diagram.
     pure callback writes-drawio(string) -> bool;
+    /// Settings has another format for new diagrams.
+    callback default-format-changed();
     pure callback writes-png(string) -> bool;
     /// The same path for a PNG.
     pure callback png-path(string) -> string;
     out property <string> file-hint: root.error != "" ? root.error : !root.shapes-lost ? root.usual-hint
         : (root.rtl ? "تنقص العمل المستعاد بعض أشكال الملف الأصلي." : "The restored work lacks some shapes of the original file.") + "\n" + root.usual-hint;
+    /// What someone should know before choosing a format.
+    private property <string> format-hint: root.export-format == "mmd" || root.export-format == "mermaid"
+        ? (root.rtl ? "يحتفظ النص بالأشكال وتسمياتها وألوانها ووصلاتها، لا بأماكن الأشكال ولا بكل تفاصيل مظهرها." : "The text keeps the shapes, their labels, colors and connections, but not the places of the shapes or every detail of their look.")
+        : root.export-format == "dot" || root.export-format == "gv"
+        ? (root.rtl ? "يحتفظ النص بالأشكال وأماكنها وتسمياتها وألوانها ووصلاتها، لا بكل تفاصيل مظهرها." : "The text keeps the shapes, their places, labels, colors and connections, but not every detail of their look.")
+        : root.export-format == "otg"
+        ? (root.rtl ? "هذا الملف قالب. يبدأ منه مخطط جديد في كل مرة تفتحه." : "This file is a template. Each time you open it, it starts a new diagram.")
+        : root.export-format == "svg" && !root.exporting
+        ? (root.rtl ? "تُظهر الصورة الصفحة الحالية. ويحتوي الملف على المخطط كله لتحرّره في رسوم لاحقًا." : "The picture shows the current page. The file has the whole diagram, so you can edit it in Rosoom later.")
+        : "";
     private property <string> usual-hint: root.parts-lost && root.writes-drawio(root.dialog-path)
         ? (root.rtl ? "لن يحتوي الملف الجديد على أجزاء الملف الأصلي التي لا يعرضها رسوم." : "The new file will not have the parts of the original file that Rosoom does not show.")
             + (!root.label-formatting-lost ? "" : root.rtl ? "\nستُحفظ بعض التسميات التي عدّلتها دون جزء من تنسيقها." : "\nSome labels you edited will be saved without part of their formatting.")
         : root.label-formatting-lost && root.writes-drawio(root.dialog-path)
         ? (root.rtl ? "ستُحفظ بعض التسميات التي عدّلتها دون قوائمها أو جداولها أو خطوطها الفاصلة. اختر مسارًا جديدًا." : "Some labels you edited will be saved without their lists, tables or dividing lines. Choose a new path.")
+        : root.format-hint != "" ? root.format-hint
         : root.simplified
         ? (root.rtl ? "تظهر بعض التفاصيل مبسّطة في المحرّر. يحتفظ الملف بالتفاصيل التي لم تعدّلها." : "Some details look simpler in the editor. The file keeps the details you did not edit.")
         : (root.rtl ? "أدخل مسار ملف جديد. لن يُستبدل أي ملف موجود." : "Enter a new file path. Existing files are protected.");
@@ -3874,7 +3914,7 @@ export component EditorWindow inherits Window {
     private property <[PaletteItem]> palette: [
 
         { id: 40, ar: "فتح ملف", en: "Open file", keys: "Ctrl+O" },
-        { id: 304, ar: "استيراد من Lucidchart أو Gliffy أو Miro أو GraphML أو Excalidraw", en: "Import from Lucidchart, Gliffy, Miro, GraphML or Excalidraw", keys: "" },
+        { id: 304, ar: "استيراد من Lucidchart أو Gliffy أو Miro أو GraphML أو Excalidraw أو Mermaid أو Graphviz", en: "Import from Lucidchart, Gliffy, Miro, GraphML, Excalidraw, Mermaid or Graphviz", keys: "" },
         { id: 303, ar: "مقارنة إصدارين من المخطط", en: "Compare diagram versions", keys: "Ctrl+Shift+B" },
         { id: 201, ar: "جديد من قالب", en: "New from template", keys: "Ctrl+N" },
         { id: 164, ar: "الملفات الأخيرة", en: "Recent files", keys: "Ctrl+Shift+O" },
@@ -3883,7 +3923,7 @@ export component EditorWindow inherits Window {
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
         { id: 301, ar: "الوسوم · تعيين وإخفاء وإظهار وتحديد", en: "Tags · assign, hide, show and select", keys: "" },
         { id: 302, ar: "تصدير صفحة ويب تفاعلية", en: "Export interactive web page (.html)", keys: "" },
-        { id: 1, ar: "تصدير نسخة (.drawio / .vsdx / .svg / .png / .gif)", en: "Export a copy (.drawio / .vsdx / .svg / .png / .gif)", keys: "" },
+        { id: 1, ar: "تصدير نسخة (.drawio / .odg / .vsdx / .svg / .png / .mmd / .dot)", en: "Export a copy (.drawio / .odg / .vsdx / .svg / .png / .mmd / .dot)", keys: "" },
         { id: 200, ar: "طباعة أو حفظ بصيغة PDF…", en: "Print or save as PDF…", keys: "Ctrl+P" },
         { id: 2, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
         { id: 3, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
@@ -7271,11 +7311,11 @@ export component EditorWindow inherits Window {
                 background: Tokens.scrim;
                 TouchArea {}
                 Rectangle {
-                    width: root.exporting ? 540px : 480px; height: root.exporting ? (root.export-format == "html" ? 270px : 534px) : 196px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+                    width: root.exporting ? 760px : 480px; height: root.exporting ? (root.file-only ? 270px : 534px) : 238px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
                     background: Tokens.popover; border-color: Tokens.border-control; border-width: 1px; border-radius: 10px;
                     VerticalLayout {
                         padding: 16px; spacing: 10px;
-                        Caption { text: root.exporting ? (root.rtl ? "تصدير نسخة" : "Export a copy") : (root.rtl ? "حفظ باسم · .drawio / .vsdx" : "Save as · .drawio / .vsdx"); }
+                        Caption { text: root.exporting ? (root.rtl ? "تصدير نسخة" : "Export a copy") : (root.rtl ? "حفظ باسم" : "Save as"); }
                         Rectangle {
                             height: 30px; border-radius: 6px; border-width: 1px; border-color: filename.has-focus ? Tokens.focus : Tokens.border-card; background: Look.field;
                             filename := TextField {
@@ -7296,9 +7336,17 @@ export component EditorWindow inherits Window {
                                 accepted => { if !root.update-installing { root.write-file(self.text,root.exporting); } }
                             }
                         }
+                        if !root.exporting: FlexboxLayout {
+                            height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
+                            for kind in ["drawio","odg","fodg","vsdx","svg","mmd","dot"]: Tool {
+                                accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
+                                label:kind; ghost:!self.active; active:root.export-format == kind;
+                                clicked => { root.dialog-path = root.picture-path(root.dialog-path,kind); }
+                            }
+                        }
                         if root.exporting: FlexboxLayout {
                             height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
-                            for kind in ["png","svg","gif","jpeg","webp","drawio","html"]: Tool {
+                            for kind in ["png","svg","gif","jpeg","webp","drawio","odg","fodg","otg","vsdx","mmd","dot","html"]: Tool {
                                 accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
                                 label:kind; ghost:!self.active;
                                 active:root.export-format == kind || (kind == "jpeg" && root.export-format == "jpg");
@@ -7306,7 +7354,7 @@ export component EditorWindow inherits Window {
                                 clicked => { root.dialog-path = root.picture-path(root.dialog-path,kind); }
                             }
                         }
-                        if root.exporting && root.export-format != "html": FlexboxLayout {
+                        if root.exporting && !root.file-only: FlexboxLayout {
                             height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
                             for scope-name[scope-index] in root.rtl ? ["الصفحة الحالية","التحديد فقط","كل الصفحات"] : ["Current page","Selection only","All pages"]: Tool {
                                 accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
@@ -7315,7 +7363,7 @@ export component EditorWindow inherits Window {
                                 clicked => { root.picture-scope = scope-index; }
                             }
                         }
-                        if root.exporting && root.export-format != "html": FlexboxLayout {
+                        if root.exporting && !root.file-only: FlexboxLayout {
                             height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
                             for theme-name[theme-index] in root.rtl ? ["تلقائي","فاتح","داكن"] : ["Auto","Light","Dark"]: Tool {
                                 accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
@@ -7331,7 +7379,7 @@ export component EditorWindow inherits Window {
                                 clicked => {root.picture-fill = fill-index;}
                             }
                         }
-                        if root.exporting && root.export-format != "html": FlexboxLayout {
+                        if root.exporting && !root.file-only: FlexboxLayout {
                             height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
                             for title[i] in root.rtl ? ["PNG بحجم الرسم","PNG بدقة 4K","PNG بدقة 8K"] : ["PNG as drawn","PNG in 4K","PNG in 8K"]: Tool {
                                 accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
@@ -7341,7 +7389,7 @@ export component EditorWindow inherits Window {
                                 clicked => {root.picture-size = i; root.picture-scale = "100"; root.dialog-path = root.png-path(root.dialog-path);}
                             }
                         }
-                        if root.exporting && root.export-format != "html": FlexboxLayout {
+                        if root.exporting && !root.file-only: FlexboxLayout {
                             height:32px; spacing:8px; flex-direction:root.rtl ? row-reverse : row;
                             Text { text:root.rtl ? "المقياس %" : "Scale %"; color:Tokens.ink; vertical-alignment:center; }
                             Rectangle {
@@ -7366,7 +7414,7 @@ export component EditorWindow inherits Window {
                                 }
                             }
                         }
-                        if root.exporting && root.export-format != "html" && root.layers.length > 0: FlexboxLayout {
+                        if root.exporting && !root.file-only && root.layers.length > 0: FlexboxLayout {
                             height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
                             Tool {
                                 label:root.rtl ? "الطبقة التالية" : "Next layer"; enabled:root.layers.length > 1;
@@ -7380,7 +7428,7 @@ export component EditorWindow inherits Window {
                                 clicked => {root.layer-action(root.export-layer,10,"");}
                             }
                         }
-                        if root.exporting && root.export-format != "html": FlexboxLayout {
+                        if root.exporting && !root.file-only: FlexboxLayout {
                             height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
                             Tool {
                                 accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
