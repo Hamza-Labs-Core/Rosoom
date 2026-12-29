@@ -311,7 +311,9 @@ fn restore(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) -> bool {
     s.copies.missing = missing;
     s.tell_losses(ui);
     s.copies.recovery = Some(found.adopt());
-    ui.set_can_replace(path.as_deref().is_some_and(saving::replaceable));
+    let unshown = s.copies.missing.contains(&Loss::Unshown);
+    let own = |file: &Path| saving::replaceable(file) && !(unshown && saving::written_anew(file));
+    ui.set_can_replace(path.as_deref().is_some_and(own));
     drop(s);
     ui.invoke_opened();
     crate::update::restore_view(ui, &more);

@@ -160,13 +160,14 @@ pub fn default_document_path(
         });
         let own = own.filter(|name| !name.is_empty());
         format!("{}.svg", own.as_deref().unwrap_or("diagram"))
-    } else if current_file
-        .and_then(Path::extension)
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("odg") || ext.eq_ignore_ascii_case("vsd"))
-        && let Some(stem) = current_file
-            .and_then(Path::file_stem)
-            .map(|s| s.to_string_lossy().into_owned())
-            .filter(|s| !s.is_empty())
+    } else if current_file.and_then(Path::extension).is_some_and(|ext| {
+        ["odg", "fodg", "vsd"]
+            .iter()
+            .any(|own| ext.eq_ignore_ascii_case(own))
+    }) && let Some(stem) = current_file
+        .and_then(Path::file_stem)
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
     {
         format!("{stem}.drawio")
     } else {

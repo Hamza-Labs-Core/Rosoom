@@ -149,3 +149,46 @@ fn cli_snapshot_rejects_install_dir_and_existing_files() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// `rosoom FILE OUT.odg` writes the diagram in another format, without a
+/// window, and the log tells that without the name of any file.
+#[test]
+fn a_file_is_converted_from_the_terminal() {
+    let base = tempfile::tempdir().unwrap();
+    let state = base.path().join("state");
+    let sample = base.path().join("canary-plan.drawio");
+    std::fs::write(&sample, include_bytes!("../../docs/example.drawio")).unwrap();
+    let convert = |from: &std::path::Path, to: &std::path::Path| {
+        Command::new(EXE)
+            .args([from, to])
+            .env("LOCALAPPDATA", &state)
+            .env("XDG_STATE_HOME", &state)
+            .env("HOME", &state)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let mut from = sample.clone();
+    for ext in ["odg", "fodg", "mmd", "dot", "drawio"] {
+        let to = base.path().join(format!("canary-new.{ext}"));
+        let done = convert(&from, &to);
+        let said = String::from_utf8_lossy(&done.stderr);
+        assert!(done.status.success(), "{ext}: {said}");
+        assert!(to.metadata().unwrap().len() > 0);
+        from = to;
+    }
+    // Nothing is replaced.
+    let before = std::fs::read(&from).unwrap();
+    assert!(!convert(&sample, &from).status.success());
+    assert_eq!(std::fs::read(&from).unwrap(), before);
+
+    let app = if cfg!(target_os = "macos") {
+        state.join("Library/Application Support/Rosoom")
+    } else {
+        state.join("Rosoom")
+    };
+    let log = std::fs::read_to_string(app.join("logs").join("rosoom.log")).unwrap();
+    assert!(log.contains("write{format=odg pages="), "{log}");
+    assert!(log.contains("converted a diagram to=mermaid"), "{log}");
+    assert!(!log.contains("canary"), "{log}");
+}

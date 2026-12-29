@@ -592,6 +592,14 @@ pub fn portable_svg(
     )
 }
 
+mod odf;
+mod text;
+pub(crate) use odf::{CHECK, COPY, OWN, check};
+pub use odf::{write_fodg, write_odg, write_otg};
+pub(crate) use text::{
+    COMPASS, DOT_SHAPES, FRAME_FILL, MERMAID_SHAPES, PAGES, THICK_WIDTH, web_link,
+};
+pub use text::{write_dot, write_mermaid};
 #[cfg(not(target_arch = "wasm32"))]
 mod web;
 #[cfg(not(target_arch = "wasm32"))]

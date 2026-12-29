@@ -116,6 +116,11 @@ pub(super) fn has_opc_macros(files: &Package) -> bool {
 
 pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
     let files = Package::open(bytes)?;
+    if let Some(copy) = super::odg::own_copy(&files)
+        && let Ok(session) = crate::edit::DiagramSession::from_drawio(copy.as_bytes())
+    {
+        return super::push_session(d, &session);
+    }
     let has_masters = files.names().any(|n| n == "visio/masters/masters.xml");
     let drawing = files.names().any(|n| {
         visio::is_page(n)

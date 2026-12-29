@@ -102,6 +102,38 @@ pub fn picture_png(
     png_with_diagram(page, options, view, (w, h), text, None)
 }
 
+/// A picture of one page as SVG with the whole diagram in it, so that Rosoom
+/// and draw.io open it for editing.
+pub fn editable_svg(session: &rosoom_core::edit::DiagramSession, page: usize) -> Result<String> {
+    ensure!(page < session.pages().len(), "no such page");
+    let xml = rosoom_core::write::write_drawio(session)?;
+    let diagram = xml[xml.find("<mxfile").unwrap_or(0)..].trim();
+    let page = session.shown_page(page);
+    let shown = page.lower()?;
+    let view = ink_bounds(&shown, &LocalText).map_or_else(
+        || Box2::new(0., 0., shown.width.ceil(), shown.height.ceil()),
+        |r| {
+            let (x, y) = (r.left().floor(), r.top().floor());
+            let (right, low) = (r.right().ceil(), r.bottom().ceil());
+            Box2::new(x, y, (right - x).max(1.), (low - y).max(1.))
+        },
+    );
+    let size = (view.w as u32, view.h as u32);
+    let svg = rosoom_core::write::portable_svg(
+        &page,
+        view,
+        PictureOptions::default(),
+        size,
+        &LocalText,
+        Some(diagram),
+    )?;
+    ensure!(
+        svg.len() <= rosoom_core::MAX_DOCUMENT_BYTES,
+        rosoom_core::FILE_TOO_LARGE
+    );
+    Ok(svg)
+}
+
 pub fn png_with_diagram(
     page: &DiagramPage,
     options: PictureOptions,
@@ -245,6 +277,31 @@ pub fn picture_gif(
 mod tests {
     use super::*;
     use rosoom_core::{edit::DiagramSession, write::*};
+    #[test]
+    fn an_editable_svg_holds_every_page() -> Result<()> {
+        let mut session = DiagramSession::new_blank(240., 120.)?;
+        for (page, label) in ["أولى", "<b>\"two\"</b>"].into_iter().enumerate() {
+            let kind = rosoom_core::edit::NodeKind::Ellipse;
+            session.add_node(page, kind, Box2::new(10., 10., 200., 60.), label)?;
+            if page == 0 {
+                session.add_page("two", 100., 80.)?;
+            }
+        }
+        for page in 0..2 {
+            let svg = editable_svg(&session, page)?;
+            assert_eq!(svg, editable_svg(&session, page)?);
+            let again = DiagramSession::from_drawio(svg.as_bytes())?;
+            assert_eq!(again.pages().len(), 2);
+            assert_eq!(again.pages()[1].nodes[0].label, "<b>\"two\"</b>");
+            assert!(!svg.contains("<b>"));
+        }
+        assert!(editable_svg(&session, 2).is_err());
+        // A page with nothing on it is still a picture.
+        let empty = DiagramSession::new_blank(240., 120.)?;
+        assert!(DiagramSession::from_drawio(editable_svg(&empty, 0)?.as_bytes()).is_ok());
+        Ok(())
+    }
+
     #[test]
     fn editable_png_and_portable_svg() -> Result<()> {
         let mut session = DiagramSession::new_blank(240., 120.)?;

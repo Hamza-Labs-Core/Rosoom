@@ -282,6 +282,13 @@ pub fn parse_as(bytes: &[u8], shown: &crate::Shown) -> Result<Document> {
     parse_cached(bytes, None, &HashMap::new(), shown)
 }
 
+fn push_session(d: &mut Document, session: &crate::edit::DiagramSession) -> Result<()> {
+    for page in session.pages() {
+        push_page(d, page.lower()?)?;
+    }
+    Ok(())
+}
+
 fn parse_impl(bytes: &[u8], fonts: Option<&svg::SvgFonts>) -> Result<Document> {
     parse_cached(bytes, fonts, &HashMap::new(), &Default::default())
 }
@@ -320,6 +327,10 @@ pub(crate) fn parse_cached(
             for p in imported.session.pages() {
                 push_page(&mut d, p.lower()?)?;
             }
+        } else if !trimmed.starts_with(b"<")
+            && let Some(imported) = crate::import::import_text(stripped, None)?
+        {
+            push_session(&mut d, &imported.session)?;
         } else {
             let png;
             let web = drawio::web_xml(bytes)?;
@@ -331,9 +342,21 @@ pub(crate) fn parse_cached(
             } else {
                 std::str::from_utf8(stripped)?
             };
-            let doc = document_xml(s, &USUAL)?;
+            let doc = match document_xml(s, &USUAL) {
+                // Pictures in a flat drawing take more room than other XML has.
+                Err(_) if odg::is_flat(s) => {
+                    let (session, _) = crate::edit::DiagramSession::from_odg(bytes)?;
+                    push_session(&mut d, &session)?;
+                    return Ok(d);
+                }
+                read => read?,
+            };
             let root = doc.root_element();
             match tag(root) {
+                "document" => {
+                    let (session, _) = crate::edit::DiagramSession::from_odg(bytes)?;
+                    push_session(&mut d, &session)?;
+                }
                 "svg" => {
                     if let Some(content) = field(root, "content") {
                         drawio::load(&mut d, xml(content)?.root_element(), shown)?

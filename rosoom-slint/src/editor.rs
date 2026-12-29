@@ -42,6 +42,7 @@ mod data;
 mod export;
 mod find;
 mod fonts;
+pub mod formats;
 mod guides;
 mod label;
 mod lane;
@@ -2411,7 +2412,6 @@ impl Editor {
             ext if rosoom_core::policy::is_visio_extension(ext) => {
                 self.session.write_vsdx(self.saving.visio_source())?
             }
-            "drawio" => write::write_drawio(&self.session)?.into_bytes(),
             "svg" | "png" | "gif" | "jpg" | "jpeg" | "webp" if export => {
                 self.export_pictures(ui, path, &extension)?;
                 ui.set_dialog_open(false);
@@ -2425,7 +2425,10 @@ impl Editor {
                 );
                 return Ok(());
             }
-            _ => bail!("unsupported extension"),
+            ext => match formats::Format::of(ext) {
+                Some(format) => formats::write(&self.session, format, self.page)?,
+                None => bail!("unsupported extension"),
+            },
         };
         // No portable compare-and-replace primitive guards an existing path.
         // Publish the exact bytes we validated once, always to a fresh name.
@@ -2445,18 +2448,7 @@ impl Editor {
             self.current_file = Some(resolved.clone());
             ui.invoke_remember_saved(resolved.to_string_lossy().as_ref().into());
             ui.set_doc_name(file_name(path).into());
-            let save_default = crate::update::default_document_path(
-                false,
-                Some(&resolved),
-                self.install_dir.as_deref(),
-            );
-            let export_default = crate::update::default_document_path(
-                true,
-                Some(&resolved),
-                self.install_dir.as_deref(),
-            );
-            ui.set_default_save_path(save_default.to_string_lossy().as_ref().into());
-            ui.set_default_export_path(export_default.to_string_lossy().as_ref().into());
+            set_default_paths(ui, self);
         }
         ui.set_dialog_open(false);
         Ok(())
@@ -2668,17 +2660,27 @@ fn clear_drag(ui: &EditorWindow) {
     ui.set_measures(Default::default());
 }
 
+/// The names that Save as and Export begin with.
 fn set_default_paths(ui: &EditorWindow, editor: &Editor) {
-    let path = |export| -> slint::SharedString {
-        let (file, dir) = (
-            editor.current_file.as_deref(),
-            editor.install_dir.as_deref(),
-        );
-        let path = crate::update::default_document_path(export, file, dir);
-        path.to_string_lossy().as_ref().into()
-    };
-    ui.set_default_save_path(path(false));
-    ui.set_default_export_path(path(true));
+    let (file, dir) = (
+        editor.current_file.as_deref(),
+        editor.install_dir.as_deref(),
+    );
+    let beside = file.filter(|_| editor.saving.imported);
+    let save = beside.and_then(|file| beside_import(file, dir));
+    let save = save.unwrap_or_else(|| crate::update::default_document_path(false, file, dir));
+    let save = formats::suggested(save, file);
+    let export = crate::update::default_document_path(true, file, dir);
+    ui.set_default_save_path(save.to_string_lossy().as_ref().into());
+    ui.set_default_export_path(export.to_string_lossy().as_ref().into());
+}
+
+/// The diagram of another program is saved beside its file, with its name.
+fn beside_import(file: &Path, install_dir: Option<&Path>) -> Option<PathBuf> {
+    let stem = file.file_stem()?.to_str().filter(|stem| !stem.is_empty())?;
+    let path = crate::update::resolve_against_cwd(&file.with_file_name(format!("{stem}.drawio")));
+    let managed = install_dir.is_some_and(|dir| crate::update::path_is_inside_dir(&path, dir));
+    (!managed && !path.exists()).then_some(path)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2696,6 +2698,14 @@ fn build_unshown_by_page(page_count: usize, unshown: &[rosoom_core::Unshown]) ->
             [false, true].map(|rtl| unshown::line(&parts, rtl))
         })
         .collect()
+}
+
+/// Ctrl+S writes into the file that `bytes` are from.
+fn own_file(ui: &EditorWindow, editor: &mut Editor, file: &Path, bytes: Vec<u8>) {
+    let stamp = maktab_kit::recovery::stamp(&bytes);
+    editor.copies.other_document(Some(stamp));
+    editor.saving = saving::Saving::opened(file, bytes, ui.get_rtl());
+    ui.set_can_replace(saving::replaceable(file));
 }
 
 /// Open a file, for a start with a file and for the Open command. A drawing
@@ -2837,11 +2847,25 @@ fn show_file(
         return Ok(OpenedKind::Template);
     }
 
-    if ext == "odg" {
+    let format = formats::Format::of(&ext);
+    if format.is_some_and(formats::Format::is_open_document) {
         match DiagramSession::from_odg(&bytes) {
+            // Everything in the file can be written back, but a template is for
+            // new diagrams.
+            Ok((session, unshown))
+                if ext != "otg" && unshown.is_empty() && script_notice.is_empty() =>
+            {
+                let pages = session.pages().len();
+                replace_document(ui, editor, session, None, Some(file))?;
+                own_file(ui, editor, file, bytes);
+                tracing::info!(pages, "opened OpenDocument drawing");
+                return Ok(OpenedKind::Document);
+            }
             Ok((session, unshown)) => {
                 let page_count = session.pages().len();
-                replace_document(ui, editor, session, None, Some(file))?;
+                let template = ext == "otg";
+                let named = (!template).then_some(file);
+                replace_document(ui, editor, session, None, named)?;
                 apply_policy(ui, true);
                 editor.import_unshown = build_unshown_by_page(page_count, &unshown);
                 editor.saving.visio_missing = unshown.len();
@@ -2849,16 +2873,26 @@ fn show_file(
                 ui.set_unshown(en.clone().into());
                 ui.set_unshown_ar(ar.clone().into());
                 ui.set_can_replace(false);
-                let msg = if ui.get_rtl() { &ar } else { &en };
+                let msg = match (template, ui.get_rtl()) {
+                    (true, false) => "Template opened",
+                    (true, true) => "تم فتح القالب",
+                    (false, false) => en.as_str(),
+                    (false, true) => ar.as_str(),
+                };
                 if !msg.is_empty() {
-                    ui.set_route_status(msg.as_str().into());
+                    ui.set_route_status(msg.into());
                 }
                 tracing::info!(
                     pages = page_count,
                     unshown = unshown.len(),
+                    template,
                     "opened editable OpenDocument drawing"
                 );
-                return Ok(OpenedKind::NonReplaceableDocument);
+                return Ok(if template {
+                    OpenedKind::Template
+                } else {
+                    OpenedKind::NonReplaceableDocument
+                });
             }
             Err(odg_err) => {
                 // Fall back to view-only only if parse_as succeeds (e.g. coordinates > 50,000 px);
@@ -2877,10 +2911,7 @@ fn show_file(
     });
     let Err(error) = edited else {
         apply_policy(ui, false);
-        let stamp = maktab_kit::recovery::stamp(&bytes);
-        editor.copies.other_document(Some(stamp));
-        editor.saving = saving::Saving::opened(file, bytes, ui.get_rtl());
-        ui.set_can_replace(saving::replaceable(file));
+        own_file(ui, editor, file, bytes);
         return Ok(OpenedKind::Document);
     };
     if !locked {
@@ -2897,42 +2928,48 @@ fn show_file(
                 let source_name = imported.source.name_en();
                 let pages_len = imported.session.pages().len();
                 let omitted = imported.unsupported.len();
+                let saved_back =
+                    format.is_some_and(formats::Format::is_text) && imported.can_be_saved_back();
                 replace_document(ui, editor, imported.session, None, Some(file))?;
                 if let Some(pair) = notice_pair {
                     ui.set_unshown(pair[0].as_str().into());
                     ui.set_unshown_ar(pair[1].as_str().into());
                     editor.import_notice = Some(pair);
                 }
-                if let Some(parent) = file.parent()
-                    && let Some(stem) = file.file_stem().and_then(|s| s.to_str())
-                    && !stem.is_empty()
-                {
-                    let candidate =
-                        crate::update::resolve_against_cwd(&parent.join(format!("{stem}.drawio")));
-                    let safe = editor
-                        .install_dir
-                        .as_deref()
-                        .is_none_or(|dir| !crate::update::path_is_inside_dir(&candidate, dir));
-                    if safe && !candidate.exists() {
-                        ui.set_default_save_path(candidate.to_string_lossy().as_ref().into());
-                    }
+                if saved_back {
+                    own_file(ui, editor, file, bytes);
                 }
-                ui.set_can_replace(false);
+                editor.saving.imported = true;
+                set_default_paths(ui, editor);
                 ui.set_route_status(status.into());
                 apply_policy(ui, false);
                 tracing::info!(
                     source = source_name,
                     pages = pages_len,
                     unsupported_categories = omitted,
+                    saved_back,
                     "imported third-party diagram offline"
                 );
-                return Ok(OpenedKind::NonReplaceableDocument);
+                return Ok(if saved_back {
+                    OpenedKind::Document
+                } else {
+                    OpenedKind::NonReplaceableDocument
+                });
             }
             Ok(None) => {}
             Err(import_err)
                 if matches!(
                     ext.as_str(),
-                    "excalidraw" | "graphml" | "gliffy" | "gon" | "lucid" | "rtb"
+                    "excalidraw"
+                        | "graphml"
+                        | "gliffy"
+                        | "gon"
+                        | "lucid"
+                        | "rtb"
+                        | "mmd"
+                        | "mermaid"
+                        | "dot"
+                        | "gv"
                 ) =>
             {
                 return Err(import_err);
@@ -2959,11 +2996,8 @@ fn show_file(
         ui.set_unshown_ar(ar.clone().into());
         if replaceable_visio {
             apply_policy(ui, false);
-            let stamp = maktab_kit::recovery::stamp(&bytes);
-            editor.copies.other_document(Some(stamp));
-            editor.saving = saving::Saving::opened(file, bytes, ui.get_rtl());
+            own_file(ui, editor, file, bytes);
             editor.saving.visio_missing = unshown.len();
-            ui.set_can_replace(true);
             tracing::debug!(
                 pages = pages.len(),
                 unshown = unshown.len(),
@@ -3068,7 +3102,7 @@ fn with_composed(base: &str, preedit: &str, anchor: i32, cursor: i32) -> (String
     (out, start + preedit.len())
 }
 
-/// The files the picker offers. A flat .fodg drawing cannot be read.
+/// The files the picker offers.
 const OPEN_TYPES: &[&str] = &[
     "drawio",
     "dio",
@@ -3083,6 +3117,8 @@ const OPEN_TYPES: &[&str] = &[
     "vssx",
     "vssm",
     "odg",
+    "fodg",
+    "otg",
     "html",
     "excalidraw",
     "graphml",
@@ -3091,6 +3127,10 @@ const OPEN_TYPES: &[&str] = &[
     "lucid",
     "rtb",
     "json",
+    "mmd",
+    "mermaid",
+    "dot",
+    "gv",
 ];
 
 /// Open a file, optionally unlocking it or skipping backup recovery for a recent entry.
@@ -3252,9 +3292,9 @@ fn wire_open(
                 .set_parent(&w.window().window_handle())
                 .add_filter(
                     if w.get_rtl() {
-                        "مخططات خارجية (Excalidraw, GraphML, Gliffy, Lucidchart, Miro)"
+                        "مخططات خارجية (Excalidraw, GraphML, Gliffy, Lucidchart, Miro, Mermaid, Graphviz)"
                     } else {
-                        "Imported diagrams (Excalidraw, GraphML, Gliffy, Lucidchart, Miro)"
+                        "Imported diagrams (Excalidraw, GraphML, Gliffy, Lucidchart, Miro, Mermaid, Graphviz)"
                     },
                     compare::IMPORT_PICKER_TYPES,
                 );
@@ -4274,7 +4314,16 @@ fn editor_internal(
         let weak = ui.as_weak();
         let state = state.clone();
         let installing_write = installing.clone();
-        ui.on_writes_drawio(|path| output_extension(Path::new(path.as_str())) == "drawio");
+        ui.on_writes_drawio(|path| {
+            formats::Format::of(&output_extension(Path::new(path.as_str())))
+                .is_some_and(formats::Format::is_whole)
+        });
+        let (choice, window) = (state.clone(), ui.as_weak());
+        ui.on_default_format_changed(move || {
+            if let Some(w) = window.upgrade() {
+                set_default_paths(&w, &choice.borrow());
+            }
+        });
         ui.on_writes_png(|path| output_extension(Path::new(path.as_str())) == "png");
         ui.on_picture_path(|path, ext| {
             Path::new(&png_path(&path))

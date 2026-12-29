@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Saving over the open file, and the offer after an interrupted save.
+use super::formats::{self, Format};
 use super::*;
 use crate::store::{Document, Recovered, Stop};
 use rosoom_core::recovery::Loss;
@@ -8,6 +9,13 @@ use std::collections::HashSet;
 #[derive(Default)]
 pub(super) struct Saving {
     pub(super) visio_missing: usize,
+    /// The file is of another diagram program. Save as begins with its name.
+    pub(super) imported: bool,
+    /// The file is a Visio package, the base of the next save.
+    visio: bool,
+    /// The file is from this version of the diagram, or the user agreed to
+    /// what its format leaves out. Until then the first save asks.
+    accepted: bool,
     document: Document,
     /// Offered once, until it is answered.
     recovered: Option<Recovered>,
@@ -18,10 +26,14 @@ pub(super) struct Saving {
 
 impl Saving {
     pub fn opened(file: &Path, bytes: Vec<u8>, rtl: bool) -> Self {
+        let accepted = open_document(file) && DiagramSession::is_own_odg(&bytes);
         let document = Document::from_input(file, bytes);
         let recovered = document.take_recovery(rtl);
         Self {
             visio_missing: 0,
+            imported: false,
+            visio: is_visio(file),
+            accepted,
             offer: recovered.as_ref().map(|found| found.message(rtl)),
             recovered,
             document,
@@ -34,12 +46,17 @@ impl Saving {
     pub fn restored(file: &Path, stamp: Option<&str>) -> Self {
         Self {
             document: Document::restored(file, stamp),
+            visio: is_visio(file),
             ..Self::default()
         }
     }
 
     pub fn saved(&mut self, file: PathBuf, bytes: Vec<u8>, session: &DiagramSession) {
         self.visio_missing = 0;
+        self.imported = false;
+        self.visio = is_visio(&file);
+        // The dialog said what the chosen format keeps.
+        self.accepted = true;
         self.document.saved(file, bytes);
         self.settle(session);
     }
@@ -47,7 +64,8 @@ impl Saving {
     /// The writer keeps what it does not know, so the file stays the base of
     /// the next save.
     pub(super) fn visio_source(&self) -> Option<&[u8]> {
-        self.document.input().filter(|data| data.starts_with(b"PK"))
+        let input = self.document.input().filter(|_| self.visio)?;
+        input.starts_with(b"PK").then_some(input)
     }
 
     fn settle(&mut self, session: &DiagramSession) {
@@ -64,7 +82,47 @@ impl Saving {
 /// Files that hold the diagram as text or package parts the editor writes itself.
 pub(super) fn replaceable(file: &Path) -> bool {
     let ext = output_extension(file);
-    matches!(ext.as_str(), "drawio" | "dio" | "xml" | "vsdx" | "vsdm")
+    matches!(ext.as_str(), "dio" | "xml" | "vsdx" | "vsdm") || Format::of(&ext).is_some()
+}
+
+/// Nothing of the old file goes into the new one, so a file with parts that are
+/// not shown is never replaced.
+pub(super) fn written_anew(file: &Path) -> bool {
+    let format = Format::of(&output_extension(file));
+    format.is_some_and(|format| format.is_open_document() || format.is_text())
+}
+
+fn is_visio(file: &Path) -> bool {
+    rosoom_core::policy::is_visio_extension(&output_extension(file))
+}
+
+fn open_document(file: &Path) -> bool {
+    Format::of(&output_extension(file)).is_some_and(Format::is_open_document)
+}
+
+/// What a file loses when Rosoom writes it for the first time.
+fn first_loss(format: Format, rtl: bool) -> &'static str {
+    match (format, rtl) {
+        (Format::Odg | Format::Otg | Format::Fodg, false) => {
+            "The file will lose the parts that only other programs know."
+        }
+        (Format::Odg | Format::Otg | Format::Fodg, true) => {
+            "سيفقد الملف أجزاءه التي لا تعرفها إلا البرامج الأخرى."
+        }
+        (Format::Mermaid, false) => {
+            "Rosoom will write the text anew, without its comments. It keeps the shapes, their labels, colors and connections, but not the places of the shapes or every detail of their look."
+        }
+        (Format::Mermaid, true) => {
+            "سيكتب رسوم النص من جديد بلا تعليقاته. يحتفظ النص بالأشكال وتسمياتها وألوانها ووصلاتها، لا بأماكن الأشكال ولا بكل تفاصيل مظهرها."
+        }
+        (Format::Dot, false) => {
+            "Rosoom will write the text anew, without its comments. It keeps the shapes, their places, labels, colors and connections, but not every detail of their look."
+        }
+        (Format::Dot, true) => {
+            "سيكتب رسوم النص من جديد بلا تعليقاته. يحتفظ النص بالأشكال وأماكنها وتسمياتها وألوانها ووصلاتها، لا بكل تفاصيل مظهرها."
+        }
+        (Format::Drawio | Format::Svg, _) => "",
+    }
 }
 
 pub(super) fn install(
@@ -184,37 +242,43 @@ impl Editor {
         {
             return Err(Some(crate::update::install_dir_save_error(rtl).into()));
         }
-        let visio = rosoom_core::policy::is_visio_extension(&output_extension(&path));
+        let visio = is_visio(&path);
+        // The endings `.dio` and `.xml` are of draw.io too.
+        let format = Format::of(&output_extension(&path)).unwrap_or(Format::Drawio);
         let packed = self.flush().and_then(|()| {
             if visio {
                 self.session.write_vsdx(self.saving.visio_source())
             } else {
-                write::write_drawio(&self.session).map(String::into_bytes)
+                formats::write(&self.session, format, self.page)
             }
         });
         let Ok(xml) = packed else {
             return Err(None);
         };
-        let lost = if visio {
-            [self.visio_report(rtl), self.lost(rtl)]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n")
+        let first = if visio {
+            self.visio_report(rtl)
+        } else if self.saving.accepted {
+            String::new()
         } else {
-            self.lost(rtl)
+            first_loss(format, rtl).to_owned()
         };
+        let lost = [first, self.lost(rtl)]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
         let stamp = maktab_kit::recovery::stamp(&xml);
         let pages = self.session.pages().len();
         let result = (self.saving.document).save(&path, xml, &lost, rtl, confirmed, |data| {
             if visio {
                 return rosoom_core::parse(data).is_ok_and(|saved| saved.pages.len() == pages);
             }
-            DiagramSession::from_drawio(data).is_ok_and(|saved| saved.pages().len() == pages)
+            formats::reads_back(data, format, pages)
         });
         match result {
             Ok(()) => {
                 self.saving.visio_missing = 0;
+                self.saving.accepted = true;
                 self.session.mark_saved();
                 self.is_in_file(stamp);
                 self.saving.settle(&self.session);

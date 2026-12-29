@@ -6,17 +6,20 @@
 //! Unsupported vendor-specific widgets are counted honestly in English and
 //! Arabic so users see an exact, BiDi-safe summary when opening a file.
 
+mod dot;
 mod excalidraw;
 mod gliffy;
 mod graphml;
 mod lucidchart;
+mod mermaid;
 mod miro;
 
 use crate::{
     Arrow, Box2, Color, INK,
     edit::{
-        DiagramEdge, DiagramNode, DiagramPage, DiagramSession, Layer, MAX_COORD, MAX_LABEL_BYTES,
-        MAX_PAGES, MAX_SESSION_TEXT_BYTES, NodeKind, Paper, Port, RouteKind, Terminal, label_rtl,
+        CellData, DiagramEdge, DiagramNode, DiagramPage, DiagramSession, Layer, MAX_COORD,
+        MAX_LABEL_BYTES, MAX_PAGES, MAX_SESSION_TEXT_BYTES, NodeKind, Paper, Port, RouteKind,
+        Terminal, label_rtl,
     },
 };
 use anyhow::{Result, bail, ensure};
@@ -27,6 +30,8 @@ use std::collections::{HashMap, HashSet};
 pub(crate) const MAX_IMPORT_JSON_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum XML payload accepted by direct GraphML / Miro-SVG import (8 MiB).
 pub(crate) const MAX_IMPORT_XML_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum Mermaid or Graphviz text accepted (4 MiB).
+pub(crate) const MAX_IMPORT_TEXT_BYTES: usize = 4 * 1024 * 1024;
 /// Maximum JSON nesting depth before parsing (protects 1 MiB Windows thread stacks).
 pub(crate) const MAX_JSON_DEPTH: usize = 64;
 /// Maximum shapes + connectors imported per page.
@@ -42,6 +47,11 @@ pub enum ImportSource {
     Gliffy,
     Lucidchart,
     Miro,
+    /// A flowchart written as Mermaid text.
+    Mermaid,
+    /// Another chart written as Mermaid text, such as a sequence diagram.
+    MermaidOther,
+    Graphviz,
 }
 
 impl ImportSource {
@@ -52,6 +62,8 @@ impl ImportSource {
             Self::Gliffy => "Gliffy",
             Self::Lucidchart => "Lucidchart",
             Self::Miro => "Miro",
+            Self::Mermaid | Self::MermaidOther => "Mermaid",
+            Self::Graphviz => "Graphviz",
         }
     }
 
@@ -79,6 +91,13 @@ pub struct ImportedDiagram {
 impl ImportedDiagram {
     pub fn has_unsupported(&self) -> bool {
         !self.unsupported.is_empty()
+    }
+
+    /// The file can be written again from the diagram: its format has a writer,
+    /// and all that was in it is shown.
+    pub fn can_be_saved_back(&self) -> bool {
+        matches!(self.source, ImportSource::Mermaid | ImportSource::Graphviz)
+            && self.unsupported.is_empty()
     }
 
     /// Accessible bilingual notice listing omitted vendor-specific widgets, or `""` when none were omitted.
@@ -112,11 +131,19 @@ impl ImportedDiagram {
         }
     }
 
-    /// Concise status line describing the imported diagram and `.drawio` save target.
+    /// Concise status line describing the imported diagram and, if it cannot go
+    /// back into its own file, the `.drawio` save target.
     pub fn status_summary(&self, rtl: bool) -> String {
         let shapes: usize = self.session.pages().iter().map(|p| p.nodes.len()).sum();
         let edges: usize = self.session.pages().iter().map(|p| p.edges.len()).sum();
         let src = self.source.name_en();
+        if self.can_be_saved_back() {
+            return if rtl {
+                format!("تم الفتح من \u{2068}{src}\u{2069} ({shapes} شكل، {edges} موصل)")
+            } else {
+                format!("Opened from {src} ({shapes} shapes, {edges} connectors)")
+            };
+        }
         if rtl {
             format!(
                 "تم الاستيراد من \u{2068}{src}\u{2069} ({shapes} شكل، {edges} موصل) — احفظ بصيغة \u{2068}.drawio\u{2069}"
@@ -128,10 +155,10 @@ impl ImportedDiagram {
 }
 
 /// Inspect `bytes` (and optional `file_name` hint) and import supported foreign formats
-/// (`Excalidraw`, `GraphML`, `Gliffy`, `Lucidchart`, `Miro`).
+/// (`Excalidraw`, `GraphML`, `Gliffy`, `Lucidchart`, `Miro`, `Mermaid`, `Graphviz`).
 ///
 /// Returns `Ok(None)` when `bytes` is a native Rosoom/draw.io/Visio/SVG/Office document
-/// rather than one of the 5 migration formats.
+/// rather than one of these formats.
 pub fn import_diagram(bytes: &[u8], file_name: Option<&str>) -> Result<Option<ImportedDiagram>> {
     ensure!(
         bytes.len() <= crate::MAX_DOCUMENT_BYTES,
@@ -143,7 +170,18 @@ pub fn import_diagram(bytes: &[u8], file_name: Option<&str>) -> Result<Option<Im
     let ext_str = ext.as_deref();
     let foreign_ext = matches!(
         ext_str,
-        Some("excalidraw" | "graphml" | "gliffy" | "gon" | "lucid" | "rtb")
+        Some(
+            "excalidraw"
+                | "graphml"
+                | "gliffy"
+                | "gon"
+                | "lucid"
+                | "rtb"
+                | "mmd"
+                | "mermaid"
+                | "dot"
+                | "gv"
+        )
     );
 
     if bytes.starts_with(b"PK") {
@@ -208,10 +246,89 @@ pub fn import_diagram(bytes: &[u8], file_name: Option<&str>) -> Result<Option<Im
         return Ok(None);
     }
 
+    if let Some(imported) = import_text(stripped, ext_str)? {
+        return Ok(Some(imported));
+    }
     if foreign_ext {
         bail!("unrecognized diagram file content");
     }
     Ok(None)
+}
+
+/// A diagram written as text: Mermaid or Graphviz. Without a file name that
+/// says so, only text that can be nothing else is taken for one.
+pub(crate) fn import_text(bytes: &[u8], ext: Option<&str>) -> Result<Option<ImportedDiagram>> {
+    let (mermaid, dot) = (
+        matches!(ext, Some("mmd" | "mermaid")),
+        matches!(ext, Some("dot" | "gv")),
+    );
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        ensure!(!mermaid && !dot, "the text is not UTF-8");
+        return Ok(None);
+    };
+    let kind = if dot {
+        None
+    } else {
+        mermaid::kind(text, mermaid)
+    };
+    if kind.is_none() && !dot && (mermaid || !dot::is_dot(text)) {
+        return Ok(None);
+    }
+    ensure!(bytes.len() <= MAX_IMPORT_TEXT_BYTES, "the text is too long");
+    match kind {
+        Some(kind) => mermaid::import(text, kind).map(Some),
+        None => dot::import(text).map(Some),
+    }
+}
+
+/// A shape by the name that draw.io has for it, and the style it needs.
+pub(crate) fn drawn(key: &str, more: &str) -> (NodeKind, String) {
+    let kind = match key {
+        "rounded" | "stadium" => NodeKind::RoundedRect,
+        "ellipse" | "circle" => NodeKind::Ellipse,
+        "rhombus" => NodeKind::Diamond,
+        "cylinder" | "cylinder3" => NodeKind::Cylinder,
+        "parallelogram" => NodeKind::Parallelogram,
+        "text" => NodeKind::TextBox,
+        _ => NodeKind::Rectangle,
+    };
+    let style = match key {
+        "parallelogram" if !more.is_empty() => {
+            "shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;".to_owned()
+        }
+        "hexagon" => "shape=hexagon;perimeter=hexagonPerimeter2;whiteSpace=wrap;".to_owned(),
+        "trapezoid" => "shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;".to_owned(),
+        "step" => "shape=step;perimeter=stepPerimeter;whiteSpace=wrap;".to_owned(),
+        "doubleEllipse" => "ellipse;shape=doubleEllipse;whiteSpace=wrap;".to_owned(),
+        "triangle" if more.is_empty() => "triangle;whiteSpace=wrap;direction=north;".to_owned(),
+        "triangle" => "triangle;whiteSpace=wrap;".to_owned(),
+        "rectangle" => String::new(),
+        key if kind == NodeKind::Rectangle => format!("shape={key};whiteSpace=wrap;"),
+        _ => String::new(),
+    };
+    (kind, style + more)
+}
+
+/// Room for a label, for a shape that comes without a size.
+pub(crate) fn fit_label(label: &str, font: f32, key: &str) -> (f32, f32) {
+    const WIDEST: usize = 28;
+    let lines = || label.lines().map(|l| l.chars().count().max(1));
+    let columns = lines().max().unwrap_or(1).min(WIDEST) as f32;
+    let rows = lines().map(|n| n.div_ceil(WIDEST)).sum::<usize>().max(1) as f32;
+    let (w, h) = (columns * font * 0.62, rows * font * 1.4);
+    let (w, h) = match key {
+        "rhombus" | "triangle" => (w * 1.6 + 32., h * 1.8 + 32.),
+        "ellipse" | "circle" | "doubleEllipse" | "hexagon" | "trapezoid" | "parallelogram"
+        | "step" | "cloud" => (w * 1.25 + 40., h * 1.3 + 32.),
+        "cylinder" | "cylinder3" => (w + 40., h + 56.),
+        "text" => (w + 16., h + 12.),
+        _ => (w + 40., h + 32.),
+    };
+    if matches!(key, "circle" | "doubleEllipse") {
+        let side = w.max(h).max(64.);
+        return (side, side);
+    }
+    (w.clamp(96., 640.), h.clamp(52., 4000.))
 }
 
 pub(crate) fn import_zip_package(bytes: &[u8]) -> Result<Option<ImportedDiagram>> {
@@ -632,6 +749,8 @@ pub(crate) struct RawShape {
     pub is_frame: bool,
     pub layer: usize,
     pub radius: Option<f32>,
+    /// A page on the web or a mail address that it opens.
+    pub link: Option<String>,
 }
 
 impl Default for RawShape {
@@ -658,6 +777,7 @@ impl Default for RawShape {
             is_frame: false,
             layer: 0,
             radius: None,
+            link: None,
         }
     }
 }
@@ -713,6 +833,8 @@ pub(crate) struct PageBuilder {
     pub shapes: Vec<RawShape>,
     pub edges: Vec<RawEdge>,
     pub needs_auto_layout: bool,
+    /// The text says which way it goes, and not where the shapes are.
+    pub flow: Option<crate::layout::Direction>,
 }
 
 impl PageBuilder {
@@ -734,6 +856,7 @@ impl PageBuilder {
             shapes: Vec::new(),
             edges: Vec::new(),
             needs_auto_layout: false,
+            flow: None,
         }
     }
 
@@ -833,6 +956,7 @@ pub(crate) fn build_session(mut builders: Vec<PageBuilder>) -> Result<DiagramSes
     let mut next_id = 2u64;
     let mut pages = Vec::with_capacity(builders.len());
     let mut layout_pages = Vec::new();
+    let mut flow_pages = Vec::new();
 
     for (page_idx, mut b) in builders.into_iter().enumerate() {
         text_budget = text_budget.saturating_sub(b.name.len());
@@ -845,6 +969,14 @@ pub(crate) fn build_session(mut builders: Vec<PageBuilder>) -> Result<DiagramSes
                 s.y = 80.0 + row as f32 * 140.0;
             }
             layout_pages.push(page_idx);
+        }
+        if let Some(way) = b.flow.filter(|_| !b.shapes.is_empty()) {
+            // Everything starts in the same corner of what holds it.
+            for s in &mut b.shapes {
+                let inner = s.parent_ext_id.is_some();
+                (s.x, s.y) = if inner { (56., 84.) } else { (32., 32.) };
+            }
+            flow_pages.push((page_idx, way));
         }
 
         // Compute global coordinate extents across shapes and edge points.
@@ -966,6 +1098,13 @@ pub(crate) fn build_session(mut builders: Vec<PageBuilder>) -> Result<DiagramSes
             };
             node.font_size = s.font_size;
             node.text_color = s.text_color;
+            if let Some(link) = s.link {
+                text_budget = text_budget.saturating_sub(link.len());
+                node.data = Some(std::sync::Arc::new(CellData {
+                    entries: vec![("link".to_owned(), link)],
+                    ..Default::default()
+                }));
+            }
             if s.is_frame {
                 node.frame = Some(false);
                 node.radius = Some(s.radius.unwrap_or(8.0));
@@ -1230,6 +1369,9 @@ pub(crate) fn build_session(mut builders: Vec<PageBuilder>) -> Result<DiagramSes
             };
             let _ = session.auto_layout(page_idx, layout);
         }
+    }
+    for (page, way) in flow_pages {
+        session.flow_layout(page, way)?;
     }
     session.reset_imported_history();
     Ok(session)
