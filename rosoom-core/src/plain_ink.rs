@@ -837,6 +837,76 @@ mod tests {
         assert_eq!(under.at(Point::from_xy(70., 60.)).color, BLACK);
     }
 
+    /// Most labels are settled without measuring them, and all of them as if
+    /// they had been measured.
+    #[test]
+    fn a_quick_look_says_what_a_close_one_says() {
+        let round = |x: f32, y: f32| {
+            let (r, b) = (x + 90., y + 40.);
+            let mut path = PathBuilder::new();
+            path.move_to(x + 8., y);
+            path.line_to(r - 8., y);
+            path.quad_to(r, y, r, y + 8.);
+            path.line_to(r, b - 8.);
+            path.quad_to(r, b, r - 8., b);
+            path.line_to(x + 8., b);
+            path.quad_to(x, b, x, b - 8.);
+            path.line_to(x, y + 8.);
+            path.quad_to(x, y, x + 8., y);
+            path.close();
+            path.finish().unwrap()
+        };
+        let shapes: Vec<_> = (0..60u16)
+            .map(|i| Shape {
+                role: PresetPathFill::Normal,
+                rule: FillRule::Winding,
+                path: round(f32::from(i % 10) * 120., f32::from(i / 10) * 70.),
+                fill: Some(Fill::Solid([255; 4])),
+                stroke: None,
+            })
+            .collect();
+        for paper in [BLACK, [240, 240, 240, 255]] {
+            let mut under = Under::new(paper);
+            for (i, shape) in shapes.iter().enumerate() {
+                let color = if i % 3 == 0 { [20, 40, 60, 255] } else { WHITE };
+                let at = (Transform::identity(), 1.);
+                under.add(shape.path.bounds(), at, Paint::Tone(shape, color));
+            }
+            let (mut quick, mut lines) = (0, 0);
+            for i in 0..400u16 {
+                // One in two is the label of a shape, the others lie anywhere.
+                let bounds = if i % 2 == 0 {
+                    let i = i / 2 % 60;
+                    let (x, y) = (f32::from(i % 10) * 120., f32::from(i / 10) * 70.);
+                    crate::Box2::new(x, y, 90., 40.)
+                } else {
+                    crate::Box2::new(f32::from(i * 37 % 1100), f32::from(i * 13 % 400), 80., 30.)
+                };
+                let text = TextBox {
+                    bounds,
+                    text: ["Plan", "الخطة", "Yes"][usize::from(i) % 3].into(),
+                    size: 12.,
+                    align: crate::Align::Center,
+                    anchor: crate::Anchor::Middle,
+                    plain_ink: true,
+                    ..Default::default()
+                };
+                let at = Transform::identity();
+                let close = under.close_look(&text, at);
+                let Some(look) = under.quick_look(&text, at, &mut Vec::new()) else {
+                    continue;
+                };
+                quick += 1;
+                lines += usize::from(look.halo.is_some());
+                assert_eq!(look.color, close.color, "{text:?}");
+                if look.halo.is_none() || i % 2 == 0 {
+                    assert_eq!(look, close, "{text:?}");
+                }
+            }
+            assert!(quick > 200 && lines > 5, "{quick} {lines}");
+        }
+    }
+
     fn at(fill: &Fill, x: f32, y: f32) -> Option<Color> {
         let bounds = Rect::from_xywh(10., 20., 100., 40.).unwrap();
         match color_at(fill, bounds, Point::from_xy(x, y)) {
