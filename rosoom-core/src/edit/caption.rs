@@ -175,7 +175,7 @@ impl EdgeLabel {
             text,
             place,
             html: None,
-            runs: Default::default(),
+            runs: crate::label::kept(vec![]),
             lost_formatting: false,
             style,
             halo: None,

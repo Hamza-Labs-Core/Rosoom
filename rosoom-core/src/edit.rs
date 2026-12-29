@@ -76,6 +76,20 @@ impl NodeKind {
             Self::TextBox => "text;html=0;align=center;verticalAlign=middle;whiteSpace=wrap;",
         }
     }
+
+    /// The same for a shape that a file has without a style: nothing there says
+    /// that its lines are broken.
+    pub(crate) fn filed_style(self) -> &'static str {
+        match self {
+            Self::Rectangle => "rounded=0;html=0;",
+            Self::RoundedRect => "rounded=1;html=0;",
+            Self::Ellipse => "ellipse;html=0;",
+            Self::Diamond => "rhombus;html=0;",
+            Self::Cylinder => "shape=cylinder3;html=0;",
+            Self::Parallelogram => "shape=parallelogram;html=0;",
+            Self::TextBox => "text;html=0;align=center;verticalAlign=middle;",
+        }
+    }
 }
 
 /// Anchor port on a [`DiagramNode`] where connectors attach.
@@ -2545,12 +2559,8 @@ impl DiagramSession {
             .map(|(n, _)| n.id)
             .collect();
         let raised = self.pages[page].raised(&joined);
-        // Nothing that is in no group makes one larger.
-        let nodes = &self.pages[page].nodes;
-        let mut moved = movement.nodes.iter();
-        let grouped = moved.any(|(i, _, old, _)| old.is_some() || nodes[*i].group_id.is_some())
-            || movement.edges.iter().any(|(_, e)| e.group_id.is_some());
-        if raised.is_none() && (!grouped || self.pages[page].misfits().is_empty()) {
+        let now = &self.pages[page];
+        if raised.is_none() && (!now.is_in_fitted(&movement) || now.misfits().is_empty()) {
             self.record(bytes, Some(Change::Move(page, movement)));
             return;
         }
@@ -2766,7 +2776,7 @@ impl DiagramSession {
             .ok_or_else(|| anyhow::anyhow!("missing or locked node"))?;
         let n = &nodes[pos];
         let style = if n.source_style.is_empty() {
-            n.kind.drawio_style()
+            self.pages[page].unsaid_style(n)
         } else {
             &n.source_style
         };
@@ -3826,11 +3836,16 @@ impl DiagramPage {
     /// Whether anything on the page may be too dark for black letters. This is
     /// asked for each frame, and most pages have only light shapes.
     fn may_be_dark(&self) -> bool {
+        let dark = |c: Color| c[3] > 0 && crate::plain_ink::is_dark(c);
         self.nodes.iter().any(|n| {
-            let dark = |c: Color| c[3] > 0 && crate::plain_ink::is_dark(c);
-            n.is_artwork()
-                || n.source_style.contains("gradientColor=")
-                || n.fills().any(|(_, c)| dark(c))
+            let style = &n.source_style;
+            let filled = if style.titled() {
+                n.fills().any(|(_, c)| dark(c))
+            } else {
+                n.fill.is_some_and(dark)
+            };
+            // Most styles have no effects, so their text is not looked at.
+            filled || n.is_artwork() || style.has_effects() && style.contains("gradientColor=")
         })
     }
     /// How the letters without a color look on each of these papers.
@@ -3839,12 +3854,17 @@ impl DiagramPage {
         papers: [Color; N],
     ) -> [HashMap<Lettering, PlainInk>; N] {
         let mut owners = Vec::new();
-        let Ok(page) = self.lower_unsettled(None, Some(&mut owners)) else {
-            return papers.map(|_| HashMap::new());
-        };
+        let mut page = self.lower_unsettled(None, Some(&mut owners)).ok();
+        let mut left = N;
         papers.map(|paper| {
+            left -= 1;
             let mut looks = HashMap::new();
-            for (item, look) in crate::plain_ink::settle_on(&mut page.clone(), paper) {
+            // The last of them needs no copy.
+            let copy = if left == 0 { page.take() } else { page.clone() };
+            let Some(mut copy) = copy else {
+                return looks;
+            };
+            for (item, look) in crate::plain_ink::settle_on(&mut copy, paper) {
                 let owner = owners.partition_point(|(start, _)| *start <= item);
                 if let Some((_, whose)) = owner.checked_sub(1).and_then(|i| owners.get(i)) {
                     looks.entry(*whose).or_insert(look);
@@ -3853,8 +3873,9 @@ impl DiagramPage {
             looks
         })
     }
+    /// The same page, with letters without a color still to be given one.
     /// `owners` takes whose items begin where in the page.
-    fn lower_unsettled(
+    pub(crate) fn lower_unsettled(
         &self,
         ink: Option<Color>,
         mut owners: Option<&mut Vec<(usize, Lettering)>>,
@@ -4998,7 +5019,7 @@ impl DiagramNode {
             source_style: Default::default(),
             html_edited: false,
             html_label: None,
-            runs: Default::default(),
+            runs: crate::label::kept(vec![]),
             lost_formatting: false,
             bounds,
             fit: None,

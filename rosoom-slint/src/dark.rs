@@ -1293,6 +1293,10 @@ fn ground(text: &TextBox, t: Transform, painted: &Painted) -> Seen {
     let room = text.content_box();
     let (x, y) = room.center();
     let middle = painted.seen(moved((x, y), t));
+    // Most labels are one line there. Letters are not measured for them.
+    if text.is_short_line() {
+        return middle;
+    }
     // Quick, as most boxes lie on one color.
     let mut ends = [room.y + 1., room.y + room.h - 1.].into_iter();
     if ends.all(|y| painted.seen(moved((x, y), t)) == middle) {

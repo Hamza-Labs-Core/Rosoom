@@ -61,46 +61,66 @@ pub(crate) fn around(ink: Color) -> Color {
     [other, other, other, ink[3]]
 }
 
-/// Give these letters the look they are shown in. It says which one the first
-/// letters of each item have, by the place of the item.
-pub(crate) fn settle(page: &mut Page) -> Vec<(usize, PlainInk)> {
+/// Give these letters the look they are shown in.
+pub(crate) fn settle(page: &mut Page) {
     let paper = paper(page.background);
-    settle_on(page, paper)
+    // On most pages all is light, and they stay black. This is done for each
+    // frame, so it goes over such a page only once.
+    if !is_dark(paper) && !needs_look(&mut page.items, true) {
+        return;
+    }
+    let mut under = Some(Under::new(paper));
+    for item in &mut page.items {
+        walk(item, (Transform::identity(), 1.), &mut under, &mut |_| {});
+    }
 }
 
-/// The same on another paper than its own.
+/// The same on another paper than its own. It says which look the first letters
+/// of each item have, by the place of the item.
 pub(crate) fn settle_on(page: &mut Page, paper: Color) -> Vec<(usize, PlainInk)> {
-    // On most pages all is light, and they stay black.
-    let mut under = (is_dark(paper) || needs_look(&page.items)).then(|| Under::new(paper));
+    let look = is_dark(paper) || needs_look(&mut page.items, false);
+    let mut under = look.then(|| Under::new(paper));
     let mut found = Vec::new();
     for (i, item) in page.items.iter_mut().enumerate() {
-        let mut first = None;
-        walk(item, (Transform::identity(), 1.), &mut under, &mut first);
+        let mut first: Option<PlainInk> = None;
+        let mut met = |text: &TextBox| {
+            let look = first.get_or_insert(PlainInk {
+                color: text.color,
+                halo: None,
+            });
+            // A title and what is below it are looked at apart.
+            look.halo = look.halo.or(text.halo);
+        };
+        walk(item, (Transform::identity(), 1.), &mut under, &mut met);
         found.extend(first.map(|look| (i, look)));
     }
     found
 }
 
 /// Whether there are letters without a colour, and something before them on
-/// which black may not be read.
-fn needs_look(items: &[Item]) -> bool {
-    fn look(items: &[Item], risky: &mut bool) -> bool {
-        items.iter().any(|item| {
+/// which black may not be read. With `settle`, those with nothing of that kind
+/// before them are black for good.
+fn needs_look(items: &mut [Item], settle: bool) -> bool {
+    fn look(items: &mut [Item], settle: bool, risky: &mut bool) -> bool {
+        items.iter_mut().any(|item| {
             match item {
-                Item::Shape(shape) => *risky |= shape.fill.as_ref().is_some_and(may_be_dark),
+                Item::Shape(shape) => {
+                    *risky = *risky || shape.fill.as_ref().is_some_and(may_be_dark);
+                }
                 Item::Svg(_) => *risky = true,
-                Item::Text(text) => return *risky && text.plain_ink,
-                Item::Group { items, .. } => return look(items, risky),
+                Item::Text(text) if *risky => return text.plain_ink,
+                Item::Text(text) => text.plain_ink &= !settle,
+                Item::Group { items, .. } => return look(items, settle, risky),
                 Item::Connector { .. } | Item::Shadow(_) | Item::Placeholder { .. } => {}
             }
             false
         })
     }
-    look(items, &mut false)
+    look(items, settle, &mut false)
 }
 
 fn may_be_dark(fill: &Fill) -> bool {
-    let dark = |c: &Color| c[3] > 0 && is_dark(over([c[0], c[1], c[2], 255], WHITE));
+    let dark = |c: &Color| c[3] > 0 && is_dark(*c);
     match fill {
         Fill::Solid(c) => dark(c),
         Fill::Linear { stops, .. } | Fill::Radial { stops, .. } => {
@@ -525,19 +545,26 @@ impl<'a> Under<'a> {
         at: Transform,
         met: &mut Vec<usize>,
     ) -> Option<PlainInk> {
-        let (most, least) = text.letters_about();
+        let most = text.letters_most();
         let area = Rect::from_xywh(most.x, most.y, most.w, most.h)?.transform(at)?;
-        if !self.meet(area, met) {
-            return None;
+        // Most labels come right after their own shape, which covers all else.
+        let own = self.covers.len().checked_sub(1);
+        let own = own.filter(|index| holds(self.covers[*index].seen, area));
+        let mut color = own.and_then(|index| self.even(area, &[index]));
+        if color.is_none() {
+            if !self.meet(area, met) {
+                return None;
+            }
+            color = self.even(area, met);
         }
-        if let Some(color) = self.even(area, met) {
+        if let Some(color) = color {
             return Some(PlainInk {
                 color: self.ink_on(text.color, color),
                 halo: None,
             });
         }
         // Where some letters surely are, there may be something else already.
-        let least = least?;
+        let least = text.letters_least()?;
         let seen = |under: &Self, across: f32, down: f32| {
             let mut place = Point::from_xy(least.x + least.w * across, least.y + least.h * down);
             at.map_point(&mut place);
@@ -629,6 +656,14 @@ impl<'a> Under<'a> {
     fn reads(&mut self, [r, g, b, _]: Color, ground: &Ground) -> bool {
         ground.known && self.contrast([r, g, b, 255], ground.color) >= HALO_RATIO
     }
+}
+
+/// Whether all of a box lies in another one.
+fn holds(outer: Rect, inner: Rect) -> bool {
+    outer.left() <= inner.left()
+        && outer.right() >= inner.right()
+        && outer.top() <= inner.top()
+        && outer.bottom() >= inner.bottom()
 }
 
 /// Whether the outline of a shape may run through a box.
@@ -745,11 +780,12 @@ fn tone(fill: &Fill) -> Option<Color> {
     }
 }
 
+/// `met` gets the letters that have a look now.
 fn walk<'a>(
     item: &'a mut Item,
     (at, opacity): (Transform, f32),
     under: &mut Option<Under<'a>>,
-    first: &mut Option<PlainInk>,
+    met: &mut impl FnMut(&TextBox),
 ) {
     match item {
         Item::Shape(shape) => {
@@ -769,12 +805,7 @@ fn walk<'a>(
                 let look = under.look(text, at);
                 (text.color, text.halo) = (look.color, look.halo);
             }
-            let look = first.get_or_insert(PlainInk {
-                color: text.color,
-                halo: None,
-            });
-            // A title and what is below it are looked at apart.
-            look.halo = look.halo.or(text.halo);
+            met(text);
         }
         Item::Group {
             transform,
@@ -784,7 +815,7 @@ fn walk<'a>(
         } => {
             let inner = (at.pre_concat(*transform), opacity * *own);
             for item in items {
-                walk(item, inner, under, first);
+                walk(item, inner, under, met);
             }
         }
         Item::Svg(tree) => {

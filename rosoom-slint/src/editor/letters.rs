@@ -4,7 +4,7 @@
 use super::writing::Words;
 use super::*;
 use rosoom_core::INK;
-use rosoom_core::edit::{Lettering, Retype, Typeface};
+use rosoom_core::edit::{DiagramEdge, Lettering, Retype, Typeface};
 use rosoom_core::{Align, Anchor};
 
 /// How letters without a colour are shown on a page.
@@ -117,10 +117,12 @@ impl Editor {
             }
             return all;
         }
-        let ids: std::collections::HashSet<_> = self.cursor.nodes.iter().collect();
+        // Every shape of the page is looked up, and one or two are selected.
+        let mut ids = self.cursor.nodes.clone();
+        ids.sort_unstable();
         let nodes = self.active().nodes.iter();
         nodes
-            .filter(|n| !n.is_mute() && ids.contains(&n.id))
+            .filter(|n| ids.binary_search(&n.id).is_ok() && !n.is_mute())
             .map(|n| Lettering::Shape(n.id))
             .collect()
     }
@@ -211,25 +213,35 @@ impl Editor {
     }
 
     /// The colour that all of these letters are seen in. Those without one in
-    /// the file have the one of the page.
-    fn shown_ink(&self, faces: &[Typeface]) -> Option<rosoom_core::Color> {
+    /// the file have the one of the page. `of_words` is for selected words only.
+    fn shown_ink(
+        &self,
+        faces: &[Typeface],
+        labels: &[Lettering],
+        of_words: bool,
+    ) -> Option<rosoom_core::Color> {
         let page = self.active();
-        let of_words = self.words_face().is_some();
-        let labels = self.lettering();
-        let chosen: std::collections::HashSet<_> = labels.iter().copied().collect();
-        let plain = page.nodes.iter().any(|n| {
+        let (mut shapes, mut lines) = (Vec::new(), Vec::new());
+        for whose in labels {
+            match whose {
+                Lettering::Shape(id) => shapes.push(*id),
+                Lettering::Line(id, _) => lines.push(*id),
+            }
+        }
+        shapes.sort_unstable();
+        lines.sort_unstable();
+        let shape = |n: &DiagramNode| {
             let words = n.html_label.as_deref().filter(|_| of_words);
             // Words may have a black of their own.
             n.plain_ink()
-                && chosen.contains(&Lettering::Shape(n.id))
+                && shapes.binary_search(&n.id).is_ok()
                 && words.is_none_or(|html| !html.contains("color"))
-        }) || page.edges.iter().any(|e| {
-            (e.plain_ink() || !e.labels.is_empty())
-                && (chosen.contains(&Lettering::Line(e.id, None))
-                    || e.labels
-                        .iter()
-                        .any(|l| chosen.contains(&Lettering::Line(e.id, Some(l.id)))))
-        });
+        };
+        let line = |e: &DiagramEdge| {
+            (e.plain_ink() || !e.labels.is_empty()) && lines.binary_search(&e.id).is_ok()
+        };
+        let plain = !shapes.is_empty() && page.nodes.iter().any(shape)
+            || !lines.is_empty() && page.edges.iter().any(line);
         let looks = if plain {
             self.plain_looks()
         } else {
@@ -265,7 +277,13 @@ impl Editor {
 
     /// What the panel shows about the letters. What differs stays blank.
     pub(super) fn letter_selection(&self, s: &mut Selection) {
-        let faces = self.typefaces();
+        // Looked up once, as this is asked for with each change.
+        let (words, labels) = (self.words_face(), self.lettering());
+        let of_words = words.is_some();
+        let faces = match words {
+            Some(face) => vec![face],
+            None => self.active().typefaces(&labels),
+        };
         s.letters = !faces.is_empty();
         if !s.letters {
             return;
@@ -280,7 +298,10 @@ impl Editor {
         s.bold = faces.iter().all(|f| f.bold);
         s.italic = faces.iter().all(|f| f.italic);
         s.underline = faces.iter().all(|f| f.underline);
-        s.ink = color(self.shown_ink(&faces).unwrap_or_default());
+        s.ink = color(
+            self.shown_ink(&faces, &labels, of_words)
+                .unwrap_or_default(),
+        );
         let sides = || faces.iter().filter_map(|f| f.align);
         s.aligns = sides().next().is_some();
         s.text_align = place(&SIDES, shared(sides().map(|(side, _)| side)));

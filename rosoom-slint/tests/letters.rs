@@ -244,7 +244,7 @@ fn the_colour_button_shows_the_colour_on_the_page() {
             ui.invoke_insert(0);
             ui.invoke_edit(Field::Label, word.into());
             assert_eq!(ui.get_selection().ink, black, "{word}: on white");
-            ui.invoke_edit(Field::Fill, "none".into());
+            ui.invoke_paint(Field::Fill, slint::Color::from_argb_u8(0, 0, 0, 0));
             assert_eq!(ui.get_error(), "");
             assert_eq!(ui.get_selection().ink, white, "{word}: on the page");
             let file = saved(&ui);

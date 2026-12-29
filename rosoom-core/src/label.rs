@@ -2,7 +2,7 @@
 //! Bounded inline formatting. No DOM, external resources or script execution.
 use crate::{Align, Color, TextBox};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 mod format;
 mod list;
@@ -33,6 +33,15 @@ impl std::hash::Hash for Run {
         self.size.map(|s| (s + 0.).to_bits()).hash(state);
         (self.color, &self.link).hash(state);
     }
+}
+/// Keep the runs of a label so that its copies share them. Most labels have
+/// none, and all of those share one empty list: every edit copies many of them.
+pub(crate) fn kept(runs: Vec<Run>) -> Arc<Vec<Run>> {
+    static NONE: LazyLock<Arc<Vec<Run>>> = LazyLock::new(Default::default);
+    if runs.is_empty() {
+        return NONE.clone();
+    }
+    Arc::new(runs)
 }
 fn attr<'a>(mut s: &'a str, key: &str) -> Option<&'a str> {
     while !s.trim_start().is_empty() {

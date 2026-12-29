@@ -1144,7 +1144,7 @@ impl DiagramPage {
         };
         DiagramEdge {
             html_label: None,
-            runs: Default::default(),
+            runs: crate::label::kept(vec![]),
             lost_formatting: false,
             local_from: None,
             local_to: None,

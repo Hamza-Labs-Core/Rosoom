@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+use crate::write::Purpose;
 
 impl DiagramEdge {
     // A new parent means a new local coordinate space. Keep world coordinates
@@ -268,7 +269,7 @@ impl DiagramPage {
     }
 
     fn fragment_xml(&self) -> Result<String> {
-        let xml = crate::write::canonical_page(self, 0, true)?;
+        let xml = crate::write::canonical_page(self, 0, Purpose::Saved)?;
         let start = xml.find("<mxGraphModel").context("model")?;
         let end = xml.rfind("</mxGraphModel>").context("model")? + "</mxGraphModel>".len();
         let text = &xml[start..end];

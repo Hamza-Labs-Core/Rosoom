@@ -2,7 +2,7 @@
 //! Groups without a size of their own (`transparentBounds=1` in draw.io). Each
 //! is as large as what is in it. Its place in the file is only the origin that
 //! what is in it is measured from, and need not be a corner of its box.
-use super::{DiagramNode, DiagramPage, MAX_COORD};
+use super::{DiagramNode, DiagramPage, MAX_COORD, Movement};
 use crate::Box2;
 use std::{cmp::Reverse, collections::HashMap, hash::Hash, iter::successors};
 
@@ -208,6 +208,43 @@ impl DiagramPage {
             .filter_map(|(i, n)| Some((i, *boxes.get(&n.id)?)))
             .filter(|(i, b)| !near(self.nodes[*i].bounds, *b))
             .collect()
+    }
+
+    /// Whether something of this move is, or was, in a group without a size, at
+    /// any depth. Only such a move can leave a misfit.
+    pub(super) fn is_in_fitted(&self, movement: &Movement) -> bool {
+        if movement.nodes.len() > 64 || movement.edges.iter().any(|(_, e)| e.group_id.is_some()) {
+            return self.nodes.iter().any(|n| n.fit.is_some());
+        }
+        let mut last = None;
+        movement.nodes.iter().any(|(at, _, old, _)| {
+            let holders = [*old, self.nodes[*at].group_id];
+            holders
+                .into_iter()
+                .flatten()
+                .any(|holder| last.replace(holder) != Some(holder) && self.has_fitted(holder, *at))
+        })
+    }
+
+    /// Whether this holder is a group without a size, or in one. What it holds
+    /// is at `at`.
+    fn has_fitted(&self, mut holder: u64, mut at: usize) -> bool {
+        for _ in 0..64 {
+            // It comes before what it holds, and is mostly close by.
+            let before = self.nodes[..at].iter().rposition(|n| n.id == holder);
+            let any = || self.nodes.iter().position(|n| n.id == holder);
+            let Some(found) = before.or_else(any) else {
+                return false;
+            };
+            if self.nodes[found].fit.is_some() {
+                return true;
+            }
+            let Some(next) = self.nodes[found].group_id else {
+                return false;
+            };
+            (holder, at) = (next, found);
+        }
+        true
     }
 
     /// Make every group without a size as large as what is in it. Gives those

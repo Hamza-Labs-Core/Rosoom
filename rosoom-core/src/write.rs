@@ -1238,20 +1238,31 @@ fn whole_opacity(node: &crate::edit::DiagramNode) -> Option<&str> {
 /// One page, before a save looks at the size of the whole file.
 const PAGE_MOST: usize = crate::formats::WIDE.file;
 
+/// What the XML of a page is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    /// What a file that was just opened has. A save is compared with it.
+    Opened,
+    Saved,
+    /// The style of a cell as text.
+    Shown,
+}
+
 pub(crate) fn canonical_page(
     page: &crate::edit::DiagramPage,
     p_idx: usize,
-    saving: bool,
+    purpose: Purpose,
 ) -> Result<String> {
-    page_xml(page, p_idx, saving, false)
+    page_xml(page, p_idx, purpose, false)
 }
 
 fn page_xml(
     page: &crate::edit::DiagramPage,
     p_idx: usize,
-    saving: bool,
+    purpose: Purpose,
     plain_recovery: bool,
 ) -> Result<String> {
+    let saving = purpose == Purpose::Saved;
     let mut out = String::new();
     out.push_str("  <diagram id=\"");
     if let Some(id) = &page.origin.1 {
@@ -1338,7 +1349,12 @@ fn page_xml(
         if node.group && node.source_style.is_empty() {
             style.push_str("group;")
         } else if node.source_style.is_empty() {
-            style.push_str(node.kind.drawio_style())
+            let filed = purpose == Purpose::Opened || saving && page.origin.contains_node(node.id);
+            style.push_str(if filed {
+                node.kind.filed_style()
+            } else {
+                node.kind.drawio_style()
+            })
         } else {
             let key = crate::shapes::key(&node.source_style);
             if crate::network::builtin(key) {
@@ -1604,21 +1620,20 @@ fn page_xml(
         {
             value = Some(dim);
         }
-        // The size of what is in it is no size of its own.
-        let size = if node.fit.is_some() {
-            String::new()
-        } else {
-            format!(" width=\"{}\" height=\"{}\"", b.w, b.h)
-        };
         out.push_str("        ");
         let key = format!("n{}", node.id);
         let end = open_cell(&key, value.as_deref(), node.data.as_deref(), &mut out);
-        out.push_str(&format!(
+        write!(
+            out,
             " style=\"{style}\" vertex=\"1\" parent=\"{parent}\"{collapsed}{state}>\n\
-                 <mxGeometry x=\"{}\" y=\"{}\"{size} as=\"geometry\"{other}\n\
-                 </mxCell>{end}\n",
+                 <mxGeometry x=\"{}\" y=\"{}\"",
             b.x, b.y
-        ));
+        )?;
+        // The size of what is in it is no size of its own.
+        if node.fit.is_none() {
+            write!(out, " width=\"{}\" height=\"{}\"", b.w, b.h)?;
+        }
+        writeln!(out, " as=\"geometry\"{other}\n</mxCell>{end}")?;
     }
     let schematic_junctions = page.schematic_junctions();
     for edge in &page.edges {
@@ -2153,7 +2168,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     for (p_idx, page) in session.pages().iter().enumerate() {
         let mut diagram = String::new();
         session.around.between(p_idx, &mut out);
-        let generated = canonical_page(page, p_idx, true)?;
+        let generated = canonical_page(page, p_idx, Purpose::Saved)?;
         if let Some(original) = page.origin.unchanged_compressed(&generated) {
             out.push_str("  ");
             out.push_str(original);
@@ -2204,7 +2219,7 @@ pub(crate) fn write_wide(session: &DiagramSession, keep: bool) -> Result<(String
     around.open(session.pages().len(), vars, &mut out)?;
     for (index, page) in session.pages().iter().enumerate() {
         around.between(index, &mut out);
-        let mut generated = page_xml(page, index, true, !keep)?;
+        let mut generated = page_xml(page, index, Purpose::Saved, !keep)?;
         let mut diagram = String::new();
         if !keep || page.origin.write(&generated, &mut diagram).is_err() {
             if page.origin.is_some() {
@@ -2212,7 +2227,7 @@ pub(crate) fn write_wide(session: &DiagramSession, keep: bool) -> Result<(String
                 // Written once more, now that the file has nothing of it.
                 let mut page = page.clone();
                 page.origin = Default::default();
-                generated = page_xml(&page, index, true, true)?;
+                generated = page_xml(&page, index, Purpose::Saved, true)?;
             }
             diagram = generated;
         }

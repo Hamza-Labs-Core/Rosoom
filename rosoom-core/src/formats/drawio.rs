@@ -3,6 +3,7 @@ use super::*;
 use crate::edit::fit::Fit;
 use crate::edit::table::{Holds, lines_between, painted_lines};
 use crate::sections::{Flow, Sections};
+use crate::write::Purpose;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 /// A number of a place or a size. One that is too large says so.
@@ -1231,13 +1232,20 @@ fn cell_id<'a>(cell: Node<'a, '_>) -> Option<&'a str> {
 }
 
 /// The groups that are as large as what is in them, as draw.io works it out:
-/// those that say so, and those that have no size that can be used.
+/// those that say so, and those that have no size that can be used. `model` has
+/// the cells in it.
 fn fitted<'a, 'b>(
+    model: Node<'a, 'b>,
     cells: impl Iterator<Item = Node<'a, 'b>> + Clone,
     parents: &HashMap<&'a str, Node<'a, 'b>>,
 ) -> HashMap<&'a str, (Box2, Fit)> {
     fn geometry<'c, 'd>(cell: Node<'c, 'd>) -> Option<Node<'c, 'd>> {
         cell.children().find(|n| tag(*n) == "mxGeometry")
+    }
+    // Most pages have none, and it takes long to look at the style of each cell.
+    let text = &model.document().input_text()[model.range()];
+    if memchr::memmem::find(text.as_bytes(), b"group").is_none() {
+        return HashMap::new();
     }
     let corner = |g: Node| Some((val(g, "x", 0.).ok()?, val(g, "y", 0.).ok()?));
     let is_vertex = |c: Node| field(c, "vertex") == Some("1");
@@ -1387,7 +1395,7 @@ fn edge_caption(cell: Node, raw: &str, st: &Style) -> Option<crate::edit::EdgeLa
             text,
             place: label_place(cell)?,
             html: html.then(|| value.into()),
-            runs: runs.into(),
+            runs: crate::label::kept(runs),
             lost_formatting: false,
             style: raw.into(),
             halo: None,
@@ -1510,7 +1518,7 @@ fn model(
         }
         offsets.insert(id, (dx, dy));
     }
-    let fits = fitted(cells.clone(), &parents);
+    let fits = fitted(m, cells.clone(), &parents);
     let cells = cells.filter(|n| {
         ![cell_id(*n), field(*n, "source"), field(*n, "target")]
             .into_iter()
@@ -2998,7 +3006,7 @@ fn editable_groups(
             bail!(Refusal::Nested)
         };
         let mut ids = HashMap::new();
-        let fits = fitted(cells.clone(), &indexed);
+        let fits = fitted(m, cells.clone(), &indexed);
         let mut captions: HashMap<&str, Vec<(Node, crate::edit::EdgeLabel)>> = HashMap::new();
         let parents: std::collections::HashSet<&str> =
             cells.clone().filter_map(|c| field(c, "parent")).collect();
@@ -3158,7 +3166,7 @@ fn editable_groups(
             }
             let mut node = DiagramNode {
                 html_edited: false,
-                runs: runs.into(),
+                runs: crate::label::kept(runs),
                 lost_formatting: false,
                 local_position: None,
                 id: next_id,
@@ -3462,7 +3470,7 @@ fn editable_groups(
                 && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
                 && st.get("curved") != Some(&"1");
             let mut edge = DiagramEdge {
-                runs: runs.into(),
+                runs: crate::label::kept(runs),
                 lost_formatting: false,
                 html_label: (st.get("html") == Some(&"1")).then(|| cell_label(c).into()),
                 local_from: None,
@@ -3551,20 +3559,20 @@ fn editable_groups(
         // Charge expanded geometry before retaining the page or decompressing
         // another. Drop the temporary scene immediately.
         simplified |= !captions.is_empty();
-        let mut cost = scene_cost(&page.lower()?.items);
+        let mut cost = scene_cost(&page.lower_unsettled(None, None)?.items);
         if cost > remaining && page.edges.iter().any(|e| !e.labels.is_empty()) {
             // Too much to show. The labels stay in the file, out of sight.
             page.edges.iter_mut().for_each(|e| e.labels.clear());
             keys.retain(|_, key| !key.starts_with('l'));
             simplified = true;
-            cost = scene_cost(&page.lower()?.items);
+            cost = scene_cost(&page.lower_unsettled(None, None)?.items);
         }
         remaining = remaining.checked_sub(cost).context(Refusal::Large)?;
         page.origin = crate::preserve::Origin::capture(
             m,
             diagrams.next(),
             namespaces.clone(),
-            crate::write::canonical_page(&page, pages.len(), false)?,
+            crate::write::canonical_page(&page, pages.len(), Purpose::Opened)?,
             keys,
         )?;
         pages.push(page);
