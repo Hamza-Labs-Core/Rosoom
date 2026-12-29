@@ -132,21 +132,33 @@ impl TextBox {
         (first - drawn.up, last + drawn.down)
     }
 
-    /// The middle of its letters, which can be far from the middle of its box.
-    /// What is cut off at the box does not count.
-    pub(crate) fn letters_middle(&self) -> (f32, f32) {
+    /// The middle of its letters, which can be far from the middle of its box,
+    /// and the box around them. What is cut off at the box does not count.
+    pub(crate) fn letters_place(&self) -> ((f32, f32), Box2) {
         let room = self.content_box();
-        let (mut x, mut y) = room.center();
+        let (x, y) = room.center();
         let align = self.align_at(0);
-        if align == Align::Center && self.anchor == Anchor::Middle && self.paragraphs.is_empty() {
-            return (x, y);
-        }
-        let drawn = self.drawn();
-        let seen = self.clip_box();
-        let middle = |from: f32, to: f32, least: f32, most: f32| {
-            (from.max(least).min(most) + to.max(least).min(most)) / 2.
+        let centred =
+            align == Align::Center && self.anchor == Anchor::Middle && self.paragraphs.is_empty();
+        let drawn = if centred {
+            // About the same is enough here, and breaking lines takes long.
+            let mut natural = self.natural();
+            let lines = (natural.width / room.w.max(1.)).ceil();
+            if !self.no_wrap && lines > 1. {
+                natural.width = room.w;
+                natural.sizes.iter_mut().for_each(|size| *size *= lines);
+            }
+            natural
+        } else {
+            self.drawn()
         };
-        let (left, right) = self.sides().unwrap_or_else(|| {
+        let seen = self.clip_box();
+        let cut = |from: f32, to: f32, least: f32, size: f32| {
+            let most = least + size.max(0.);
+            (from.max(least).min(most), to.max(least).min(most))
+        };
+        let sides = if centred { None } else { self.sides() };
+        let (left, right) = sides.unwrap_or_else(|| {
             let left = match align {
                 Align::Left => room.x,
                 Align::Center => x - drawn.width / 2.,
@@ -154,15 +166,26 @@ impl TextBox {
             };
             (left, left + drawn.width)
         });
-        x = middle(left, right, seen.x, seen.x + seen.w);
+        let (left, right) = cut(left, right, seen.x, seen.w);
         let height = drawn.sizes.iter().sum::<f32>() * 1.3;
         let top = match self.anchor {
             Anchor::Top => room.y,
             Anchor::Middle => y - height / 2.,
             Anchor::Bottom => room.y + room.h - height,
         };
-        y = middle(top, top + height, seen.y, seen.y + seen.h);
-        (x, y)
+        let (top, bottom) = cut(top, top + height, seen.y, seen.h);
+        let middle = if centred {
+            (x, y)
+        } else {
+            ((left + right) / 2., (top + bottom) / 2.)
+        };
+        (middle, Box2::new(left, top, right - left, bottom - top))
+    }
+
+    /// How wide the line around its letters is that keeps them apart from what
+    /// is beneath them. Half of it is inside the letters.
+    pub fn halo_width(&self) -> f32 {
+        self.size * 0.2
     }
 
     /// Its size without wrapping.

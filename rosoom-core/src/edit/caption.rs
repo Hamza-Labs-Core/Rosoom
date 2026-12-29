@@ -109,6 +109,8 @@ pub struct EdgeLabel {
     pub(crate) lost_formatting: bool,
     /// The draw.io style as it was read, so that nothing in it gets lost.
     pub(crate) style: String,
+    /// The line around its letters in a picture of the page. No file says it.
+    pub(crate) halo: Option<crate::Color>,
     /// The width and height in the file, if it has them.
     pub(crate) size: (Option<f32>, Option<f32>),
     pub(crate) data: Option<Arc<super::CellData>>,
@@ -176,6 +178,7 @@ impl EdgeLabel {
             runs: Default::default(),
             lost_formatting: false,
             style,
+            halo: None,
             size: (None, None),
             data: None,
         }
@@ -257,6 +260,7 @@ impl EdgeLabel {
             font: edge.label_font(),
             color: ink,
             plain_ink: self.plain_ink(),
+            halo: self.halo,
             math,
             ..TextBox::default()
         };

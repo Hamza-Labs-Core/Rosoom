@@ -3341,6 +3341,7 @@ impl<'a> PageLowerer<'a> {
             rtl,
             paragraphs,
             plain_ink: default_char.color.is_none(),
+            halo: None,
             math: false,
         };
         tb.fit_lines();

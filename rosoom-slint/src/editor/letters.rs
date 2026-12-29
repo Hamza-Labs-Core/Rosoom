@@ -7,6 +7,11 @@ use rosoom_core::INK;
 use rosoom_core::edit::{Lettering, Retype, Typeface};
 use rosoom_core::{Align, Anchor};
 
+/// How letters without a colour are shown on a page.
+type Looks = Rc<std::collections::HashMap<Lettering, rosoom_core::edit::PlainInk>>;
+/// The last ones, with the page and the state of the drawing they are for.
+pub(super) type KnownLooks = RefCell<Option<((usize, u64), Looks)>>;
+
 /// The fonts that Rosoom draws with, under the names other apps know.
 const FONTS: [&str; 7] = [
     "Arial",
@@ -205,6 +210,59 @@ impl Editor {
         Ok(())
     }
 
+    /// The colour that all of these letters are seen in. Those without one in
+    /// the file have the one of the page.
+    fn shown_ink(&self, faces: &[Typeface]) -> Option<rosoom_core::Color> {
+        let page = self.active();
+        let of_words = self.words_face().is_some();
+        let labels = self.lettering();
+        let chosen: std::collections::HashSet<_> = labels.iter().copied().collect();
+        let plain = page.nodes.iter().any(|n| {
+            let words = n.html_label.as_deref().filter(|_| of_words);
+            // Words may have a black of their own.
+            n.plain_ink()
+                && chosen.contains(&Lettering::Shape(n.id))
+                && words.is_none_or(|html| !html.contains("color"))
+        }) || page.edges.iter().any(|e| {
+            (e.plain_ink() || !e.labels.is_empty())
+                && (chosen.contains(&Lettering::Line(e.id, None))
+                    || e.labels
+                        .iter()
+                        .any(|l| chosen.contains(&Lettering::Line(e.id, Some(l.id)))))
+        });
+        let looks = if plain {
+            self.plain_looks()
+        } else {
+            Default::default()
+        };
+        if looks.is_empty() {
+            return shared(faces.iter().map(|f| f.color));
+        }
+        let (seen, named): (Vec<_>, Vec<_>) = labels
+            .iter()
+            .copied()
+            .partition(|whose| looks.contains_key(whose));
+        let seen = seen
+            .iter()
+            .filter_map(|whose| Some(looks.get(whose)?.color));
+        let named = page.typefaces(&named);
+        shared(seen.chain(named.iter().map(|f| f.color)))
+    }
+
+    /// The looks of the letters without a colour. Asked for with each click, so
+    /// they are kept until the drawing changes.
+    fn plain_looks(&self) -> Looks {
+        let now = (self.page, self.session.revision());
+        let known = self.looks.borrow().clone();
+        if let Some((_, looks)) = known.filter(|(then, _)| *then == now) {
+            return looks;
+        }
+        let looks = Rc::new(self.active().plain_looks());
+        tracing::debug!(labels = looks.len(), "looked up the colours of letters");
+        *self.looks.borrow_mut() = Some((now, looks.clone()));
+        looks
+    }
+
     /// What the panel shows about the letters. What differs stays blank.
     pub(super) fn letter_selection(&self, s: &mut Selection) {
         let faces = self.typefaces();
@@ -222,7 +280,7 @@ impl Editor {
         s.bold = faces.iter().all(|f| f.bold);
         s.italic = faces.iter().all(|f| f.italic);
         s.underline = faces.iter().all(|f| f.underline);
-        s.ink = color(shared(faces.iter().map(|f| f.color)).unwrap_or_default());
+        s.ink = color(self.shown_ink(&faces).unwrap_or_default());
         let sides = || faces.iter().filter_map(|f| f.align);
         s.aligns = sides().next().is_some();
         s.text_align = place(&SIDES, shared(sides().map(|(side, _)| side)));

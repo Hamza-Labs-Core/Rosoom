@@ -344,6 +344,9 @@ pub struct TextBox {
     pub paragraphs: Vec<Paragraph>,
     /// The file names no colour for it. Lowering a page settles this.
     pub plain_ink: bool,
+    /// The colour of a line around its letters, where they lie on something
+    /// dark and on something light. It is only shown, and never in a file.
+    pub halo: Option<Color>,
     /// Render draw.io LaTeX and AsciiMath delimiters (`$$...$$`, `\(...\)`, `\[...\]`, `` `...` ``).
     pub math: bool,
 }
@@ -381,6 +384,7 @@ impl Default for TextBox {
             rtl: None,
             paragraphs: vec![],
             plain_ink: false,
+            halo: None,
             math: false,
         }
     }

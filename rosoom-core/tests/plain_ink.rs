@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Letters without a colour in the file: draw.io's black, or white where the
-//! page is dark. A save still leaves the colour out.
+//! Letters without a colour in the file: draw.io's black, or white where what
+//! lies under them is dark. A save still leaves the colour out.
 use rosoom_core::{
     Color, Item, TextBox,
     edit::{Cell, DiagramSession, Lettering, Retype},
@@ -33,11 +33,11 @@ const PLAIN: [(&str, Color); 18] = [
     ("Round", BLACK),
     // In the box of the round shape, but not on it.
     ("Corner", WHITE),
-    // On a picture they are black, as in draw.io's light mode. The label of
+    // On a picture they go by the picture, which is black here. The label of
     // `shape=image` is there too: draw.io's `defaultVertex` puts it in the
     // middle of the cell, and only the style named `image` puts it below.
-    ("Photo", BLACK),
-    ("Over", BLACK),
+    ("Photo", WHITE),
+    ("Over", WHITE),
     // This one asks to be below its picture, so it stands on the page.
     ("Caption", WHITE),
     ("Turned", WHITE),
@@ -144,11 +144,16 @@ fn on_dark() -> Vec<Color> {
 
 #[test]
 fn letters_without_a_colour_are_black_on_a_light_page() {
-    let mut black = vec![BLACK; PLAIN.len()];
-    black.extend([NAMED; 2]);
+    // But not on what is dark itself.
+    let on_light = |word: &str| match word {
+        "Night" | "Photo" | "Over" => WHITE,
+        _ => BLACK,
+    };
+    let mut wanted: Vec<_> = PLAIN.iter().map(|(word, _)| on_light(word)).collect();
+    wanted.extend([NAMED; 2]);
     for background in ["", LIGHT] {
         for shown in inks(&file(background)) {
-            assert_eq!(shown, black, "{background}");
+            assert_eq!(shown, wanted, "{background}");
         }
     }
 }
@@ -517,4 +522,262 @@ fn some_words_can_be_black_on_a_dark_page() {
     assert_eq!(colors(&reopened(&s)), [Some(BLACK), None]);
     assert!(s.retype_words(0, id, 0..2, &Retype::NoColor).unwrap());
     assert!(colors(&s).iter().all(Option::is_none));
+}
+
+/// One text of each word, over what `cells` has.
+fn over(background: &str, cells: &str, words: &[(&str, [i32; 4])]) -> String {
+    let texts: String = words
+        .iter()
+        .map(|(word, [x, y, w, h])| {
+            format!(
+                r#"<mxCell id="{word}" value="{word}" style="text;html=0;align=center;verticalAlign=middle;" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"#
+            )
+        })
+        .collect();
+    format!(
+        r#"<mxGraphModel{background} pageWidth="900" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}{texts}</root></mxGraphModel>"#
+    )
+}
+
+fn boxed(style: &str, [x, y, w, h]: [i32; 4]) -> String {
+    format!(
+        r#"<mxCell id="b{x}-{y}" value="" style="html=0;strokeColor=none;{style}" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"#
+    )
+}
+
+/// The colour of the letters and of the line around them, in the viewer and in
+/// the editor. Both are the same.
+fn look(xml: &str, word: &str) -> (Color, Option<Color>) {
+    fn find(items: &[Item], word: &str) -> Option<(Color, Option<Color>)> {
+        items.iter().find_map(|item| match item {
+            Item::Text(t) if t.text == word => Some((t.color, t.halo)),
+            Item::Group { items, .. } => find(items, word),
+            _ => None,
+        })
+    }
+    let viewer = rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0);
+    let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let editor = session.pages()[0].lower().unwrap();
+    let [viewer, editor] = [viewer, editor].map(|page| find(&page.items, word).unwrap());
+    assert_eq!(viewer, editor, "{word}: the viewer and the editor");
+    // The page says the same, but leaves out what is as usual on a light page.
+    let page = &session.pages()[0];
+    let whose = letters_of(&session, word);
+    let told = page.plain_looks().get(&whose).map(|l| (l.color, l.halo));
+    let usual = (BLACK, None);
+    let dark = xml.contains(DARK);
+    assert_eq!(told, (dark || editor != usual).then_some(editor), "{word}");
+    assert_eq!(
+        page.plain_inks().get(&whose).copied(),
+        told.map(|(color, _)| color)
+    );
+    editor
+}
+
+#[test]
+fn letters_on_a_gradient_go_by_the_colour_where_they_are() {
+    let [en, ar, both] = ["Early", "متأخر", "Between"];
+    let words = [
+        (en, [50, 60, 80, 30]),
+        (ar, [660, 60, 80, 30]),
+        (both, [350, 60, 100, 30]),
+    ];
+    for background in ["", LIGHT, DARK] {
+        for (direction, from, to) in [
+            ("east", "#FFFFFF", "#101010"),
+            ("west", "#101010", "#FFFFFF"),
+        ] {
+            let style =
+                format!("fillColor={from};gradientColor={to};gradientDirection={direction};");
+            let xml = over(background, &boxed(&style, [40, 40, 720, 80]), &words);
+            assert_eq!(look(&xml, en), (BLACK, None), "{background} {direction}");
+            assert_eq!(look(&xml, ar), (WHITE, None), "{background} {direction}");
+        }
+        // Steep: light under the first letters and dark under the last ones.
+        let steep = boxed(
+            "fillColor=#FFFFFF;gradientColor=#000000;gradientDirection=east;",
+            [380, 40, 40, 80],
+        );
+        let (color, halo) = look(&over(background, &steep, &words), both);
+        let other = if color == BLACK { WHITE } else { BLACK };
+        assert_eq!(halo, Some(other), "{background}");
+    }
+}
+
+#[test]
+fn letters_on_a_picture_go_by_its_colours() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let picture = |marks: &str, place| {
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40">{marks}</svg>"#
+        );
+        let style = format!(
+            "shape=image;imageAspect=0;image=data:image/svg+xml,{};",
+            STANDARD.encode(svg)
+        );
+        boxed(&style, place)
+    };
+    let dark = r##"<rect width="80" height="40" fill="#102030"/>"##;
+    let light = r##"<rect width="80" height="40" fill="#F0E8D8"/>"##;
+    let half = r##"<rect width="80" height="40" fill="#F0E8D8"/><g transform="translate(40 0)"><rect width="40" height="40" fill="#102030"/></g>"##;
+    let faint = r##"<g opacity="0.1"><rect width="80" height="40" fill="#000000"/></g>"##;
+    let place = [40, 40, 240, 120];
+    for word in ["Harbour", "الميناء"] {
+        let words = [(word, [100, 80, 120, 40])];
+        for (marks, on_light, on_dark) in [
+            (dark, (WHITE, None), (WHITE, None)),
+            (light, (BLACK, None), (BLACK, None)),
+            // What can be seen through shows the page.
+            (faint, (BLACK, None), (WHITE, None)),
+        ] {
+            for (background, wanted) in [("", on_light), (LIGHT, on_light), (DARK, on_dark)] {
+                let xml = over(background, &picture(marks, place), &words);
+                assert_eq!(look(&xml, word), wanted, "{word} {marks} {background}");
+            }
+        }
+        let xml = over(DARK, &picture(half, place), &words);
+        let (color, halo) = look(&xml, word);
+        assert_eq!(halo, Some(if color == BLACK { WHITE } else { BLACK }));
+    }
+}
+
+#[test]
+fn letters_on_dark_and_light_have_a_line_around_them() {
+    let night = boxed("fillColor=#102030;", [40, 40, 200, 100]);
+    let paper = boxed("fillColor=#FFFFFF;", [40, 40, 200, 100]);
+    for word in ["Crossing", "تقاطع"] {
+        // Its middle is just inside of the shape, or just outside.
+        for (x, inside) in [(178, true), (182, false)] {
+            let words = [(word, [x, 70, 120, 40])];
+            let light = look(&over(LIGHT, &night, &words), word);
+            let dark = look(&over(DARK, &paper, &words), word);
+            let (white, black) = ((WHITE, Some(BLACK)), (BLACK, Some(WHITE)));
+            assert_eq!(light, if inside { white } else { black }, "{word} {x}");
+            assert_eq!(dark, if inside { black } else { white }, "{word} {x}");
+        }
+        // All of it on one of them.
+        for (x, on_light, on_dark) in [(80, WHITE, BLACK), (400, BLACK, WHITE)] {
+            let words = [(word, [x, 70, 120, 40])];
+            assert_eq!(look(&over(LIGHT, &night, &words), word), (on_light, None));
+            assert_eq!(look(&over(DARK, &paper, &words), word), (on_dark, None));
+        }
+    }
+}
+
+#[test]
+fn a_picture_file_has_the_line_and_the_diagram_does_not() {
+    let night = boxed("fillColor=#102030;", [40, 40, 200, 100]);
+    let xml = over(
+        "",
+        &night,
+        &[
+            ("Crossing", [178, 70, 120, 40]),
+            ("Night", [60, 70, 80, 40]),
+        ],
+    );
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    for target in [
+        Background::Light,
+        Background::White,
+        Background::Dark,
+        Background::Any,
+    ] {
+        let svg = write_svg_with_options(&s, 0, PictureOptions { target }).unwrap();
+        roxmltree::Document::parse(&svg).unwrap();
+        // White letters can be read next to the shape when the page is dark.
+        let known = target != Background::Dark;
+        assert_eq!(svg.contains(r#"paint-order="stroke""#), known, "{target:?}");
+        let end = svg.rfind(">Night<").unwrap();
+        let text = &svg[svg[..end].rfind("<text").unwrap()..end];
+        assert!(
+            text.to_uppercase().contains("FILL=\"#FFFFFF\""),
+            "{target:?}: {text}"
+        );
+    }
+    assert!(write_drawio(&s).unwrap().contains(&xml));
+    let id = s.pages()[0].nodes[1].id;
+    s.move_node(0, id, 1., 1.).unwrap();
+    assert!(!write_drawio(&s).unwrap().contains("fontColor"));
+}
+
+/// New shapes and connectors on a page of the file that is dark.
+#[test]
+fn what_is_new_can_be_read_on_a_dark_page() {
+    use rosoom_core::{
+        Box2, INK,
+        edit::{NodeKind, RouteKind, Terminal},
+    };
+    let kinds = [
+        RouteKind::Straight,
+        RouteKind::RightAngled,
+        RouteKind::Curved,
+    ];
+    for (en, word) in [(true, "Revise"), (false, "مراجعة")] {
+        let xml = over(DARK, "", &[]);
+        let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let place = |y| Box2::new(40., y, 160., 60.);
+        let shape = s
+            .insert_shape(0, 0, NodeKind::Rectangle, place(40.), word)
+            .unwrap();
+        let text = s
+            .insert_shape(0, 0, NodeKind::TextBox, place(140.), word)
+            .unwrap();
+        let mut lines = Vec::new();
+        for (i, kind) in kinds.into_iter().enumerate() {
+            let y = 300. + 100. * i as f32;
+            let ends = [Terminal::Point(40., y), Terminal::Point(400., y)];
+            lines.push(s.connect(0, 0, ends[0], ends[1], kind, word).unwrap());
+        }
+        let looks = s.pages()[0].plain_looks();
+        // On its own white, and on the page.
+        assert_eq!(looks[&Lettering::Shape(shape)].color, BLACK);
+        assert_eq!(looks[&Lettering::Shape(text)].color, WHITE);
+        for id in &lines[..2] {
+            assert_eq!(looks[&Lettering::Line(*id, None)].color, WHITE);
+        }
+        // A curved one is written in its own light blue.
+        assert!(!looks.contains_key(&Lettering::Line(lines[2], None)));
+        let saved = write_drawio(&s).unwrap();
+        assert_eq!(saved.matches("fontColor=").count(), 1, "{en}: {saved}");
+        let again = reopened(&s);
+        let shown = |s: &DiagramSession| {
+            let mut all: Vec<_> = s.pages()[0].plain_looks().into_values().collect();
+            all.sort_by_key(|look| look.color);
+            all
+        };
+        assert_eq!(shown(&again), shown(&s));
+        // A colour that someone picks is written as always.
+        s.retype(0, &[Lettering::Shape(text)], &[Retype::Color(NAMED)])
+            .unwrap();
+        assert!(write_drawio(&s).unwrap().contains("fontColor=#233952"));
+    }
+    // On a light page they are Rosoom's own dark blue, as ever.
+    for background in ["", LIGHT] {
+        let mut s = DiagramSession::from_drawio(over(background, "", &[]).as_bytes()).unwrap();
+        let place = Box2::new(40., 40., 160., 60.);
+        s.insert_shape(0, 0, NodeKind::Rectangle, place, "Revise")
+            .unwrap();
+        let node = &s.pages()[0].nodes[0];
+        assert_eq!((node.text_color, node.plain_ink()), (INK, false));
+        let ends = [Terminal::Point(40., 300.), Terminal::Point(400., 300.)];
+        s.connect(0, 0, ends[0], ends[1], RouteKind::Straight, "Yes")
+            .unwrap();
+        assert!(!s.pages()[0].edges[0].plain_ink());
+        assert_eq!(ink(&s.pages()[0].lower().unwrap().items, "Yes"), Some(INK));
+    }
+}
+
+#[test]
+fn the_style_for_new_shapes_counts_more_than_the_page() {
+    use rosoom_core::{Box2, edit::NodeKind};
+    let mut s = DiagramSession::from_drawio(file(DARK).as_bytes()).unwrap();
+    let named = cell_of(&s, "Named text");
+    let style = s.pages()[0].style_of(named).unwrap();
+    s.set_default_style(style);
+    let place = Box2::new(40., 880., 160., 60.);
+    let id = s
+        .insert_shape(0, 0, NodeKind::TextBox, place, "New")
+        .unwrap();
+    let node = s.pages()[0].nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!((node.text_color, node.plain_ink()), (NAMED, false));
 }

@@ -379,6 +379,7 @@ fn append(
     let mut node = DiagramNode::fresh(id, NodeKind::Rectangle, b, label.into(), layer);
     node.radius = Some(12.);
     node.rtl = Some(rtl);
+    p.ink_new(&mut node);
     p.nodes.push(node);
     if let Some(a) = parent {
         let (out, input) = ports(rtl);

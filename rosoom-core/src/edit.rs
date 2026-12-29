@@ -733,6 +733,8 @@ pub struct DiagramNode {
     pub text_color: Color,
     /// The file names no colour for its letters.
     pub(crate) plain_ink: bool,
+    /// The line around its letters in a picture of the page. No file says it.
+    pub(crate) halo: Option<Color>,
     /// It is locked, or in something that is.
     pub locked: bool,
     pub state: CellState,
@@ -849,6 +851,8 @@ pub struct DiagramEdge {
     pub label_color_explicit: bool,
     /// The file names no colour for its label.
     pub(crate) plain_ink: bool,
+    /// The line around the letters of its own label in a picture of the page.
+    pub(crate) halo: Option<Color>,
     /// Explicit label font size from `fontSize=` (`None` = 14 px for sleek edges, 12 px otherwise).
     /// A line from draw.io that names no size gets draw.io's 11 px.
     pub font_size: Option<f32>,
@@ -2079,6 +2083,7 @@ impl DiagramSession {
         let id = self.alloc_id();
         let mut node = DiagramNode::fresh(id, kind, bounds, label, layer);
         node.group_id = self.pages[page_idx].container(bounds, layer);
+        self.pages[page_idx].ink_new(&mut node);
         self.pages[page_idx].nodes.push(node);
         Ok(id)
     }
@@ -3742,24 +3747,77 @@ impl DiagramPage {
         crate::plain_ink::settle(&mut page);
         Ok(page)
     }
-    /// The colours on the screen of the letters that have none in the file,
-    /// where the page is dark itself. Empty where it is not: they are black.
+    /// The colours on the screen of the letters that have none in the file.
+    /// Those that are black, as on a light page, are left out, but not where
+    /// the page is dark itself.
     pub fn plain_inks(&self) -> HashMap<Lettering, Color> {
-        if crate::plain_ink::dark_paper(self.background_color()).is_none() {
+        let looks = self.plain_looks().into_iter();
+        looks.map(|(whose, look)| (whose, look.color)).collect()
+    }
+    /// The same with the line around the letters where one color is not enough.
+    pub fn plain_looks(&self) -> HashMap<Lettering, PlainInk> {
+        if !self.plain_ink_varies() {
             return HashMap::new();
         }
+        let paper = crate::plain_ink::paper(self.background_color());
+        let dark = crate::plain_ink::is_dark(paper);
+        let [mut looks] = self.plain_looks_on([paper]);
+        looks.retain(|_, look| dark || !look.is_usual());
+        looks
+    }
+    /// Whether letters in this color can hardly be read on the open page. New
+    /// ones then get no color of their own, and are seen in one that can.
+    pub(crate) fn loses(&self, ink: Color) -> bool {
+        let paper = crate::plain_ink::paper(self.background_color());
+        crate::picture::contrast(ink, paper) < crate::plain_ink::TEXT_RATIO
+    }
+    /// The letters of a new shape, before it is on the page.
+    pub(crate) fn ink_new(&self, node: &mut DiagramNode) {
+        if self.loses(node.text_color) {
+            node.text_color = crate::plain_ink::BLACK;
+            node.plain_ink = true;
+        }
+    }
+    /// Whether letters without a color look different from place to place. If
+    /// not, all of them are black.
+    pub fn plain_ink_varies(&self) -> bool {
+        let dark = crate::plain_ink::is_dark(crate::plain_ink::paper(self.background_color()));
+        self.has_plain_ink() && (dark || self.may_be_dark())
+    }
+    /// Whether any letters have no color of their own.
+    pub(crate) fn has_plain_ink(&self) -> bool {
+        let line = |e: &DiagramEdge| e.plain_ink() || e.labels.iter().any(|l| l.plain_ink());
+        self.nodes.iter().any(|n| n.plain_ink()) || self.edges.iter().any(line)
+    }
+    /// Whether anything on the page may be too dark for black letters. This is
+    /// asked for each frame, and most pages have only light shapes.
+    fn may_be_dark(&self) -> bool {
+        self.nodes.iter().any(|n| {
+            let dark = |c: Color| c[3] > 0 && crate::plain_ink::is_dark(c);
+            n.is_artwork()
+                || n.source_style.contains("gradientColor=")
+                || n.fills().any(|(_, c)| dark(c))
+        })
+    }
+    /// How the letters without a color look on each of these papers.
+    pub(crate) fn plain_looks_on<const N: usize>(
+        &self,
+        papers: [Color; N],
+    ) -> [HashMap<Lettering, PlainInk>; N] {
         let mut owners = Vec::new();
-        let Ok(mut page) = self.lower_unsettled(None, Some(&mut owners)) else {
-            return HashMap::new();
+        let Ok(page) = self.lower_unsettled(None, Some(&mut owners)) else {
+            return papers.map(|_| HashMap::new());
         };
-        let mut inks = HashMap::new();
-        for (item, color) in crate::plain_ink::settle(&mut page) {
-            let owner = owners.partition_point(|(start, _)| *start <= item);
-            if let Some((_, whose)) = owner.checked_sub(1).and_then(|i| owners.get(i)) {
-                inks.entry(*whose).or_insert(color);
+        papers.map(|paper| {
+            let mut looks = HashMap::new();
+            for (item, look) in crate::plain_ink::settle_on(&mut page.clone(), paper) {
+                let owner = owners.partition_point(|(start, _)| *start <= item);
+                if let Some((_, whose)) = owner.checked_sub(1).and_then(|i| owners.get(i)) {
+                    looks.entry(*whose).or_insert(look);
+                }
             }
-        }
-        inks
+            looks
+        })
     }
     /// `owners` takes whose items begin where in the page.
     fn lower_unsettled(
@@ -4461,6 +4519,7 @@ fn resolve_as_seen(
             let text = TextBox {
                 color: text_color,
                 plain_ink: edge.plain_ink(),
+                halo: edge.halo,
                 ..hung
             };
             captions.push(Caption {
@@ -4918,6 +4977,7 @@ impl DiagramNode {
             font_family: "Alexandria".into(),
             text_color: INK,
             plain_ink: false,
+            halo: None,
             locked: false,
             state: CellState::default(),
             group: false,
@@ -5001,6 +5061,7 @@ impl DiagramNode {
             font: self.font_family.clone(),
             color: self.text_color,
             plain_ink: self.plain_ink(),
+            halo: self.halo,
             size: self.font_size,
             rtl: Some(false),
             ..Default::default()
@@ -5077,6 +5138,7 @@ impl DiagramNode {
                     _ => self.text_color,
                 },
                 plain_ink: self.plain_ink() && self.subtitle_color.is_none(),
+                halo: self.halo,
                 rtl: self.rtl,
                 eastern_digits: false,
                 math,
@@ -5122,6 +5184,7 @@ impl DiagramNode {
             size: self.font_size,
             color: self.text_color,
             plain_ink: self.plain_ink(),
+            halo: self.halo,
             rtl: self.rtl,
             math,
             ..TextBox::default()
@@ -5421,6 +5484,7 @@ pub use uml::UmlLine;
 mod typeface;
 mod words;
 mod writing;
+pub use crate::plain_ink::PlainInk;
 pub use arrange::{Motion, Order, Spread};
 pub use caption::{EdgeLabel, LabelFormat, LabelSpot, Place};
 pub(crate) use caption::{label_line, letters};

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Letters whose file names no colour. draw.io paints them black, which cannot
-//! be read on a page that is dark itself. There they are white, as draw.io's
-//! own are in its dark mode. Only what is shown changes, never the file.
+//! be read on a page, a shape or a picture that is dark. There they are white,
+//! as draw.io's own are in its dark mode. Where a part of them lies on something
+//! dark and another part on something light, they also get a line around them.
+//! Only what is shown changes, never the file.
 use crate::{
-    Color, Fill, FillRule, Item, Page, Shape, Transform,
+    Color, Fill, FillRule, Item, Page, Path, Shape, SvgTree, TextBox, Transform,
     picture::{contrast, over},
 };
 use std::collections::HashMap;
@@ -12,52 +14,325 @@ use usvg::tiny_skia_path::{PathSegment, Point, Rect};
 pub(crate) const BLACK: Color = [0, 0, 0, 255];
 const WHITE: Color = [255; 4];
 /// What small letters need. White has it wherever black does not.
-const TEXT_RATIO: f64 = 4.5;
+pub(crate) const TEXT_RATIO: f64 = 4.5;
+/// Letters with less than this somewhere get a line around them. It is lower,
+/// so that a tone in the middle does not give every label one.
+const HALO_RATIO: f64 = 3.;
 
-/// The colour of a page that black letters cannot be read on.
-pub(crate) fn dark_paper(background: Option<Color>) -> Option<Color> {
-    let paper = over(background?, WHITE);
-    (contrast(BLACK, paper) < TEXT_RATIO).then_some(paper)
+/// How letters without a colour are shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlainInk {
+    pub color: Color,
+    /// The line around them, where one colour is not enough: see
+    /// [`TextBox::halo`].
+    pub halo: Option<Color>,
+}
+
+impl PlainInk {
+    /// draw.io's own look.
+    pub(crate) fn is_usual(&self) -> bool {
+        self.color[..3] == BLACK[..3] && self.halo.is_none()
+    }
+}
+
+/// What a page is painted on.
+pub(crate) fn paper(background: Option<Color>) -> Color {
+    background.map_or(WHITE, |color| over(color, WHITE))
+}
+
+/// Whether black letters cannot be read there.
+pub(crate) fn is_dark(under: Color) -> bool {
+    // This much green is light with any red and blue.
+    under[1] < 140 && contrast(BLACK, under) < TEXT_RATIO
 }
 
 /// Black or white, whichever can be read there, as clear as the ink was.
 pub(crate) fn ink_on(ink: Color, under: Color) -> Color {
-    if contrast(BLACK, under) < TEXT_RATIO {
+    if is_dark(under) {
         [255, 255, 255, ink[3]]
     } else {
         ink
     }
 }
 
-/// Give these letters the colour they are shown in. On a dark page it says which
-/// one the first letters of each item have, by the place of the item.
-pub(crate) fn settle(page: &mut Page) -> Vec<(usize, Color)> {
-    let mut under = dark_paper(page.background).map(Under::new);
+/// Give these letters the look they are shown in. It says which one the first
+/// letters of each item have, by the place of the item.
+pub(crate) fn settle(page: &mut Page) -> Vec<(usize, PlainInk)> {
+    let paper = paper(page.background);
+    settle_on(page, paper)
+}
+
+/// The same on another paper than its own.
+pub(crate) fn settle_on(page: &mut Page, paper: Color) -> Vec<(usize, PlainInk)> {
+    // On most pages all is light, and they stay black.
+    let mut under = (is_dark(paper) || needs_look(&page.items)).then(|| Under::new(paper));
     let mut found = Vec::new();
     for (i, item) in page.items.iter_mut().enumerate() {
         let mut first = None;
-        walk(item, Transform::identity(), &mut under, &mut first);
-        found.extend(first.map(|color| (i, color)));
+        walk(item, (Transform::identity(), 1.), &mut under, &mut first);
+        found.extend(first.map(|look| (i, look)));
     }
     found
+}
+
+/// Whether there are letters without a colour, and something before them on
+/// which black may not be read.
+fn needs_look(items: &[Item]) -> bool {
+    fn look(items: &[Item], risky: &mut bool) -> bool {
+        items.iter().any(|item| {
+            match item {
+                Item::Shape(shape) => *risky |= shape.fill.as_ref().is_some_and(may_be_dark),
+                Item::Svg(_) => *risky = true,
+                Item::Text(text) => return *risky && text.plain_ink,
+                Item::Group { items, .. } => return look(items, risky),
+                Item::Connector { .. } | Item::Shadow(_) | Item::Placeholder { .. } => {}
+            }
+            false
+        })
+    }
+    look(items, &mut false)
+}
+
+fn may_be_dark(fill: &Fill) -> bool {
+    let dark = |c: &Color| c[3] > 0 && is_dark(over([c[0], c[1], c[2], 255], WHITE));
+    match fill {
+        Fill::Solid(c) => dark(c),
+        Fill::Linear { stops, .. } | Fill::Radial { stops, .. } => {
+            stops.iter().any(|(_, c)| dark(c))
+        }
+        Fill::Hatch {
+            foreground,
+            background,
+            ..
+        } => dark(foreground) || dark(background),
+        Fill::Image { .. } | Fill::Photo(_) => true,
+    }
+}
+
+/// What something is painted with.
+enum Paint<'a> {
+    /// The same everywhere in the shape.
+    Tone(&'a Shape, Color),
+    /// Another colour at each place of the shape.
+    Mixed(&'a Shape, &'a Fill),
+    Drawing(&'a SvgTree),
+    Blank,
 }
 
 /// Something that was painted, with the way from the page back to it.
 struct Cover<'a> {
     bounds: Rect,
     back: Transform,
-    /// None for a picture, which has no one colour.
-    fill: Option<(&'a Shape, Color)>,
+    opacity: f32,
+    paint: Paint<'a>,
+}
+
+/// What is painted at a place.
+enum Part {
+    /// Nothing, so what is below it shows.
+    Hole,
+    Color(Color),
+    /// Something, but not in a colour that is known.
+    Unknown(Option<Color>),
 }
 
 impl Cover<'_> {
-    fn holds(&self, mut at: Point) -> bool {
+    fn at(&self, mut at: Point, all: &mut Vec<Color>) -> Part {
         self.back.map_point(&mut at);
         let b = self.bounds;
-        (b.left()..=b.right()).contains(&at.x)
-            && (b.top()..=b.bottom()).contains(&at.y)
-            && self.fill.is_none_or(|(shape, _)| inside(shape, at))
+        if !(b.left()..=b.right()).contains(&at.x) || !(b.top()..=b.bottom()).contains(&at.y) {
+            return Part::Hole;
+        }
+        let part = match &self.paint {
+            Paint::Tone(shape, color) => {
+                if !inside(&shape.path, shape.rule, at) {
+                    return Part::Hole;
+                }
+                Part::Color(*color)
+            }
+            Paint::Mixed(shape, fill) => {
+                if !inside(&shape.path, shape.rule, at) {
+                    return Part::Hole;
+                }
+                color_at(fill, b, at)
+            }
+            Paint::Drawing(tree) => return drawing_at(tree.root(), at, self.opacity, all),
+            Paint::Blank => Part::Color(BLANK),
+        };
+        match part {
+            Part::Color(color) => Part::Color(faded(color, self.opacity)),
+            other => other,
+        }
     }
+}
+
+/// About the colour of a picture that is not there.
+const BLANK: Color = [232, 236, 241, 255];
+
+fn faded([r, g, b, a]: Color, opacity: f32) -> Color {
+    [r, g, b, (f32::from(a) * opacity).round() as u8]
+}
+
+/// The colour of a gradient there, from 0 at its start to 1 at its end.
+fn blend(stops: &[(f32, Color)], at: f32) -> Part {
+    let next = stops.iter().position(|(place, _)| *place > at);
+    let (from, to) = match next {
+        Some(0) => (stops.first(), stops.first()),
+        Some(i) => (stops.get(i - 1), stops.get(i)),
+        None => (stops.last(), stops.last()),
+    };
+    let (Some((a, from)), Some((b, to))) = (from, to) else {
+        return Part::Hole;
+    };
+    let t = if b > a { (at - a) / (b - a) } else { 0. };
+    Part::Color(std::array::from_fn(|i| {
+        let (from, to) = (f32::from(from[i]), f32::from(to[i]));
+        (from + (to - from) * t).round() as u8
+    }))
+}
+
+/// The colour of a fill at a place of a shape with these bounds.
+fn color_at(fill: &Fill, b: Rect, at: Point) -> Part {
+    match fill {
+        Fill::Linear { start, end, stops } => {
+            let (dx, dy) = (end.0 - start.0, end.1 - start.1);
+            let length = dx * dx + dy * dy;
+            let along = (at.x - start.0) * dx + (at.y - start.1) * dy;
+            blend(stops, if length > 0. { along / length } else { 1. })
+        }
+        Fill::Radial {
+            center,
+            radius,
+            stops,
+        } => {
+            let far = (at.x - center.0).hypot(at.y - center.1);
+            blend(stops, if *radius > 0. { far / radius } else { 1. })
+        }
+        Fill::Image {
+            width,
+            height,
+            rgba,
+            repeat,
+        } => {
+            let b = (!repeat).then_some(b);
+            pixels_at(rgba, (*width, *height), b, at)
+        }
+        Fill::Photo(photo) => photo
+            .with_pixels(|rgba, w, h| pixels_at(rgba, (w, h), Some(b), at))
+            .unwrap_or(Part::Unknown(photo.average())),
+        Fill::Solid(_) | Fill::Hatch { .. } => tone(fill).map_or(Part::Hole, Part::Color),
+    }
+}
+
+/// The colour of a picture around a place, in about the size of a letter. The
+/// picture fills its bounds, or without any is repeated from the page's corner.
+fn pixels_at(rgba: &[u8], (w, h): (u32, u32), b: Option<Rect>, at: Point) -> Part {
+    let (left, top, each_x, each_y) = match b {
+        Some(b) if b.width() > 0. && b.height() > 0. => {
+            let (x, y) = (w as f32 / b.width(), h as f32 / b.height());
+            (b.left(), b.top(), x, y)
+        }
+        Some(_) => return Part::Hole,
+        None => (0., 0., 1., 1.),
+    };
+    let place = |v: f32, size: u32| {
+        let v = v.floor() as i64;
+        let size = i64::from(size);
+        let v = if b.is_some() {
+            v.clamp(0, size - 1)
+        } else {
+            v.rem_euclid(size)
+        };
+        v as usize
+    };
+    if w == 0 || h == 0 {
+        return Part::Hole;
+    }
+    let mut sum = [0u32; 4];
+    let mut count = 0;
+    for dy in [-3., -1.5, 0., 1.5, 3.] {
+        for dx in [-3., -1.5, 0., 1.5, 3.] {
+            let x = place((at.x - left + dx) * each_x, w);
+            let y = place((at.y - top + dy) * each_y, h);
+            let start = (y * w as usize + x) * 4;
+            let Some(pixel) = rgba.get(start..start + 4) else {
+                continue;
+            };
+            count += 1;
+            for (sum, part) in sum.iter_mut().zip(pixel) {
+                *sum += u32::from(*part);
+            }
+        }
+    }
+    let [r, g, b, a] = sum;
+    if a == 0 {
+        return Part::Hole;
+    }
+    // The pixels have their opacity in them.
+    let full = |v: u32| (v * 255 / a).min(255) as u8;
+    Part::Color([full(r), full(g), full(b), (a / count) as u8])
+}
+
+/// What a drawing shows at a place of it, from the top one down. The colours
+/// that can be seen through go to `all`.
+fn drawing_at(group: &usvg::Group, at: Point, opacity: f32, all: &mut Vec<Color>) -> Part {
+    let opacity = opacity * group.opacity().get();
+    for node in group.children().iter().rev() {
+        let b = node.abs_bounding_box();
+        if !(b.left()..=b.right()).contains(&at.x) || !(b.top()..=b.bottom()).contains(&at.y) {
+            continue;
+        }
+        let part = match node {
+            usvg::Node::Group(inner) => drawing_at(inner, at, opacity, all),
+            usvg::Node::Text(text) => drawing_at(text.flattened(), at, opacity, all),
+            usvg::Node::Image(image) if image.is_visible() => Part::Unknown(None),
+            usvg::Node::Image(_) => Part::Hole,
+            usvg::Node::Path(path) => path_at(path, at, opacity),
+        };
+        match part {
+            Part::Hole => {}
+            Part::Color(color) if color[3] < 255 => all.push(color),
+            part => return part,
+        }
+    }
+    Part::Hole
+}
+
+fn path_at(path: &usvg::Path, at: Point, opacity: f32) -> Part {
+    let Some(fill) = path.fill().filter(|_| path.is_visible()) else {
+        return Part::Hole;
+    };
+    let rule = match fill.rule() {
+        usvg::FillRule::NonZero => FillRule::Winding,
+        usvg::FillRule::EvenOdd => FillRule::EvenOdd,
+    };
+    let Some(back) = path.abs_transform().invert() else {
+        return Part::Hole;
+    };
+    let mut at = at;
+    back.map_point(&mut at);
+    if !inside(path.data(), rule, at) {
+        return Part::Hole;
+    }
+    let mean = |stops: &[usvg::Stop]| {
+        let count = stops.len().max(1) as f32;
+        let part = |get: &dyn Fn(&usvg::Stop) -> f32| {
+            (stops.iter().map(get).sum::<f32>() / count).round() as u8
+        };
+        [
+            part(&|s| f32::from(s.color().red)),
+            part(&|s| f32::from(s.color().green)),
+            part(&|s| f32::from(s.color().blue)),
+            part(&|s| s.opacity().get() * 255.),
+        ]
+    };
+    let color = match fill.paint() {
+        usvg::Paint::Color(c) => [c.red, c.green, c.blue, 255],
+        usvg::Paint::LinearGradient(g) => mean(g.stops()),
+        usvg::Paint::RadialGradient(g) => mean(g.stops()),
+        usvg::Paint::Pattern(_) => return Part::Unknown(None),
+    };
+    Part::Color(faded(color, opacity * fill.opacity().get()))
 }
 
 /// The page is looked at in squares of this size.
@@ -65,8 +340,8 @@ const SQUARE: f32 = 128.;
 /// What takes more squares than this is looked at everywhere.
 const MOST_SQUARES: i64 = 64;
 
-/// What was painted so far on a dark page. A place is asked for once per label
-/// and frame, so only what is near it is looked at.
+/// What was painted so far. A few places are asked for per label and frame, so
+/// only what is near them is looked at.
 struct Under<'a> {
     paper: Color,
     covers: Vec<Cover<'a>>,
@@ -89,12 +364,17 @@ impl<'a> Under<'a> {
         }
     }
 
-    fn add(&mut self, bounds: Rect, at: Transform, fill: Option<(&'a Shape, Color)>) {
+    fn add(&mut self, bounds: Rect, (at, opacity): (Transform, f32), paint: Paint<'a>) {
         let (Some(back), Some(seen)) = (at.invert(), bounds.transform(at)) else {
             return;
         };
         let index = self.covers.len();
-        self.covers.push(Cover { bounds, back, fill });
+        self.covers.push(Cover {
+            bounds,
+            back,
+            opacity,
+            paint,
+        });
         let (left, top) = square(seen.left(), seen.top());
         let (right, bottom) = square(seen.right(), seen.bottom());
         if (right - left + 1).saturating_mul(bottom - top + 1) > MOST_SQUARES {
@@ -107,12 +387,12 @@ impl<'a> Under<'a> {
         }
     }
 
-    /// The colour of a place. None on a picture.
-    fn at(&self, at: Point) -> Option<Color> {
+    fn at(&self, at: Point) -> Ground {
         let near = self.near.get(&square(at.x, at.y));
         let mut near = near.map_or(&[][..], Vec::as_slice);
         let mut wide = self.wide.as_slice();
         let mut seen = Vec::new();
+        let (mut known, mut varied) = (true, false);
         // From the top one down.
         while let Some(&index) = near.last().max(wide.last()) {
             let list = if near.last() == Some(&index) {
@@ -123,20 +403,87 @@ impl<'a> Under<'a> {
             let all = *list;
             *list = &all[..all.len() - 1];
             let cover = &self.covers[index];
-            if cover.holds(at) {
-                let (_, fill) = cover.fill?;
-                seen.push(fill);
-                if fill[3] == 255 {
+            let before = seen.len();
+            let part = cover.at(at, &mut seen);
+            let hole = matches!(part, Part::Hole) && seen.len() == before;
+            varied |= !hole && matches!(cover.paint, Paint::Mixed(..) | Paint::Drawing(_));
+            match part {
+                Part::Hole => {}
+                Part::Color(color) => {
+                    seen.push(color);
+                    if color[3] == 255 {
+                        break;
+                    }
+                }
+                Part::Unknown(color) => {
+                    known = false;
+                    seen.extend(color);
                     break;
                 }
             }
         }
-        Some(seen.iter().rev().fold(self.paper, |p, f| over(*f, p)))
+        Ground {
+            color: seen.iter().rev().fold(self.paper, |p, f| over(*f, p)),
+            known,
+            varied,
+        }
+    }
+
+    /// How these letters are shown.
+    fn look(&self, text: &TextBox, at: Transform) -> PlainInk {
+        let seen = |x: f32, y: f32| {
+            let mut place = Point::from_xy(x, y);
+            at.map_point(&mut place);
+            self.at(place)
+        };
+        let ((x, y), area) = text.letters_place();
+        let middle = seen(x, y);
+        let color = ink_on(text.color, middle.color);
+        let ink = [color[0], color[1], color[2], 255];
+        let read = |ground: &Ground| ground.known && contrast(ink, ground.color) >= HALO_RATIO;
+        // Whether they can be read at each of these parts of their box, and
+        // whether other parts can be another colour.
+        let look = |across: &[f32], down: &[f32]| {
+            let mut varied = false;
+            let clear = down.iter().all(|y| {
+                across.iter().all(|x| {
+                    let ground = seen(area.x + area.w * x, area.y + area.h * y);
+                    varied |= ground.varied;
+                    read(&ground)
+                })
+            });
+            (clear, varied)
+        };
+        let mut clear = read(&middle);
+        if clear && area.w > 0. && area.h > 0. && !text.text.trim().is_empty() {
+            // Most labels lie on one colour. A picture is looked at more closely.
+            let varied;
+            (clear, varied) = look(&[0.06, 0.5, 0.94], &[0.25, 0.75]);
+            if clear && (varied || middle.varied) {
+                let across = [0.06, 0.2, 0.35, 0.5, 0.65, 0.8, 0.94];
+                (clear, _) = look(&across, &[0.2, 0.5, 0.8]);
+            }
+        }
+        let other = if color[0] == 0 { 255 } else { 0 };
+        PlainInk {
+            color,
+            halo: (!clear).then_some([other, other, other, color[3]]),
+        }
     }
 }
 
+/// What a place looks like.
+#[derive(Debug, PartialEq)]
+struct Ground {
+    color: Color,
+    /// False on a picture that cannot be read.
+    known: bool,
+    /// A gradient or a picture, which can be another colour close by.
+    varied: bool,
+}
+
 /// Whether a place is in the outline of a shape, not only in its box.
-fn inside(shape: &Shape, at: Point) -> bool {
+fn inside(path: &Path, rule: FillRule, at: Point) -> bool {
     // How often a line to the right of the place meets the outline.
     let mut turns = 0;
     let mut leg = |a: Point, b: Point| {
@@ -145,7 +492,7 @@ fn inside(shape: &Shape, at: Point) -> bool {
         }
     };
     let (mut start, mut last) = (Point::zero(), Point::zero());
-    for segment in shape.path.segments() {
+    for segment in path.segments() {
         let ends = match segment {
             PathSegment::MoveTo(p) => {
                 leg(last, start);
@@ -190,78 +537,79 @@ fn inside(shape: &Shape, at: Point) -> bool {
         }
     }
     leg(last, start);
-    match shape.rule {
+    match rule {
         FillRule::Winding => turns != 0,
         FillRule::EvenOdd => turns % 2 != 0,
     }
 }
 
-/// One colour for a fill. None for a picture.
+/// The colour of a fill that has one everywhere.
 fn tone(fill: &Fill) -> Option<Color> {
     match fill {
         Fill::Solid(c) => Some(*c),
-        Fill::Linear { stops, .. } | Fill::Radial { stops, .. } => {
-            let count = stops.len().max(1) as u32;
-            Some(std::array::from_fn(|i| {
-                (stops.iter().map(|(_, c)| u32::from(c[i])).sum::<u32>() / count) as u8
-            }))
-        }
+        // Its lines are thinner than letters.
         Fill::Hatch {
             foreground,
             background,
             tile,
         } => Some(crate::hatch::mean(*foreground, *background, tile)),
-        Fill::Image { .. } | Fill::Photo(_) => None,
+        _ => None,
     }
 }
 
 fn walk<'a>(
     item: &'a mut Item,
-    at: Transform,
+    (at, opacity): (Transform, f32),
     under: &mut Option<Under<'a>>,
-    first: &mut Option<Color>,
+    first: &mut Option<PlainInk>,
 ) {
     match item {
         Item::Shape(shape) => {
             let shape: &Shape = shape;
             if let (Some(under), Some(fill)) = (under, &shape.fill) {
-                let color = tone(fill);
-                if color.is_none_or(|c| c[3] > 0) {
-                    under.add(shape.path.bounds(), at, color.map(|c| (shape, c)));
-                }
+                let paint = match tone(fill) {
+                    Some([.., 0]) => return,
+                    Some(color) => Paint::Tone(shape, color),
+                    None => Paint::Mixed(shape, fill),
+                };
+                under.add(shape.path.bounds(), (at, opacity), paint);
             }
         }
         Item::Text(text) if text.plain_ink => {
             text.plain_ink = false;
             if let Some(under) = under {
-                let (x, y) = text.letters_middle();
-                let mut middle = Point::from_xy(x, y);
-                at.map_point(&mut middle);
-                // On a picture they stay black, as in draw.io.
-                if let Some(color) = under.at(middle) {
-                    text.color = ink_on(text.color, color);
-                }
-                first.get_or_insert(text.color);
+                let look = under.look(text, at);
+                (text.color, text.halo) = (look.color, look.halo);
             }
+            let look = first.get_or_insert(PlainInk {
+                color: text.color,
+                halo: None,
+            });
+            // A title and what is below it are looked at apart.
+            look.halo = look.halo.or(text.halo);
         }
         Item::Group {
-            transform, items, ..
+            transform,
+            items,
+            opacity: own,
+            ..
         } => {
+            let inner = (at.pre_concat(*transform), opacity * *own);
             for item in items {
-                walk(item, at.pre_concat(*transform), under, first);
+                walk(item, inner, under, first);
             }
         }
         Item::Svg(tree) => {
             let size = tree.size();
             let bounds = Rect::from_xywh(0., 0., size.width(), size.height());
             if let (Some(under), Some(bounds)) = (under, bounds) {
-                under.add(bounds, at, None);
+                under.add(bounds, (at, opacity), Paint::Drawing(tree));
             }
         }
         Item::Placeholder { bounds: b, .. } => {
             let bounds = Rect::from_xywh(b.x, b.y, b.w, b.h);
             if let (Some(under), Some(bounds)) = (under, bounds) {
-                under.add(bounds, at, None);
+                under.add(bounds, (at, opacity), Paint::Blank);
             }
         }
         _ => {}
@@ -291,16 +639,80 @@ mod tests {
             .collect();
         let mut under = Under::new(BLACK);
         for shape in &shapes {
-            under.add(
-                shape.path.bounds(),
-                Transform::identity(),
-                Some((shape, WHITE)),
-            );
+            let at = (Transform::identity(), 1.);
+            under.add(shape.path.bounds(), at, Paint::Tone(shape, WHITE));
         }
         assert!(under.wide.is_empty());
         let most = under.near.values().map(Vec::len).max();
         assert!(most.is_some_and(|most| most <= 20), "{most:?}");
-        assert_eq!(under.at(Point::from_xy(80., 60.)), Some(WHITE));
-        assert_eq!(under.at(Point::from_xy(70., 60.)), Some(BLACK));
+        assert_eq!(under.at(Point::from_xy(80., 60.)).color, WHITE);
+        assert_eq!(under.at(Point::from_xy(70., 60.)).color, BLACK);
+    }
+
+    fn at(fill: &Fill, x: f32, y: f32) -> Option<Color> {
+        let bounds = Rect::from_xywh(10., 20., 100., 40.).unwrap();
+        match color_at(fill, bounds, Point::from_xy(x, y)) {
+            Part::Color(color) => Some(color),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_gradient_has_its_own_colour_at_each_place() {
+        let stops = vec![(0., WHITE), (0.5, [100, 0, 0, 255]), (1., BLACK)];
+        let line = Fill::Linear {
+            start: (10., 0.),
+            end: (110., 0.),
+            stops: stops.clone(),
+        };
+        assert_eq!(at(&line, 0., 30.), Some(WHITE));
+        assert_eq!(at(&line, 60., 30.), Some([100, 0, 0, 255]));
+        assert_eq!(at(&line, 85., 50.), Some([50, 0, 0, 255]));
+        assert_eq!(at(&line, 300., 30.), Some(BLACK));
+        let round = Fill::Radial {
+            center: (60., 40.),
+            radius: 50.,
+            stops,
+        };
+        assert_eq!(at(&round, 60., 40.), Some(WHITE));
+        assert_eq!(at(&round, 60., 65.), Some([100, 0, 0, 255]));
+        assert_eq!(at(&round, 60., 95.), Some(BLACK));
+        let none = Fill::Linear {
+            start: (0., 0.),
+            end: (0., 0.),
+            stops: vec![],
+        };
+        assert_eq!(at(&none, 60., 40.), None);
+    }
+
+    #[test]
+    fn a_picture_has_the_colour_of_its_pixels() {
+        // Black on the left, and red that is half seen through on the right.
+        let rgba: Vec<u8> = [[0, 0, 0, 255], [128, 0, 0, 128]].concat();
+        let picture = |repeat| Fill::Image {
+            width: 2,
+            height: 1,
+            rgba: rgba.clone().into(),
+            repeat,
+        };
+        assert_eq!(at(&picture(false), 30., 40.), Some(BLACK));
+        assert_eq!(at(&picture(false), 90., 40.), Some([255, 0, 0, 128]));
+        // Repeated it is a mix of both.
+        assert!(at(&picture(true), 90., 40.).unwrap()[3] > 128);
+        let clear = Fill::Image {
+            width: 1,
+            height: 1,
+            rgba: vec![0; 4].into(),
+            repeat: false,
+        };
+        assert_eq!(at(&clear, 30., 40.), None);
+        // One whose pixels are missing is no reason to stop.
+        let broken = Fill::Image {
+            width: 9,
+            height: 9,
+            rgba: vec![].into(),
+            repeat: false,
+        };
+        assert_eq!(at(&broken, 30., 40.), None);
     }
 }

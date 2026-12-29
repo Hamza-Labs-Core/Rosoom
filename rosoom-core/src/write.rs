@@ -287,6 +287,22 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
     if b.w <= 0. || b.h <= 0. {
         return Ok(());
     }
+    if let Some(halo) = t.halo {
+        // The letters take the line from here, and it is painted before them.
+        let (color, alpha) = hex_rgba(halo);
+        write!(
+            out,
+            r#"<g stroke="{color}" stroke-opacity="{alpha:.3}" stroke-width="{}" stroke-linejoin="round" paint-order="stroke">"#,
+            t.halo_width()
+        )?;
+        let text = crate::TextBox {
+            halo: None,
+            ..t.clone()
+        };
+        svg_label(out, &text, angle)?;
+        out.push_str("</g>");
+        return Ok(());
+    }
     if t.has_math() && crate::math::write_svg_math(out, t, angle)? {
         return Ok(());
     }

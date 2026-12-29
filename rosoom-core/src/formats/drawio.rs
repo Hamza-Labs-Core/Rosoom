@@ -1293,6 +1293,7 @@ fn edge_caption(cell: Node, raw: &str, st: &Style) -> Option<crate::edit::EdgeLa
             runs: runs.into(),
             lost_formatting: false,
             style: raw.into(),
+            halo: None,
             size: (size("width")?, size("height")?),
             data: crate::placeholders::data(cell),
         },
@@ -3139,6 +3140,7 @@ fn editable_groups(
                 font_family: st.get("fontFamily").copied().unwrap_or_default().into(),
                 text_color: paint("fontColor", "textOpacity", sheet::INK),
                 plain_ink: st.get("fontColor").and_then(|v| color(v)).is_none(),
+                halo: None,
                 locked: false,
                 state,
                 group,
@@ -3410,6 +3412,7 @@ fn editable_groups(
                 label_color: Some(label_color),
                 label_color_explicit: true,
                 plain_ink: named.is_none(),
+                halo: None,
                 font_size,
                 font_family: st.get("fontFamily").copied().unwrap_or_default().into(),
                 font_style: st

@@ -573,6 +573,8 @@ struct Editor {
     import_notice: Option<[String; 2]>,
     /// Non-destructive multi-page comparison state (Story #122).
     compare: compare::CompareState,
+    /// How letters without a colour are shown, once that has been asked for.
+    looks: letters::KnownLooks,
     /// The window reads from right to left.
     rtl: bool,
 }
@@ -745,6 +747,7 @@ impl Editor {
             import_unshown: Vec::new(),
             import_notice: None,
             compare: Default::default(),
+            looks: Default::default(),
             rtl: false,
         }
     }
@@ -4862,6 +4865,7 @@ mod tests {
             import_unshown: Vec::new(),
             import_notice: None,
             compare: Default::default(),
+            looks: Default::default(),
             rtl: false,
         };
         editor
@@ -4919,6 +4923,7 @@ mod tests {
             import_unshown: Vec::new(),
             import_notice: None,
             compare: Default::default(),
+            looks: Default::default(),
             rtl: false,
         };
         editor.sync(&ui).unwrap();
@@ -5115,6 +5120,7 @@ mod tests {
             import_unshown: Vec::new(),
             import_notice: None,
             compare: Default::default(),
+            looks: Default::default(),
             rtl: false,
         };
         editor.sync(&ui).unwrap();

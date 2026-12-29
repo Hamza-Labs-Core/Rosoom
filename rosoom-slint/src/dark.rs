@@ -1309,6 +1309,12 @@ fn lift(items: &mut [Item], t: Transform, painted: &mut Painted) {
                 for color in text.runs.iter_mut().filter_map(|r| r.color.as_mut()) {
                     *color = readable(*color);
                 }
+                if let Some(halo) = &mut text.halo {
+                    // The letters may be light now, so their line is dark.
+                    let on = |c: u8| contrast(text.color, [c, c, c, 255]);
+                    let other = if on(0) > on(255) { 0 } else { 255 };
+                    *halo = [other, other, other, halo[3]];
+                }
             }
             Item::Group {
                 transform, items, ..

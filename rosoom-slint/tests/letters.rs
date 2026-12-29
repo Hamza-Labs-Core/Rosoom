@@ -215,3 +215,42 @@ fn labels_of_connectors_have_letters_too() {
     };
     assert_eq!((e.font_size, e.font_style & 1), (Some(19.), 1));
 }
+
+/// On a page of the file that is dark: the button has the colour that is seen,
+/// and what is new has none of its own in the file.
+#[test]
+fn the_colour_button_shows_the_colour_on_the_page() {
+    i_slint_backend_testing::init_no_event_loop();
+    let white = slint::Color::from_rgb_u8(255, 255, 255);
+    let black = slint::Color::from_rgb_u8(0, 0, 0);
+    for (rtl, word) in [(false, "Order"), (true, "طلب")] {
+        let path = std::env::temp_dir().join(format!(
+            "rosoom-letters-dark-{}-{rtl}.drawio",
+            std::process::id()
+        ));
+        let text = |color: &str| {
+            format!(
+                r##"<mxGraphModel background="#1C1F24" pageWidth="800" pageHeight="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" value="{word}" style="text;html=0;{color}" vertex="1" parent="1"><mxGeometry x="40" y="40" width="160" height="40" as="geometry"/></mxCell></root></mxGraphModel>"##
+            )
+        };
+        for (color, seen) in [("", white), ("fontColor=#000000;", black)] {
+            std::fs::write(&path, text(color)).unwrap();
+            let ui = editor(Some(&path)).unwrap();
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            ui.invoke_command(Command::SelectAll);
+            assert_eq!(ui.get_selection().ink, seen, "{word} {color}");
+            // A shape of its own white, and then without a fill.
+            ui.invoke_insert(0);
+            ui.invoke_edit(Field::Label, word.into());
+            assert_eq!(ui.get_selection().ink, black, "{word}: on white");
+            ui.invoke_edit(Field::Fill, "none".into());
+            assert_eq!(ui.get_error(), "");
+            assert_eq!(ui.get_selection().ink, white, "{word}: on the page");
+            let file = saved(&ui);
+            let new = file.pages()[0].nodes.last().unwrap();
+            assert!(new.plain_ink(), "{word}: no colour in the file");
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+}

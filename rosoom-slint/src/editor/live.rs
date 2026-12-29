@@ -537,6 +537,47 @@ mod tests {
         assert_eq!(s.cursor.stand_in.as_ref().unwrap().count(), (2, 2));
     }
 
+    /// Text without a colour that is dragged out of a dark shape on a light
+    /// page, and out of a light one on a page of the file that is dark.
+    #[test]
+    fn letters_keep_their_colour_when_a_drag_begins() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = EditorWindow::new().unwrap();
+        ui.set_guides(false);
+        ui.set_grid(false);
+        for (background, fill, light_inside, word) in [
+            ("", "#102030", true, "Inside"),
+            (r##" background="#FFFFFF""##, "#102030", true, "داخل"),
+            (r##" background="#1C1F24""##, "#DAE8FC", false, "Inside"),
+            (r##" background="#1C1F24""##, "#DAE8FC", false, "داخل"),
+        ] {
+            let xml = format!(
+                r#"<mxGraphModel{background} pageWidth="800" pageHeight="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="c" style="container=1;fillColor={fill};" vertex="1" parent="1"><mxGeometry x="40" y="40" width="300" height="240" as="geometry"/></mxCell><mxCell id="t" value="{word}" style="text;html=1;fontSize=20;" vertex="1" parent="c"><mxGeometry x="20" y="20" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel>"#
+            );
+            let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+            let mut s = Editor::new(session, None, None, None);
+            s.sync(&ui).unwrap();
+            ui.set_zoom(2.);
+            s.sync(&ui).unwrap();
+            s.live.rest();
+            s.pointer(&ui, Gesture::Down, (90., 85.), false).unwrap();
+            let is_light = |ui: &EditorWindow| {
+                let light = letters(ui).expect("the picture follows");
+                assert!(
+                    !(100..=180).contains(&light),
+                    "{background} {word}: {light}"
+                );
+                light > 180
+            };
+            drag_to(&ui, &mut s, (92., 86.));
+            assert_eq!(is_light(&ui), light_inside, "{background} {word}: at first");
+            look_now(&mut s);
+            drag_to(&ui, &mut s, (560., 450.));
+            assert_eq!(is_light(&ui), !light_inside, "{background} {word}: outside");
+            s.pointer(&ui, Gesture::Up, (560., 450.), false).unwrap();
+        }
+    }
+
     #[test]
     fn many_letters_on_a_dark_page_are_not_drawn_again_at_every_move() {
         i_slint_backend_testing::init_no_event_loop();

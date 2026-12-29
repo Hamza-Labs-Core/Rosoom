@@ -2,7 +2,11 @@
 //! Export styling operates on a detached page, never the saved document.
 #[cfg(test)]
 use crate::INK;
-use crate::{Color, edit::DiagramPage};
+use crate::{
+    Color,
+    edit::{DiagramPage, Lettering, PlainInk},
+};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Background {
@@ -210,36 +214,38 @@ fn edge_ink(source: Color, papers: [Color; 2], surfaces: &[Color]) -> Color {
     }
     best
 }
-/// Letters without a colour in the file are as on the screen, where the page of
-/// the file is dark itself.
-fn settle_plain(page: &DiagramPage, p: &mut DiagramPage) {
-    use crate::edit::Lettering;
-    let plain = page.nodes.iter().any(|n| n.plain_ink())
-        || page
-            .edges
-            .iter()
-            .any(|e| e.plain_ink() || e.labels.iter().any(|l| l.plain_ink()));
-    if !plain {
-        return;
+/// Give the letters without a colour in the file the look of the screen, and
+/// say which ones have it. On a picture for any background those that lie on the
+/// open page are left out: they follow the rules of the picture.
+fn settle_plain(
+    page: &DiagramPage,
+    p: &mut DiagramPage,
+    papers: [Color; 2],
+) -> HashMap<Lettering, PlainInk> {
+    if !page.has_plain_ink() {
+        return HashMap::new();
     }
-    let inks = page.plain_inks();
-    for n in p.nodes.iter_mut().filter(|n| n.plain_ink()) {
-        if let Some(ink) = inks.get(&Lettering::Shape(n.id)) {
-            n.text_color = *ink;
-        }
-    }
-    for e in &mut p.edges {
-        if e.plain_ink()
-            && let Some(ink) = inks.get(&Lettering::Line(e.id, None))
-        {
-            e.label_color = Some(*ink);
-        }
-        for l in e.labels.iter_mut().filter(|l| l.plain_ink()) {
-            if let Some(ink) = inks.get(&Lettering::Line(e.id, Some(l.id))) {
-                *l = l.inked(*ink);
+    let looks = if page.background_color().is_none() && papers != [WHITE; 2] {
+        // Letters of the same colour on white and on dark lie on something.
+        let [light, mut looks] = page.plain_looks_on([WHITE, GRAPHITE]);
+        looks.retain(|whose, look| {
+            let other = light.get(whose).filter(|other| other.color == look.color);
+            if let Some(other) = other
+                && papers[0] == WHITE
+            {
+                look.halo = look.halo.or(other.halo);
             }
-        }
-    }
+            other.is_some()
+        });
+        looks
+    } else {
+        let [looks] = page.plain_looks_on([crate::plain_ink::paper(Some(papers[0]))]);
+        looks
+    };
+    // Black ones have that look already.
+    let new = looks.iter().filter(|(_, look)| !look.is_usual());
+    p.wear_plain_looks(&new.map(|(whose, look)| (*whose, *look)).collect());
+    looks
 }
 impl PictureOptions {
     pub fn background(self, page: &DiagramPage) -> Option<Color> {
@@ -259,10 +265,7 @@ impl PictureOptions {
     pub fn prepare(self, page: &DiagramPage) -> DiagramPage {
         let mut p = page.clone();
         let papers = self.papers(page);
-        let own = crate::plain_ink::dark_paper(page.background_color());
-        if own.is_some() {
-            settle_plain(page, &mut p);
-        }
+        let settled = settle_plain(page, &mut p, papers);
         if self.target == Background::White {
             return p;
         }
@@ -281,7 +284,7 @@ impl PictureOptions {
                 if let Some(fill) = n.fill.filter(|_| n.cloud_style.is_none()) {
                     bg = bg.map(|p| over(fill, p));
                 }
-                if !(own.is_some() && page.nodes[i].plain_ink()) {
+                if !settled.contains_key(&Lettering::Shape(n.id)) {
                     // On a known dark surface, black lettering can still switch
                     // to white without increasing the user's chosen opacity.
                     n.text_color = match n.text_color {
@@ -306,7 +309,7 @@ impl PictureOptions {
                 n.stroke = legible(n.stroke, bg);
             }
         }
-        for (e, before) in p.edges.iter_mut().zip(&page.edges) {
+        for e in &mut p.edges {
             if e.hidden(&hidden) || page.layers[e.layer].hidden {
                 continue;
             }
@@ -334,9 +337,8 @@ impl PictureOptions {
             let labels: Vec<_> = e
                 .labels
                 .iter()
-                .zip(&before.labels)
-                .map(|(l, before)| {
-                    if own.is_some() && before.plain_ink() {
+                .map(|l| {
+                    if settled.contains_key(&Lettering::Line(e.id, Some(l.id))) {
                         return l.clone();
                     }
                     l.inked(edge_ink(l.ink(e), papers, &surfaces))
@@ -365,7 +367,8 @@ impl PictureOptions {
                     }
                 }
             }
-            if !e.label.trim().is_empty() && !(own.is_some() && before.plain_ink()) {
+            let whose = Lettering::Line(e.id, None);
+            if !e.label.trim().is_empty() && !settled.contains_key(&whose) {
                 let ink = e.label_color.unwrap_or(crate::INK);
                 e.label_color = Some(edge_ink(ink, papers, &surfaces));
             }
@@ -383,6 +386,30 @@ impl PictureOptions {
 }
 
 impl DiagramPage {
+    /// Give letters without a colour these looks for good, for a picture of
+    /// some of the page: what lies under them there may not be in it. Never for
+    /// a page that is saved.
+    pub fn wear_plain_looks(&mut self, looks: &HashMap<Lettering, PlainInk>) {
+        for n in self.nodes.iter_mut().filter(|n| n.plain_ink()) {
+            if let Some(look) = looks.get(&Lettering::Shape(n.id)) {
+                (n.text_color, n.halo, n.plain_ink) = (look.color, look.halo, false);
+            }
+        }
+        for e in &mut self.edges {
+            if e.plain_ink()
+                && let Some(look) = looks.get(&Lettering::Line(e.id, None))
+            {
+                (e.label_color, e.halo, e.plain_ink) = (Some(look.color), look.halo, false);
+            }
+            for l in e.labels.iter_mut().filter(|l| l.plain_ink()) {
+                if let Some(look) = looks.get(&Lettering::Line(e.id, Some(l.id))) {
+                    *l = l.inked(look.color);
+                    l.halo = look.halo;
+                }
+            }
+        }
+    }
+
     /// World-space viewport shared by image, vector and print exports.
     pub fn picture_bounds(&self) -> crate::Box2 {
         self.drawing_bounds(16.)

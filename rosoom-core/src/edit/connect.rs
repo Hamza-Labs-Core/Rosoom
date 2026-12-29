@@ -1135,6 +1135,13 @@ impl DiagramPage {
         };
         let (from_node, from_point) = split(from);
         let (to_node, to_point) = split(to);
+        // On a dark page the usual ink would be lost.
+        let plain_ink = self.loses(if curved { stroke.color } else { INK });
+        let label_color = if plain_ink {
+            Some(crate::plain_ink::BLACK)
+        } else {
+            curved.then_some(stroke.color)
+        };
         DiagramEdge {
             html_label: None,
             runs: Default::default(),
@@ -1157,9 +1164,10 @@ impl DiagramPage {
             labels: Vec::new(),
             along_curve: false,
             rtl: None,
-            label_color: curved.then_some(stroke.color),
+            label_color,
             label_color_explicit: false,
-            plain_ink: false,
+            plain_ink,
+            halo: None,
             font_size: None,
             font_family: "Alexandria".into(),
             font_style: 0,
