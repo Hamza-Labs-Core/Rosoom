@@ -258,3 +258,40 @@ impl rosoom_render::Surface for Lines {
     }
     fn pixels(&mut self, _: &std::sync::Arc<[u8]>, _: (u32, u32), _: Box2) {}
 }
+
+/// The dark page asks what is under each line, and skips the measuring for
+/// a label that says it is a short one.
+#[test]
+fn a_short_line_is_one_line_in_the_middle() {
+    use rosoom_core::{Align, Anchor, TextBox};
+    let mut short = vec![];
+    for label in [
+        "Ab",
+        "الطلب",
+        "Order 12",
+        "Ab\nCd",
+        "Many more words than fit there",
+    ] {
+        let text = TextBox {
+            bounds: Box2::new(10., 20., 160., 40.),
+            text: label.into(),
+            size: 14.,
+            align: Align::Center,
+            anchor: Anchor::Middle,
+            ..Default::default()
+        };
+        if !text.is_short_line() {
+            continue;
+        }
+        short.push(label);
+        let lines = text.shaped_lines().unwrap();
+        assert_eq!(lines.len(), 1, "{label}");
+        let sizes = text.line_sizes(&lines);
+        let x = text.left_at(0, lines[0].width) + lines[0].width / 2.;
+        let y = text.first_baseline(&sizes) - sizes[0] * 0.3;
+        let middle = text.content_box().center();
+        assert!((x - middle.0).abs() < 0.01, "{label}: {x}");
+        assert!((y - middle.1).abs() < 0.01, "{label}: {y}");
+    }
+    assert_eq!(short, ["Ab", "الطلب", "Order 12"]);
+}

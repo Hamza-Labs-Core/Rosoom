@@ -552,7 +552,7 @@ mod tests {
     /// The dark page asks what is under each line, and skips the measuring for
     /// a label that says it is a short one.
     #[test]
-    fn a_short_line_is_one_line_in_the_middle() {
+    fn a_short_line_is_picked_without_measuring() {
         let mut short = vec![];
         for label in [
             "Ab",
@@ -569,18 +569,9 @@ mod tests {
                 anchor: Anchor::Middle,
                 ..Default::default()
             };
-            if !text.is_short_line() {
-                continue;
+            if text.is_short_line() {
+                short.push(label);
             }
-            short.push(label);
-            let lines = text.shaped_lines().unwrap();
-            assert_eq!(lines.len(), 1, "{label}");
-            let sizes = text.line_sizes(&lines);
-            let x = text.left_at(0, lines[0].width) + lines[0].width / 2.;
-            let y = text.first_baseline(&sizes) - sizes[0] * 0.3;
-            let middle = text.content_box().center();
-            assert!((x - middle.0).abs() < 0.01, "{label}: {x}");
-            assert!((y - middle.1).abs() < 0.01, "{label}: {y}");
         }
         assert_eq!(short, ["Ab", "الطلب", "Order 12"]);
     }
