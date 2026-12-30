@@ -390,3 +390,66 @@ fn automatic_curve_uses_the_rotated_terminal_direction() {
     let (u, v) = after[after.len() / 2];
     assert!(y > before[0].1 && (x - u).hypot(y - v) < 0.01);
 }
+
+#[test]
+fn patched_page_keeps_source_ids_and_prunes_detached_glue() {
+    let line = connector(
+        "ID='90' LineStyle='7'",
+        &[(3., 5.), (4., 5.), (4., 7.), (6., 7.), (6., 5.), (7., 5.)],
+        "",
+    );
+    let source = drawing(
+        &(boxes("") + &line),
+        "<Connect FromSheet='90' FromCell='EndX' ToSheet='2' ToCell='PinX' ToPart='3'/>",
+    );
+    let mut session = live(&source);
+    let page = &session.pages()[0];
+    let (a, b) = (page.nodes[0].id, page.nodes[1].id);
+    session
+        .add_edge(0, (a, Port::East), (b, Port::Center), false, "")
+        .unwrap();
+    let saved = session.write_vsdx(Some(&source)).unwrap();
+    let xml = page_xml(&saved);
+    assert!(xml.contains(&line));
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let added = doc
+        .descendants()
+        .find(|n| n.has_tag_name("Connect") && n.attribute("ToSheet") == Some("1"))
+        .unwrap()
+        .attribute("FromSheet")
+        .unwrap()
+        .parse()
+        .unwrap();
+    check_link(&doc, added, "Begin", 1, Some((0, 2., 1.)));
+    check_link(&doc, added, "End", 2, None);
+    session.delete_node(0, b).unwrap();
+    let xml = page_xml(&session.write_vsdx(Some(&source)).unwrap());
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    assert!(
+        !doc.descendants()
+            .any(|n| n.attribute("ToSheet") == Some("2"))
+    );
+    assert!(xml.contains("LineStyle='7'"));
+}
+
+#[test]
+fn edited_spline_in_original_package_keeps_formula_and_shape_identity() {
+    let base = nurbs("NURBS(1,2,1,1,2,3,0,1)").write_vsdx(None).unwrap();
+    let xml = page_xml(&base).replace("<Shape ID=", "<Shape NameU='Curve' ID=");
+    let source = drawing(
+        xml.split_once("<Shapes>")
+            .unwrap()
+            .1
+            .split_once("</Shapes>")
+            .unwrap()
+            .0,
+        "",
+    );
+    let mut session = live(&source);
+    let id = session.pages()[0].edges[0].id;
+    session.move_edge(0, id, 24., 24.).unwrap();
+    let saved = session.write_vsdx(Some(&source)).unwrap();
+    let xml = page_xml(&saved);
+    assert!(xml.contains("NameU='Curve'") && xml.contains("F=\"NURBS("));
+    assert!(live(&saved).pages()[0].edges[0].curved);
+}
