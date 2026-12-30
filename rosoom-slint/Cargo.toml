@@ -46,3 +46,7 @@ objc2 = "0.6"
 [[test]]
 name = "session_end"
 harness = false
+
+[[test]]
+name = "hub_ipc"
+harness = false
