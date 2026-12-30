@@ -1197,6 +1197,7 @@ impl DiagramSession {
     /// The same document with nothing to undo, for a copy on another thread.
     pub fn without_history(&self) -> Self {
         Self {
+            visio_base: self.visio_base.clone(),
             pages: self.pages.clone(),
             around: self.around.clone(),
             vars: self.vars.clone(),
@@ -1237,6 +1238,7 @@ impl DiagramSession {
             }
         });
         Self {
+            visio_base: None,
             pages: pages.collect(),
             around: self.around.clone(),
             vars: self.vars.clone(),

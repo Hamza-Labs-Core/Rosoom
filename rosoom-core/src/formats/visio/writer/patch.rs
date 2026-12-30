@@ -447,3 +447,80 @@ pub(super) fn contents(
     changes.append(root, &append);
     changes.apply(xml)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn patch(original: &str, before: &str, after: &str, reshape: bool) -> String {
+        let page = |shapes: &str| {
+            format!(
+                "<PageContents><Shapes>{shapes}</Shapes><Connects><Connect FromSheet='8' FromCell='EndX' ToSheet='1'/></Connects></PageContents>"
+            )
+        };
+        let xml = page(original);
+        let doc = Document::parse(&xml).unwrap();
+        let ids = if reshape {
+            HashSet::from([1])
+        } else {
+            HashSet::new()
+        };
+        let output = contents(&doc, &page(before), &page(after), &ids).unwrap();
+        Document::parse(&output).unwrap();
+        output
+    }
+
+    #[test]
+    fn promoted_children_keep_glue_after_deleting_the_group() {
+        let src = "<Shape ID='4'><Shapes><Shape ID='1' MasterShape='7'/></Shapes></Shape>";
+        let result = patch(src, src, "<Shape ID='1'/>", false);
+        assert!(result.contains("MasterShape='7'") && result.contains("ToSheet='1'"));
+    }
+
+    #[test]
+    fn resizing_scales_local_pin_and_removes_contradictory_formulas() {
+        let src = "<Shape ID='1'><Cell N='PinX' V='3'/><Cell N='Width' V='2'/><Cell N='LocPinX' V='0.5' F='Width*0.25'/><Section N='Geometry'><Row T='LineTo'><Cell N='X' V='1.5' F='Width-0.5'/></Row><Row T='LineTo'><Cell N='X' V='1' F='Height*0.5'/></Row><Row T='LineTo'><Cell N='X' V='1' F='Width/2'/></Row></Section></Shape>";
+        let old = "<Shape ID='1'><Cell N='PinX' V='3.5'/><Cell N='Width' V='2'/><Cell N='LocPinX' V='1'/></Shape>";
+        let new = "<Shape ID='1'><Cell N='PinX' V='4.5'/><Cell N='Width' V='4'/><Cell N='LocPinX' V='2'/></Shape>";
+        let xml = patch(src, old, new, false);
+        let doc = Document::parse(&xml).unwrap();
+        let node = child(child(doc.root_element(), "Shapes").unwrap(), "Shape").unwrap();
+        assert_eq!(value(node, "LocPinX"), Some(1.));
+        assert_eq!(value(node, "PinX"), Some(3.5));
+        assert!(xml.contains("Width*0.25") && xml.contains("Width/2"));
+        assert!(!xml.contains("Width-0.5") && !xml.contains("Height*0.5"));
+    }
+
+    #[test]
+    fn edit_and_add_child_to_empty_instance() {
+        let xml = patch(
+            "<Shape ID='1' Master='2'/>",
+            "<Shape ID='1'/>",
+            "<Shape ID='1'><Cell N='PinX' V='2'/><Shapes><Shape ID='3'/></Shapes></Shape>",
+            false,
+        );
+        assert!(xml.contains("Master='2'") && xml.contains("PinX") && xml.contains("ID='3'"));
+    }
+
+    #[test]
+    fn removing_ports_during_resize_does_not_edit_their_coordinates() {
+        let src = "<Shape ID='1'><Cell N='Width' V='2'/><Section N='Connection'><Row><Cell N='X' V='1'/></Row></Section></Shape>";
+        let xml = patch(
+            src,
+            src,
+            "<Shape ID='1'><Cell N='Width' V='4'/></Shape>",
+            false,
+        );
+        assert!(!xml.contains("N='Connection'"));
+    }
+
+    #[test]
+    fn reshape_removes_all_old_outlines_and_preserves_implicit_ports() {
+        let src = "<Shape ID='1'><Section N='Geometry' IX='0'/><Section N='Geometry' IX='1'/><Section N='Connection'><Row/><Row IX='5'/><Row/></Section></Shape>";
+        let new = "<Shape ID='1'><Section N='Geometry' IX='0'><Row T='Ellipse'/></Section><Section N='Connection'><Row IX='0'/><Row IX='5'/><Row IX='6'/><Row IX='7'/></Section></Shape>";
+        let xml = patch(src, src, new, true);
+        assert_eq!(xml.matches("N='Geometry'").count(), 1);
+        assert_eq!(xml.matches("<Row").count(), 5);
+        assert!(xml.contains("IX='7'"));
+    }
+}

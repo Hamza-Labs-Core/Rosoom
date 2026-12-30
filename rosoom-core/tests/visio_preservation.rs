@@ -198,3 +198,103 @@ fn page_changes_follow_original_relationships_and_shape_ids() {
         reopened.pages()[0].nodes[0].id
     );
 }
+
+#[test]
+fn grouping_then_reopening_and_ungrouping_preserves_each_original_once() {
+    let a = shape(
+        "ID='10' Master='5'",
+        (2., 2.),
+        (2., 1.),
+        &(outline(0, &[], BOX) + EXTRA),
+    );
+    let b = shape("ID='12'", (6., 2.), (2., 1.), &outline(0, &[], BOX));
+    let bytes = Drawing::default()
+        .page("ID='9' Name='Test'", "", &(a + &b))
+        .write();
+    let mut session = live(&bytes).without_history();
+    let ids: Vec<_> = session.pages()[0].nodes.iter().map(|n| n.id).collect();
+    session.group_selection(0, &ids).unwrap();
+    let grouped = session.write_vsdx(Some(&bytes)).unwrap();
+    let xml = read(&grouped, PAGE);
+    assert_eq!(xml.matches("<Shape ").count(), 3, "{xml}");
+    assert!(xml.contains("Master='5'") && xml.contains(EXTRA));
+    let mut session = live(&grouped);
+    let group = session.pages()[0]
+        .nodes
+        .iter()
+        .find_map(|n| n.group_id)
+        .unwrap();
+    session.ungroup_selection(0, &[group]).unwrap();
+    let saved = session.write_vsdx(Some(&grouped)).unwrap();
+    let xml = read(&saved, PAGE);
+    assert!(xml.contains("Master='5'") && xml.contains(EXTRA));
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    for id in ["10", "12"] {
+        let mut shapes = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("Shape") && n.attribute("ID") == Some(id));
+        assert!(
+            shapes
+                .next()
+                .unwrap()
+                .ancestors()
+                .skip(1)
+                .all(|n| !n.has_tag_name("Shape"))
+        );
+        assert!(shapes.next().is_none());
+    }
+}
+
+#[test]
+fn moved_and_new_members_use_original_sparse_layer_indices() {
+    let layers = "<Section N='Layer'><Row IX='0'><Cell N='Name' V='Walls'/></Row><Row IX='17'><Cell N='Name' V='Doors'/></Row></Section>";
+    let a = shape("ID='10'", (2., 2.), (2., 1.), &outline(0, &[], BOX));
+    let b = shape(
+        "ID='12'",
+        (6., 2.),
+        (2., 1.),
+        &(outline(0, &[], BOX) + "<Cell N='LayerMember' V='17'/>"),
+    );
+    let bytes = Drawing::default()
+        .page("ID='9' Name='Test'", layers, &(a + &b))
+        .write();
+    let mut session = live(&bytes);
+    let id = session.pages()[0].nodes[0].id;
+    session.move_to_layer(0, 1, &[id], &[]).unwrap();
+    let mut layer = session.pages()[0].layers[1].clone();
+    layer.name = "Outer".into();
+    session.change_layer(0, 1, layer.clone()).unwrap();
+    session.reorder_layer(0, 1, 2).unwrap();
+    layer.name = "New".into();
+    session.change_layer(0, 3, layer).unwrap();
+    let added = session
+        .insert_node(
+            0,
+            3,
+            NodeKind::Rectangle,
+            Box2::new(50., 50., 96., 48.),
+            "new",
+        )
+        .unwrap();
+    session
+        .add_edge(0, (id, Port::East), (added, Port::West), false, "")
+        .unwrap();
+    let edge = session.pages()[0].edges[0].id;
+    session.move_to_layer(0, 1, &[], &[edge]).unwrap();
+    let saved = session.write_vsdx(Some(&bytes)).unwrap();
+    let xml = read(&saved, PAGE);
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let members: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.attribute("N") == Some("LayerMember"))
+        .map(|n| n.attribute("V").unwrap())
+        .collect();
+    assert_eq!(members.iter().filter(|&&ix| ix == "17").count(), 2);
+    assert!(members.contains(&"0"));
+    let reopened = live(&saved);
+    let page = &reopened.pages()[0];
+    assert_eq!(page.layers[page.nodes[0].layer].name, "Outer");
+    assert_eq!(page.layers[page.nodes[1].layer].name, "Doors");
+    assert_eq!(page.layers[page.nodes[2].layer].name, "New");
+    assert_eq!(page.layers[page.edges[0].layer].name, "Doors");
+}
