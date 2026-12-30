@@ -341,18 +341,15 @@ impl<'a> Outline<'a> {
                 points.push((to.0, to.1, get("B")?));
                 knots.extend([get("A")?, head[0]]);
                 let start = self.runs.last()?.steps.len();
-                self.curve(&points, knots.clone(), head[1])?;
+                let degree = self.curve(&points, knots.clone(), head[1])?;
                 let run = self.runs.last_mut()?;
-                if run.steps.len() > start && !self.cut {
+                // A two-point spline has no inner tuple for the NURBS formula.
+                // Keep its straight step, without a curve span.
+                if points.len() >= 3 && run.steps.len() > start && !self.cut {
                     run.curves.push(Curve {
                         steps: start..run.steps.len(),
                         controls: points.iter().skip(1).map(|p| (p.0, p.1)).collect(),
-                        span: (
-                            0,
-                            head[1] as usize,
-                            knots,
-                            points.iter().map(|p| p.2).collect(),
-                        ),
+                        span: (0, degree, knots, points.iter().map(|p| p.2).collect()),
                     });
                 }
             }
@@ -542,7 +539,7 @@ impl<'a> Outline<'a> {
         points: &[(f64, f64, f64)],
         mut knots: Vec<f64>,
         degree: f64,
-    ) -> Option<()> {
+    ) -> Option<usize> {
         if !(1. ..=25.).contains(&degree) || points.len() > KNOTS {
             return None;
         }
@@ -559,7 +556,7 @@ impl<'a> Outline<'a> {
         let lines = (points.len() - degree) * if degree == 1 { 1 } else { steps };
         if !self.spend(lines * (degree * degree / 16)) || lines > self.left {
             self.cut = true;
-            return Some(());
+            return Some(degree);
         }
         let mut work = Vec::with_capacity(degree + 1);
         for span in degree..points.len() {
@@ -601,7 +598,8 @@ impl<'a> Outline<'a> {
         if (end.0 - x).hypot(end.1 - y) > TINY {
             self.line_to((x, y));
         }
-        Some(())
+        // The editable route must use the same effective degree as the viewer.
+        Some(degree)
     }
 }
 

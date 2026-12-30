@@ -2,7 +2,7 @@
 //! Editable Visio connectors. Coordinates live on the edge, while row numbers,
 //! knot vectors and weights travel with the existing Visio copy metadata.
 use super::outline::Outline;
-use crate::edit::{DiagramEdge, DiagramPage, Port, curve_controls, style_value, way};
+use crate::edit::{DiagramEdge, DiagramNode, Port, curve_controls, style_value, way};
 use std::collections::{BTreeMap, HashMap};
 
 type Point = (f32, f32);
@@ -28,7 +28,7 @@ fn spans(edge: &DiagramEdge) -> Option<Vec<Span>> {
         if *start < last
             || !(1..=25).contains(degree)
             || weights.len() <= *degree
-            || weights.len() > super::outline::KNOTS
+            || !(3..=super::outline::KNOTS).contains(&weights.len())
             || knots.len() != weights.len() + 1
             || !knots.is_sorted()
             || weights.iter().any(|&w| w <= 0. || w > 1e6)
@@ -60,8 +60,41 @@ pub(crate) fn spline_points(edge: &DiagramEdge, a: Point, b: Point) -> Option<Ve
     Outline::sample(&points, &spans)
 }
 
+/// Match the importer's elbow rule so saved vertices reopen as right angles.
+pub(super) fn orthogonal(points: &[Point]) -> bool {
+    points.len() > 2
+        && points.windows(3).all(|p| {
+            (p[0].0 == p[1].0 && p[1].1 == p[2].1) || (p[0].1 == p[1].1 && p[1].0 == p[2].0)
+        })
+}
+
 impl Route {
-    pub fn for_edge(page: &DiagramPage, edge: &DiagramEdge, a: Point, b: Point) -> Self {
+    pub fn polyline(edge: &DiagramEdge, resolved: Vec<Point>) -> Self {
+        // The router can coalesce closely spaced manual vertices. Prefer the
+        // originals only while both live endpoints still fit those elbows.
+        let manual = edge.orthogonal
+            && !edge.auto_route
+            && !edge.waypoints.is_empty()
+            && edge
+                .data
+                .as_deref()
+                .is_some_and(|d| d.value("visioShape").is_some());
+        let points = manual
+            .then(|| polygon(edge, resolved[0], resolved[resolved.len() - 1]))
+            .filter(|p| orthogonal(p))
+            .unwrap_or(resolved);
+        Self {
+            points,
+            spans: vec![],
+        }
+    }
+
+    pub fn for_edge(
+        nodes: &HashMap<u64, &DiagramNode>,
+        edge: &DiagramEdge,
+        a: Point,
+        b: Point,
+    ) -> Self {
         if let Some(spans) = spans(edge) {
             return Self {
                 points: polygon(edge, a, b),
@@ -70,13 +103,8 @@ impl Route {
         }
         if edge.waypoints.is_empty() {
             let ways = [edge.from_node, edge.to_node].map(|end| {
-                end.and_then(|(id, port)| {
-                    page.nodes
-                        .iter()
-                        .find(|n| n.id == id)
-                        .map(|n| way(port, n.rotation_deg))
-                })
-                .unwrap_or_default()
+                end.and_then(|(id, port)| nodes.get(&id).map(|n| way(port, n.rotation_deg)))
+                    .unwrap_or_default()
             });
             let [p, q] = curve_controls(a, b, ways);
             return Self {

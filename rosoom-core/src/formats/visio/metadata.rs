@@ -144,7 +144,7 @@ impl State {
                 .find(|&i| self.records.layers[i].visible)
                 .unwrap_or(first)
         };
-        let corners = [(0., 0.), (w, 0.), (0., h), (w, h)].map(|point| single(map.at(point)));
+        let corners = [(0., 0.), (w, 0.), (0., h), (w, h)].map(|point| map.at(point));
         let (mut x, mut y) = corners[0];
         let (mut right, mut bottom) = (x, y);
         for (u, v) in corners {
@@ -267,15 +267,18 @@ impl State {
         if link_lost {
             self.name(Part::VisioLink, sheet.name);
         }
-        let bounds = Box2::new(x, y, (right - x).max(1.), (bottom - y).max(1.));
+        // Normalize before rounding to canvas precision. Subtracting two
+        // rounded page coordinates can turn a side midpoint into a custom port.
+        let width = (right - x).max(1.);
+        let height = (bottom - y).max(1.);
+        let bounds = Box2::new(x as f32, y as f32, width as f32, height as f32);
         let connections = sheet
             .connections()
             .filter_map(|(&ix, row)| {
                 let read = |key: &str| row.cells.get(key)?.length(names);
                 let p = map.at((read("X")?, read("Y")?));
                 // The editable copy uses the transformed box, including flips and groups.
-                let (u, v) = single(p);
-                in_reach(p).then_some((ix, ((u - x) / bounds.w, (v - y) / bounds.h)))
+                in_reach(p).then_some((ix, single(((p.0 - x) / width, (p.1 - y) / height))))
             })
             .collect();
         self.records.shapes.push(VisioShape {

@@ -4742,7 +4742,14 @@ pub(crate) fn drawio_elbow(
 }
 
 pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec<(f32, f32)> {
-    let find = |id: u64| page.nodes.iter().find(|n| n.id == id);
+    edge_points_with(edge, |id| page.nodes.iter().find(|n| n.id == id))
+}
+
+/// Batch exporters can reuse a node index for the entire page.
+pub(crate) fn edge_points_with<'a>(
+    edge: &DiagramEdge,
+    find: impl Fn(u64) -> Option<&'a DiagramNode>,
+) -> Vec<(f32, f32)> {
     let sites =
         [edge.from_node, edge.to_node].map(|t| t.and_then(|(id, _)| find(id)).map(Site::of));
     let Met { ends: met, bends } = met_on(edge, sites.each_ref().map(Option::as_ref));
@@ -4799,10 +4806,7 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
         let last = pts.len() - 1;
         for (idx, near, terminal) in [(0, 1, edge.from_node), (last, last - 1, edge.to_node)] {
             if let Some((id, _)) = terminal
-                && page
-                    .nodes
-                    .iter()
-                    .any(|n| n.id == id && n.cloud_style.is_some())
+                && find(id).is_some_and(|n| n.cloud_style.is_some())
             {
                 let (dx, dy) = (pts[near].0 - pts[idx].0, pts[near].1 - pts[idx].1);
                 let len = dx.hypot(dy);

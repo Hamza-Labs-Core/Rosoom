@@ -88,7 +88,7 @@ fn connector_geometry(out: &mut String, route: &Route) {
     let mut ix = 1;
     loop {
         let mut kind = if ix == 1 { "MoveTo" } else { "LineTo" };
-        let span = spans.next_if(|s| s.0 + 1 == at);
+        let span = spans.next_if(|s| s.0 + 1 == at).filter(|s| s.3.len() >= 3);
         if let Some((start, _, _, weights)) = span {
             kind = "NURBSTo";
             at = start + weights.len() - 1;
@@ -116,7 +116,7 @@ fn connector_geometry(out: &mut String, route: &Route) {
                 write!(args, ",{cx},{cy},{},{}", knots[i], weights[i]).unwrap();
             }
             args.push(')');
-            cell(out, "E", args);
+            write!(out, r#"<Cell N="E" V="{args}" F="{args}"/>"#).unwrap();
         }
         out.push_str("</Row>");
         if last {
@@ -363,6 +363,7 @@ impl DiagramSession {
         let mut notes = Notes::default();
         let mut p = 0;
         for (at, page) in self.pages().iter().enumerate() {
+            let nodes: HashMap<_, _> = page.nodes.iter().map(|n| (n.id, n)).collect();
             let data = self.page_data(at);
             let backgrounds: Vec<String> = data
                 .value("visioBackgrounds")
@@ -601,7 +602,7 @@ impl DiagramSession {
                 }
                 for e in page.edges.iter().filter(|e| (skip..end).contains(&e.layer)) {
                     let id = e.id;
-                    let route = self.resolve_edge_points(at, id).context("missing route")?;
+                    let route = crate::edit::edge_points_with(e, |id| nodes.get(&id).copied());
                     ensure!(route.len() >= 2, "short route");
                     let (x, y) = route[0];
                     let (u, v) = route[route.len() - 1];
@@ -658,28 +659,9 @@ impl DiagramSession {
                         );
                     }
                     let path = if e.curved {
-                        Route::for_edge(page, e, (x, y), (u, v))
+                        Route::for_edge(&nodes, e, (x, y), (u, v))
                     } else {
-                        // A Visio polyline contains actual vertices. The draw.io
-                        // orthogonal router may coalesce close hints on screen.
-                        let points = if e.orthogonal
-                            && !e.auto_route
-                            && !e.waypoints.is_empty()
-                            && e.data
-                                .as_deref()
-                                .is_some_and(|d| d.value("visioShape").is_some())
-                        {
-                            std::iter::once((x, y))
-                                .chain(e.waypoints.iter().copied())
-                                .chain([(u, v)])
-                                .collect()
-                        } else {
-                            route
-                        };
-                        Route {
-                            points,
-                            spans: vec![],
-                        }
+                        Route::polyline(e, route)
                     };
                     connector_geometry(&mut out, &path);
                     ensure!(
