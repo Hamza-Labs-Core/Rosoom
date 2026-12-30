@@ -256,6 +256,12 @@ impl<'a, 'b> Sheet<'a, 'b> {
     pub fn is_on(&self, key: &str) -> bool {
         self.cells.get(key).is_some_and(|c| is_on(c.v))
     }
+    pub fn connections(&self) -> impl Iterator<Item = (&u32, &Row<'a>)> {
+        self.sections
+            .get(&("Connection", 0))
+            .into_iter()
+            .flat_map(|s| &s.rows)
+    }
     pub fn geometry(&self) -> impl Iterator<Item = &Section<'a>> {
         self.sections
             .iter()
@@ -1185,7 +1191,7 @@ fn merge<'a>(
         };
         if !matches!(
             name,
-            "Geometry" | "Character" | "Paragraph" | "FillGradient" | "Field"
+            "Geometry" | "Connection" | "Character" | "Paragraph" | "FillGradient" | "Field"
         ) {
             continue;
         }
@@ -1196,7 +1202,7 @@ fn merge<'a>(
         }
         let known = sections.entry(key).or_default();
         read(&mut known.cells, section, work);
-        let mut next = 1;
+        let mut next = u32::from(name != "Connection");
         for row in section.children().filter(|n| tag(*n) == "Row") {
             let at = index(row).unwrap_or(next);
             next = at.saturating_add(1);

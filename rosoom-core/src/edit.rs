@@ -4484,7 +4484,9 @@ fn resolve_as_seen(
         let mut points = if let Some(line) = elbow {
             line
         } else if edge.curved {
-            if edge.waypoints.is_empty() {
+            if let Some(points) = crate::formats::visio::spline_points(edge, start_pt, end_pt) {
+                points
+            } else if edge.waypoints.is_empty() {
                 let ways = [start_node, end_node]
                     .map(|end| end.map_or(Way::default(), |(n, p, _)| way(p, n.rotation_deg)));
                 let [c1, c2] = curve_controls(start_pt, end_pt, ways);
@@ -4740,7 +4742,14 @@ pub(crate) fn drawio_elbow(
 }
 
 pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec<(f32, f32)> {
-    let find = |id: u64| page.nodes.iter().find(|n| n.id == id);
+    edge_points_with(edge, |id| page.nodes.iter().find(|n| n.id == id))
+}
+
+/// Batch exporters can reuse a node index for the entire page.
+pub(crate) fn edge_points_with<'a>(
+    edge: &DiagramEdge,
+    find: impl Fn(u64) -> Option<&'a DiagramNode>,
+) -> Vec<(f32, f32)> {
     let sites =
         [edge.from_node, edge.to_node].map(|t| t.and_then(|(id, _)| find(id)).map(Site::of));
     let Met { ends: met, bends } = met_on(edge, sites.each_ref().map(Option::as_ref));
@@ -4774,7 +4783,8 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
     if edge.curved
         && let (Some(a), Some(b)) = (start, end)
     {
-        return curve(a, b, &bends, ways);
+        return crate::formats::visio::spline_points(edge, a, b)
+            .unwrap_or_else(|| curve(a, b, &bends, ways));
     }
     if edge.orthogonal && bends.is_empty() {
         if let (Some(s), Some(e)) = (start, end) {
@@ -4796,10 +4806,7 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
         let last = pts.len() - 1;
         for (idx, near, terminal) in [(0, 1, edge.from_node), (last, last - 1, edge.to_node)] {
             if let Some((id, _)) = terminal
-                && page
-                    .nodes
-                    .iter()
-                    .any(|n| n.id == id && n.cloud_style.is_some())
+                && find(id).is_some_and(|n| n.cloud_style.is_some())
             {
                 let (dx, dy) = (pts[near].0 - pts[idx].0, pts[near].1 - pts[idx].1);
                 let len = dx.hypot(dy);

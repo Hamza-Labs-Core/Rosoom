@@ -180,6 +180,46 @@ pub(super) fn offer(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
 }
 
 impl Editor {
+    // INFO reaches the rotating file subscriber. Never include a path, label,
+    // cell value or error payload from a document here.
+    pub(super) fn trace_visio_connectors(&self, format: &'static str) {
+        let mut connectors = 0usize;
+        let mut attached = 0usize;
+        let mut floating = 0usize;
+        let mut waypoints = 0usize;
+        let mut curves = 0usize;
+        for edge in self.session.pages().iter().flat_map(|page| &page.edges) {
+            connectors += 1;
+            waypoints += edge.waypoints.len();
+            curves += usize::from(edge.curved);
+            for (_, port) in [edge.from_node, edge.to_node].into_iter().flatten() {
+                attached += 1;
+                floating += usize::from(port == Port::Floating);
+            }
+        }
+        tracing::info!(
+            format,
+            connectors,
+            attached,
+            floating,
+            waypoints,
+            curves,
+            "Visio connector geometry"
+        );
+    }
+
+    pub(super) fn pack_visio(&self) -> Result<Vec<u8>> {
+        self.trace_visio_connectors("vsdx");
+        let result = self.session.write_vsdx(self.saving.visio_source());
+        match &result {
+            Ok(bytes) => {
+                tracing::info!(format = "vsdx", bytes = bytes.len(), "wrote Visio package")
+            }
+            Err(_) => tracing::warn!(format = "vsdx", "could not write Visio package"),
+        }
+        result
+    }
+
     pub(super) fn visio_report(&self, rtl: bool) -> String {
         let report =
             self.session
@@ -247,7 +287,7 @@ impl Editor {
         let format = Format::of(&output_extension(&path)).unwrap_or(Format::Drawio);
         let packed = self.flush().and_then(|()| {
             if visio {
-                self.session.write_vsdx(self.saving.visio_source())
+                self.pack_visio()
             } else {
                 formats::write(&self.session, format, self.page)
             }

@@ -2551,12 +2551,12 @@ impl<'a> PageLowerer<'a> {
             if let Some(from_target) = xf1d.begin_id {
                 self.records
                     .glue
-                    .insert((self.default_layer, shape.id, false), from_target);
+                    .insert((self.default_layer, shape.id, false), (from_target, None));
             }
             if let Some(to_target) = xf1d.end_id {
                 self.records
                     .glue
-                    .insert((self.default_layer, shape.id, true), to_target);
+                    .insert((self.default_layer, shape.id, true), (to_target, None));
             }
         }
 
@@ -2633,6 +2633,8 @@ impl<'a> PageLowerer<'a> {
         let owner = self.records.shapes.len();
         self.records.shapes.push(VisioShape {
             parent: parent_owner,
+            connections: Default::default(),
+            route: None,
             group: is_group,
             id: Some(shape.id),
             layer,

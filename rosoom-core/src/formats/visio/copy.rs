@@ -227,6 +227,23 @@ impl DiagramSession {
                 for (key, value) in &shape.data.entries {
                     attr(&mut out, key, value);
                 }
+                if live && !shape.connections.is_empty() {
+                    attr(
+                        &mut out,
+                        "visioConnections",
+                        &serde_json::to_string(&shape.connections)?,
+                    );
+                }
+                if edge.is_some()
+                    && let Some(route) = &shape.route
+                    && !route.spans.is_empty()
+                {
+                    attr(
+                        &mut out,
+                        "visioSplines",
+                        &serde_json::to_string(&(route.points.len(), &route.spans))?,
+                    );
+                }
                 comments(&mut out, notes.remove(&Some(i)).unwrap_or_default())?;
                 if live {
                     attr(&mut out, "label", &label);
@@ -237,13 +254,42 @@ impl DiagramSession {
                 write!(out, "><mxCell parent=\"{parent}\"")?;
                 if let Some(points) = edge {
                     out.push_str(" edge=\"1\"");
-                    for (end, key) in [(false, "source"), (true, "target")] {
+                    let points = shape.route.as_ref().map_or(points, |route| &route.points);
+                    if shape
+                        .route
+                        .as_ref()
+                        .is_some_and(|route| !route.spans.is_empty())
+                    {
+                        style.push_str("curved=1;");
+                    } else {
+                        // Keep square corners. Only alternating axis-aligned legs are
+                        // orthogonal hints, other polylines are literal waypoints.
+                        style.push_str(if shape.route.is_some() {
+                            "rounded=1;"
+                        } else {
+                            "rounded=0;"
+                        });
+                        if super::connectors::orthogonal(points) {
+                            style.push_str("edgeStyle=orthogonalEdgeStyle;");
+                        }
+                    }
+                    for (end, key, prefix) in [(false, "source", "exit"), (true, "target", "entry")]
+                    {
                         if let Some(id) = shape.id
-                            && let Some(node) = info.glue.get(&(shape.source, id, end))
+                            && let Some((node, row)) = info.glue.get(&(shape.source, id, end))
                             && let Some(index) = ids.get(&(shape.source, *node))
                             && *index != i
                         {
                             attr(&mut out, key, &format!("s{index}"));
+                            if let Some(ix) = row
+                                && let Some((x, y)) = info.shapes[*index].connections.get(ix)
+                            {
+                                let row = if end { "visioEntryRow" } else { "visioExitRow" };
+                                write!(
+                                    style,
+                                    "{prefix}X={x};{prefix}Y={y};{prefix}Perimeter=0;{row}={ix};"
+                                )?;
+                            }
                         }
                     }
                     attr(&mut out, "style", &format!("html={html};{style}"));

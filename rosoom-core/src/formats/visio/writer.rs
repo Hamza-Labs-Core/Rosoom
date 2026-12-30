@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Emit Visio OPC parts from the editable page model.
-use super::{Package, copy::rgb};
+use super::{
+    Package,
+    connectors::{Ports, Route},
+    copy::rgb,
+};
 use crate::{
     Color,
     edit::{CellData, DiagramSession, NodeKind, label_rtl},
@@ -26,6 +30,104 @@ fn esc(s: &str) -> String {
 fn cell(out: &mut String, n: &str, v: impl std::fmt::Display) {
     write!(out, r#"<Cell N="{n}" V="{}"/>"#, esc(&v.to_string())).unwrap();
 }
+// Only generated cell references and numeric literals go into these formulas.
+fn formula(out: &mut String, key: &str, value: f32, expr: &str) {
+    write!(out, r#"<Cell N="{key}" V="{value}" F="{expr}"/>"#).unwrap();
+}
+
+fn endpoint(
+    out: &mut String,
+    glue: &mut String,
+    id: u64,
+    end: bool,
+    (x, y): (f32, f32),
+    attachment: Option<(u64, Option<u32>)>,
+) {
+    let (key, part, trigger, other) = if end {
+        ("End", 12, "EndTrigger", "BegTrigger")
+    } else {
+        ("Begin", 9, "BegTrigger", "EndTrigger")
+    };
+    let Some((target, row)) = attachment else {
+        cell(out, &format!("{key}X"), x);
+        cell(out, &format!("{key}Y"), y);
+        return;
+    };
+    let (to, to_part, expr) = if let Some(ix) = row {
+        let i = ix + 1;
+        (
+            format!("Connections.X{i}"),
+            100 + ix,
+            format!("PAR(PNT(Sheet.{target}!Connections.X{i},Sheet.{target}!Connections.Y{i}))"),
+        )
+    } else {
+        formula(
+            out,
+            trigger,
+            2.,
+            &format!("_XFTRIGGER(Sheet.{target}!EventXFMod)"),
+        );
+        (
+            "PinX".into(),
+            3,
+            format!("_WALKGLUE({trigger},{other},WalkPreference)"),
+        )
+    };
+    formula(out, &format!("{key}X"), x, &expr);
+    formula(out, &format!("{key}Y"), y, &expr);
+    write!(glue, r#"<Connect FromSheet="{id}" FromCell="{key}X" FromPart="{part}" ToSheet="{target}" ToCell="{to}" ToPart="{to_part}"/>"#).unwrap();
+}
+
+fn connector_geometry(out: &mut String, route: &Route) {
+    out.push_str(r#"<Section N="Geometry" IX="0">"#);
+    cell(out, "NoFill", 1);
+    let (x, y) = route.points[0];
+    let local = |(px, py): (f32, f32)| ((px - x) / 96., (y - py) / 96.);
+    let mut spans = route.spans.iter().peekable();
+    let mut at = 0;
+    let mut ix = 1;
+    loop {
+        let mut kind = if ix == 1 { "MoveTo" } else { "LineTo" };
+        let span = spans.next_if(|s| s.0 + 1 == at).filter(|s| s.3.len() >= 3);
+        if let Some((start, _, _, weights)) = span {
+            kind = "NURBSTo";
+            at = start + weights.len() - 1;
+        }
+        write!(out, r#"<Row IX="{ix}" T="{kind}">"#).unwrap();
+        let (u, v) = local(route.points[at]);
+        let last = at + 1 == route.points.len();
+        if last {
+            formula(out, "X", u, "Width");
+            formula(out, "Y", v, "Height");
+        } else {
+            cell(out, "X", u);
+            cell(out, "Y", v);
+        }
+        if let Some((start, degree, knots, weights)) = span {
+            let n = weights.len();
+            cell(out, "A", knots[n - 1]);
+            cell(out, "B", weights[n - 1]);
+            cell(out, "C", knots[0]);
+            cell(out, "D", weights[0]);
+            // Absolute local inches work even for horizontal/vertical curves.
+            let mut args = format!("NURBS({},{degree},1,1", knots[n]);
+            for i in 1..n - 1 {
+                let (cx, cy) = local(route.points[start + i]);
+                write!(args, ",{cx},{cy},{},{}", knots[i], weights[i]).unwrap();
+            }
+            args.push(')');
+            write!(out, r#"<Cell N="E" V="{args}" F="{args}"/>"#).unwrap();
+        }
+        out.push_str("</Row>");
+        if last {
+            break;
+        }
+        ix += 1;
+        at += 1;
+    }
+    out.push_str("</Section>");
+}
+
 fn rel(out: &mut String, id: usize, kind: &str, target: &str) {
     write!(
         out,
@@ -62,9 +164,9 @@ fn line(out: &mut String, c: Color, width: f32, dashed: bool) {
         },
     );
 }
-fn geometry(out: &mut String, points: impl Iterator<Item = (f32, f32)>, open: bool) {
+fn geometry(out: &mut String, points: impl Iterator<Item = (f32, f32)>) {
     out.push_str(r#"<Section N="Geometry" IX="0">"#);
-    cell(out, "NoFill", u8::from(open));
+    cell(out, "NoFill", 0);
     for (i, (x, y)) in points.enumerate() {
         let kind = if i == 0 { "MoveTo" } else { "LineTo" };
         write!(out, r#"<Row IX="{}" T="{kind}">"#, i + 1).unwrap();
@@ -261,6 +363,7 @@ impl DiagramSession {
         let mut notes = Notes::default();
         let mut p = 0;
         for (at, page) in self.pages().iter().enumerate() {
+            let nodes: HashMap<_, _> = page.nodes.iter().map(|n| (n.id, n)).collect();
             let data = self.page_data(at);
             let backgrounds: Vec<String> = data
                 .value("visioBackgrounds")
@@ -334,13 +437,28 @@ impl DiagramSession {
                 let mut out = format!(r#"<PageContents xmlns="{NS}" xmlns:r="{OFFICE}"><Shapes>"#);
                 let mut media = START.to_owned();
                 let mut glue = String::new();
+                // A target can precede every connector that uses it. Allocate
+                // rows for both ends before emitting any shape on this page.
+                let mut ports = HashMap::new();
                 let mut children: HashMap<_, Vec<_>> = HashMap::new();
                 for n in &page.nodes {
                     if (skip..end).contains(&n.layer) {
+                        ports.insert(n.id, Ports::new(n.data.as_deref()));
                         children.entry(n.group_id).or_default().push(n);
                     }
                 }
 
+                let mut attachments = HashMap::new();
+                for edge in page.edges.iter().filter(|e| (skip..end).contains(&e.layer)) {
+                    for (end, node) in [(false, edge.from_node), (true, edge.to_node)] {
+                        if let Some((target, port)) = node
+                            && let Some(table) = ports.get_mut(&target)
+                        {
+                            let row = table.attach(edge, end, port);
+                            attachments.insert((edge.id, end), (target, row));
+                        }
+                    }
+                }
                 let mut stack = Vec::new();
                 for n in children.remove(&None).unwrap_or_default().into_iter().rev() {
                     stack.push((Some(n), 0., page.height));
@@ -413,6 +531,18 @@ impl DiagramSession {
                         cell(&mut out, "FillForegnd", rgb(c));
                         cell(&mut out, "FillForegndTrans", 1. - f32::from(c[3]) / 255.);
                     }
+                    let table = &ports[&id];
+                    if !table.rows.is_empty() {
+                        out.push_str(r#"<Section N="Connection">"#);
+                        for (&ix, &(x, y)) in &table.rows {
+                            write!(out, r#"<Row T="Connection" IX="{ix}">"#)?;
+                            formula(&mut out, "X", w * x, &format!("Width*{x}"));
+                            formula(&mut out, "Y", h * (1. - y), &format!("Height*{}", 1. - y));
+                            cell(&mut out, "Type", 0);
+                            out.push_str("</Row>");
+                        }
+                        out.push_str("</Section>");
+                    }
                     if n.kind == NodeKind::Ellipse {
                         out.push_str(r#"<Section N="Geometry" IX="0"><Row IX="1" T="Ellipse">"#);
                         for (k, v) in [
@@ -440,7 +570,7 @@ impl DiagramSession {
                             }
                             _ => [(0., 0.), (w, 0.), (w, h), (0., h), (0., 0.)],
                         };
-                        geometry(&mut out, points.into_iter(), false);
+                        geometry(&mut out, points.into_iter());
                     }
                     properties(&mut out, data);
                     caption(
@@ -472,7 +602,7 @@ impl DiagramSession {
                 }
                 for e in page.edges.iter().filter(|e| (skip..end).contains(&e.layer)) {
                     let id = e.id;
-                    let route = self.resolve_edge_points(at, id).context("missing route")?;
+                    let route = crate::edit::edge_points_with(e, |id| nodes.get(&id).copied());
                     ensure!(route.len() >= 2, "short route");
                     let (x, y) = route[0];
                     let (u, v) = route[route.len() - 1];
@@ -483,20 +613,12 @@ impl DiagramSession {
                         u / 96.,
                         (page.height - v) / 96.,
                     );
-                    for (k, val) in [
-                        ("PinX", a),
-                        ("PinY", b),
-                        ("LocPinX", 0.),
-                        ("LocPinY", 0.),
-                        ("Width", c - a),
-                        ("Height", d - b),
-                        ("BeginX", a),
-                        ("BeginY", b),
-                        ("EndX", c),
-                        ("EndY", d),
-                    ] {
-                        cell(&mut out, k, val);
-                    }
+                    formula(&mut out, "PinX", a, "BeginX");
+                    formula(&mut out, "PinY", b, "BeginY");
+                    cell(&mut out, "LocPinX", 0);
+                    cell(&mut out, "LocPinY", 0);
+                    formula(&mut out, "Width", c - a, "EndX-BeginX");
+                    formula(&mut out, "Height", d - b, "EndY-BeginY");
                     if e.layer != skip || !page.layers[skip].name.is_empty() {
                         cell(&mut out, "LayerMember", e.layer);
                     }
@@ -507,16 +629,19 @@ impl DiagramSession {
                         e.stroke.width,
                         !e.stroke.dash.is_empty(),
                     );
-                    for (k, arrow, kind, node, ix) in [
-                        (
-                            "Begin",
-                            e.stroke.start_arrow,
-                            e.stroke.start_kind,
-                            e.from_node,
-                            9,
-                        ),
-                        ("End", e.stroke.end_arrow, e.stroke.end_kind, e.to_node, 12),
+                    for (end, arrow, kind, point) in [
+                        (false, e.stroke.start_arrow, e.stroke.start_kind, (a, b)),
+                        (true, e.stroke.end_arrow, e.stroke.end_kind, (c, d)),
                     ] {
+                        let k = if end { "End" } else { "Begin" };
+                        endpoint(
+                            &mut out,
+                            &mut glue,
+                            id,
+                            end,
+                            point,
+                            attachments.get(&(id, end)).copied(),
+                        );
                         cell(
                             &mut out,
                             &format!("{k}Arrow"),
@@ -532,19 +657,16 @@ impl DiagramSession {
                                 }
                             },
                         );
-                        if let Some((target, _)) = node {
-                            write!(
-                                glue,
-                                r#"<Connect FromSheet="{id}" FromCell="{k}X" FromPart="{ix}" ToSheet="{target}" ToCell="PinX" ToPart="3"/>"#
-                            )?;
-                        }
                     }
-                    geometry(
-                        &mut out,
-                        route
-                            .iter()
-                            .map(|(px, py)| ((px - x) / 96., (y - py) / 96.)),
-                        true,
+                    let path = if e.curved {
+                        Route::for_edge(&nodes, e, (x, y), (u, v))
+                    } else {
+                        Route::polyline(e, route)
+                    };
+                    connector_geometry(&mut out, &path);
+                    ensure!(
+                        out.len() <= crate::MAX_DOCUMENT_BYTES,
+                        "Visio page too large"
                     );
                     let data = e.data.as_deref();
                     notes.add(data, p, Some(id))?;
@@ -755,6 +877,7 @@ impl DiagramSession {
                             n.attribute("N"),
                             Some(
                                 "Layer"
+                                    | "Connection"
                                     | "Geometry"
                                     | "Character"
                                     | "Paragraph"
