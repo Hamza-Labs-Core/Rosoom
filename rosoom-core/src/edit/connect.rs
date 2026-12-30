@@ -1080,6 +1080,7 @@ impl DiagramPage {
         let small = DiagramPage {
             hidden_tags: Default::default(),
             origin: Default::default(),
+            visio_layers: Vec::new(),
             background: None,
             paper: Default::default(),
             name: String::new(),

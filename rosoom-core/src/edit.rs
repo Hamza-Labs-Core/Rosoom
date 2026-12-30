@@ -914,6 +914,9 @@ pub struct DiagramPage {
     pub nodes: Vec<DiagramNode>,
     pub edges: Vec<DiagramEdge>,
     pub layers: Vec<Layer>,
+    /// Source Layer row number and Print flag, aligned with editor layers.
+    /// Synthesized defaults and layers added after import have no source row.
+    pub(crate) visio_layers: Vec<Option<(u32, bool)>>,
     pub(crate) data: Option<std::sync::Arc<CellData>>,
 }
 
@@ -977,6 +980,8 @@ struct Snapshot {
 /// lowering to paintable [`crate::Document`].
 #[derive(Clone, Debug)]
 pub struct DiagramSession {
+    /// Immutable import values, shared by clones and independent of undo and save revisions.
+    pub(crate) visio_base: Option<std::sync::Arc<[DiagramPage]>>,
     pages: Vec<DiagramPage>,
     pub(crate) around: crate::preserve::Around,
     /// The values of the file once they were changed.
@@ -1005,6 +1010,7 @@ impl DiagramSession {
             pages: vec![DiagramPage {
                 hidden_tags: Default::default(),
                 origin: Default::default(),
+                visio_layers: Vec::new(),
                 background: None,
                 paper: Default::default(),
                 name: "Page 1".to_string(),
@@ -1019,6 +1025,7 @@ impl DiagramSession {
                 edges: Vec::new(),
                 data: None,
             }],
+            visio_base: None,
             around: Default::default(),
             vars: None,
             shown: Default::default(),
@@ -1040,6 +1047,7 @@ impl DiagramSession {
     fn of_page(page: DiagramPage) -> Self {
         Self {
             pages: vec![page],
+            visio_base: None,
             around: Default::default(),
             vars: None,
             shown: Default::default(),
@@ -1193,6 +1201,7 @@ impl DiagramSession {
     /// The same document with nothing to undo, for a copy on another thread.
     pub fn without_history(&self) -> Self {
         Self {
+            visio_base: self.visio_base.clone(),
             pages: self.pages.clone(),
             around: self.around.clone(),
             vars: self.vars.clone(),
@@ -1221,6 +1230,7 @@ impl DiagramSession {
             DiagramPage {
                 hidden_tags: Default::default(),
                 origin: Default::default(),
+                visio_layers: Vec::new(),
                 background: None,
                 paper: Default::default(),
                 name: p.name.clone(),
@@ -1233,6 +1243,7 @@ impl DiagramSession {
             }
         });
         Self {
+            visio_base: None,
             pages: pages.collect(),
             around: self.around.clone(),
             vars: self.vars.clone(),
@@ -1421,6 +1432,7 @@ impl DiagramSession {
         self.pages.push(DiagramPage {
             hidden_tags: Default::default(),
             origin: Default::default(),
+            visio_layers: Vec::new(),
             background: None,
             paper: Default::default(),
             name: clean.to_string(),

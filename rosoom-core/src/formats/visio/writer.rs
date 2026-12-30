@@ -7,15 +7,18 @@ use super::{
 };
 use crate::{
     Color,
-    edit::{CellData, DiagramSession, NodeKind, label_rtl},
+    edit::{CellData, DiagramPage, DiagramSession, NodeKind, label_rtl},
     write::escape_xml_attr,
 };
 use anyhow::{Context, Result, ensure};
 use std::{
-    collections::HashMap,
-    fmt::Write as _,
+    collections::{HashMap, HashSet},
+    fmt::Write as FmtWrite,
     io::{Cursor, Write},
 };
+
+mod opc;
+mod patch;
 
 const NS: &str = "http://schemas.microsoft.com/office/visio/2012/main";
 const REL: &str = "http://schemas.microsoft.com/visio/2010/relationships";
@@ -78,11 +81,11 @@ fn endpoint(
     write!(glue, r#"<Connect FromSheet="{id}" FromCell="{key}X" FromPart="{part}" ToSheet="{target}" ToCell="{to}" ToPart="{to_part}"/>"#).unwrap();
 }
 
-fn connector_geometry(out: &mut String, route: &Route) {
+fn connector_geometry(out: &mut String, route: &Route, dpi: f32) {
     out.push_str(r#"<Section N="Geometry" IX="0">"#);
     cell(out, "NoFill", 1);
     let (x, y) = route.points[0];
-    let local = |(px, py): (f32, f32)| ((px - x) / 96., (y - py) / 96.);
+    let local = |(px, py): (f32, f32)| ((px - x) / dpi, (y - py) / dpi);
     let mut spans = route.spans.iter().peekable();
     let mut at = 0;
     let mut ix = 1;
@@ -301,7 +304,7 @@ fn properties(out: &mut String, data: Option<&CellData>) {
         }
     }
 }
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct Notes {
     authors: String,
     body: String,
@@ -334,12 +337,378 @@ impl Notes {
         Ok(())
     }
 }
+type Archive = zip::ZipWriter<Cursor<Vec<u8>>>;
+
+fn source_xml(xml: &str) -> Result<roxmltree::Document<'_>> {
+    super::Left {
+        all: super::NODES,
+        kept: super::KEPT_NODES,
+    }
+    .page(xml)
+    .map_err(|_| anyhow::anyhow!("invalid or oversized Visio XML"))
+}
+
+/// Both fresh and patched pages use the same route, port and cell serializer.
+/// Only the output IDs change. Routing always uses editor IDs.
+struct PageWriter {
+    page: usize,
+    dpi: f32,
+    ids: HashMap<u64, u64>,
+    layer_ids: Vec<Option<u32>>,
+    imported: HashSet<u64>,
+    rels: HashSet<String>,
+    files: HashSet<String>,
+    images: Vec<(String, String)>,
+    media: String,
+    image_bytes: usize,
+}
+impl PageWriter {
+    fn new(page: usize) -> Self {
+        Self {
+            page,
+            dpi: 96.,
+            ids: HashMap::new(),
+            layer_ids: Vec::new(),
+            imported: HashSet::new(),
+            rels: HashSet::new(),
+            files: HashSet::new(),
+            images: vec![],
+            media: START.to_owned(),
+            image_bytes: 0,
+        }
+    }
+
+    fn sheet(&self, id: u64) -> u64 {
+        self.ids.get(&id).copied().unwrap_or(id)
+    }
+
+    fn membership(&self, out: &mut String, page: &DiagramPage, skip: usize, layer: usize) {
+        match self.layer_ids.get(layer) {
+            Some(Some(ix)) => cell(out, "LayerMember", ix),
+            None if layer != skip || !page.layers[skip].name.is_empty() => {
+                cell(out, "LayerMember", layer)
+            }
+            _ => {}
+        }
+    }
+
+    fn contents(
+        &mut self,
+        page: &DiagramPage,
+        layers: std::ops::Range<usize>,
+        notes: &mut Notes,
+        zip: &mut Archive,
+    ) -> Result<String> {
+        let nodes: HashMap<_, _> = page.nodes.iter().map(|n| (n.id, n)).collect();
+        let (skip, end) = (layers.start, layers.end);
+        let p = self.page;
+        let dpi = self.dpi;
+        let mut out = format!(r#"<PageContents xmlns="{NS}" xmlns:r="{OFFICE}"><Shapes>"#);
+
+        let mut glue = String::new();
+        // A target can precede every connector that uses it. Allocate
+        // rows for both ends before emitting any shape on this page.
+        let mut ports = HashMap::new();
+        let mut children: HashMap<_, Vec<_>> = HashMap::new();
+        for n in &page.nodes {
+            if (skip..end).contains(&n.layer) {
+                ports.insert(n.id, Ports::new(n.data.as_deref()));
+                children.entry(n.group_id).or_default().push(n);
+            }
+        }
+
+        let mut attachments = HashMap::new();
+        for edge in page.edges.iter().filter(|e| (skip..end).contains(&e.layer)) {
+            for (end, node) in [(false, edge.from_node), (true, edge.to_node)] {
+                if let Some((target, port)) = node
+                    && let Some(table) = ports.get_mut(&target)
+                {
+                    let row = table.attach(edge, end, port);
+                    attachments.insert((edge.id, end), (target, row));
+                }
+            }
+        }
+        // A connector can move into or out of a group together with its
+        // terminals. Its endpoints are local, but glue remains page-wide.
+        let mut edge_xml: HashMap<Option<u64>, String> = HashMap::new();
+        let mut edge_bytes = 0;
+        for e in page.edges.iter().filter(|e| (skip..end).contains(&e.layer)) {
+            let id = self.sheet(e.id);
+            let mut out = String::new();
+            let parent = e.group_id.filter(|id| ports.contains_key(id));
+            let (left, bottom) =
+                parent
+                    .and_then(|id| nodes.get(&id))
+                    .map_or((0., page.height), |group| {
+                        let b = group.bounds;
+                        (b.x, b.y + b.h)
+                    });
+            let route = crate::edit::edge_points_with(e, |id| nodes.get(&id).copied());
+            ensure!(route.len() >= 2, "short route");
+            let (x, y) = route[0];
+            let (u, v) = route[route.len() - 1];
+            write!(out, r#"<Shape ID="{id}" Type="Shape">"#)?;
+            let (a, b, c, d) = (
+                (x - left) / dpi,
+                (bottom - y) / dpi,
+                (u - left) / dpi,
+                (bottom - v) / dpi,
+            );
+            formula(&mut out, "PinX", a, "BeginX");
+            formula(&mut out, "PinY", b, "BeginY");
+            cell(&mut out, "LocPinX", 0);
+            cell(&mut out, "LocPinY", 0);
+            formula(&mut out, "Width", c - a, "EndX-BeginX");
+            formula(&mut out, "Height", d - b, "EndY-BeginY");
+            self.membership(&mut out, page, skip, e.layer);
+            cell(&mut out, "FillPattern", 0);
+            line(
+                &mut out,
+                e.stroke.color,
+                e.stroke.width,
+                !e.stroke.dash.is_empty(),
+            );
+            for (end, arrow, kind, point) in [
+                (false, e.stroke.start_arrow, e.stroke.start_kind, (a, b)),
+                (true, e.stroke.end_arrow, e.stroke.end_kind, (c, d)),
+            ] {
+                let k = if end { "End" } else { "Begin" };
+                endpoint(
+                    &mut out,
+                    &mut glue,
+                    id,
+                    end,
+                    point,
+                    attachments
+                        .get(&(e.id, end))
+                        .map(|&(target, row)| (self.sheet(target), row)),
+                );
+                cell(
+                    &mut out,
+                    &format!("{k}Arrow"),
+                    if !arrow {
+                        0
+                    } else {
+                        match kind {
+                            crate::Arrow::Open => 1,
+                            crate::Arrow::Diamond => 22,
+                            crate::Arrow::Oval => 10,
+                            crate::Arrow::Classic => 5,
+                            _ => 2,
+                        }
+                    },
+                );
+            }
+            let path = if e.curved {
+                Route::for_edge(&nodes, e, (x, y), (u, v))
+            } else {
+                Route::polyline(e, route)
+            };
+            connector_geometry(&mut out, &path, dpi);
+            let data = e.data.as_deref();
+            notes.add(data, p, Some(id))?;
+            properties(&mut out, data);
+            caption(
+                &mut out,
+                &e.label,
+                e.rtl,
+                e.font_size.unwrap_or(12.),
+                e.label_color.unwrap_or(crate::INK),
+                e.font_style,
+                &e.runs,
+            );
+            out.push_str("</Shape>");
+            edge_bytes += out.len();
+            ensure!(
+                edge_bytes <= crate::MAX_DOCUMENT_BYTES,
+                "Visio page too large"
+            );
+            edge_xml.entry(parent).or_default().push_str(&out);
+        }
+        let mut stack = Vec::new();
+        for n in children.remove(&None).unwrap_or_default().into_iter().rev() {
+            stack.push((Some(n), 0., page.height));
+        }
+        while let Some((node, left, bottom)) = stack.pop() {
+            let Some(n) = node else {
+                out.push_str("</Shapes></Shape>");
+                continue;
+            };
+            let id = self.sheet(n.id);
+            let b = n.bounds;
+            let (w, h) = (b.w / dpi, b.h / dpi);
+            let data = n.data.as_deref();
+            notes.add(data, p, Some(id))?;
+            let mut foreign = String::new();
+            if !self.imported.contains(&n.id)
+                && let Some(pic) = &n.picture
+                && let crate::embedded::Content::Raster { original, mime, .. } = &pic.content
+            {
+                let (ext, compression) = match *mime {
+                    "image/jpeg" => ("jpg", "JPEG"),
+                    "image/gif" => ("gif", "GIF"),
+                    "image/bmp" => ("bmp", "BMP"),
+                    "image/webp" => ("webp", "WEBP"),
+                    _ => ("png", "PNG"),
+                };
+                let mut rid = id as usize;
+                while !self.rels.insert(format!("rId{rid}")) {
+                    rid += 1;
+                }
+                let mut file = format!("image{p}_{id}.{ext}");
+                while !self.files.insert(file.to_ascii_lowercase()) {
+                    file.insert(0, '_');
+                }
+                self.image_bytes = self
+                    .image_bytes
+                    .checked_add(original.len())
+                    .context("Visio media limit")?;
+                ensure!(
+                    self.image_bytes <= crate::MAX_DOCUMENT_BYTES,
+                    "Visio media limit"
+                );
+                part(zip, &format!("visio/media/{file}"), original.as_ref())?;
+                self.images.push((file.clone(), (*mime).to_owned()));
+                rel(
+                    &mut self.media,
+                    rid,
+                    &format!("{OFFICE}/image"),
+                    &format!("../media/{file}"),
+                );
+                foreign = format!(
+                    r#"<ForeignData ForeignType="Bitmap" CompressionType="{compression}"><Rel xmlns:r="{OFFICE}" r:id="rId{rid}"/></ForeignData>"#
+                );
+            }
+            let nested = children.remove(&Some(n.id)).unwrap_or_default();
+            let edges = edge_xml.remove(&Some(n.id));
+            let kind = if !nested.is_empty() || edges.is_some() {
+                "Group"
+            } else if !foreign.is_empty() {
+                "Foreign"
+            } else {
+                "Shape"
+            };
+            write!(out, r#"<Shape ID="{id}" Type="{kind}">"#)?;
+            for (k, v) in [
+                ("PinX", (b.x - left) / dpi + w / 2.),
+                ("PinY", (bottom - b.y) / dpi - h / 2.),
+                ("Width", w),
+                ("Height", h),
+                ("LocPinX", w / 2.),
+                ("LocPinY", h / 2.),
+                ("Angle", -n.rotation_deg.to_radians()),
+            ] {
+                cell(&mut out, k, v);
+            }
+            self.membership(&mut out, page, skip, n.layer);
+            line(
+                &mut out,
+                n.stroke,
+                n.stroke_width,
+                n.source_style.split(';').any(|s| s == "dashed=1"),
+            );
+            cell(&mut out, "FillPattern", u8::from(n.fill.is_some()));
+            if let Some(c) = n.fill {
+                cell(&mut out, "FillForegnd", rgb(c));
+                cell(&mut out, "FillForegndTrans", 1. - f32::from(c[3]) / 255.);
+            }
+            let table = &ports[&n.id];
+            if !table.rows.is_empty() {
+                out.push_str(r#"<Section N="Connection">"#);
+                for (&ix, &(x, y)) in &table.rows {
+                    write!(out, r#"<Row T="Connection" IX="{ix}">"#)?;
+                    formula(&mut out, "X", w * x, &format!("Width*{x}"));
+                    formula(&mut out, "Y", h * (1. - y), &format!("Height*{}", 1. - y));
+                    cell(&mut out, "Type", 0);
+                    out.push_str("</Row>");
+                }
+                out.push_str("</Section>");
+            }
+            if n.kind == NodeKind::Ellipse {
+                out.push_str(r#"<Section N="Geometry" IX="0"><Row IX="1" T="Ellipse">"#);
+                for (k, v) in [
+                    ("X", w / 2.),
+                    ("Y", h / 2.),
+                    ("A", w),
+                    ("B", h / 2.),
+                    ("C", w / 2.),
+                    ("D", h),
+                ] {
+                    cell(&mut out, k, v);
+                }
+                out.push_str("</Row></Section>");
+            } else {
+                let points = match n.kind {
+                    NodeKind::Diamond => [
+                        (w / 2., 0.),
+                        (w, h / 2.),
+                        (w / 2., h),
+                        (0., h / 2.),
+                        (w / 2., 0.),
+                    ],
+                    NodeKind::Parallelogram => {
+                        [(0., 0.), (w * 0.8, 0.), (w, h), (w * 0.2, h), (0., 0.)]
+                    }
+                    _ => [(0., 0.), (w, 0.), (w, h), (0., h), (0., 0.)],
+                };
+                geometry(&mut out, points.into_iter());
+            }
+            properties(&mut out, data);
+            caption(
+                &mut out,
+                &n.label,
+                n.rtl,
+                n.font_size,
+                n.text_color,
+                n.source_style
+                    .split(';')
+                    .find_map(|p| p.strip_prefix("fontStyle=")?.parse().ok())
+                    .unwrap_or(u8::from(n.headline)),
+                &n.runs,
+            );
+            out.push_str(&foreign);
+            if nested.is_empty() && edges.is_none() {
+                out.push_str("</Shape>");
+            } else {
+                out.push_str("<Shapes>");
+                if let Some(edges) = edges {
+                    out.push_str(&edges);
+                }
+                stack.push((None, 0., 0.));
+                for child in nested.into_iter().rev() {
+                    stack.push((Some(child), b.x, b.y + b.h));
+                }
+            }
+            ensure!(
+                out.len() <= crate::MAX_DOCUMENT_BYTES,
+                "Visio page too large"
+            );
+        }
+        if let Some(edges) = edge_xml.remove(&None) {
+            out.push_str(&edges);
+        }
+        ensure!(
+            out.len() <= crate::MAX_DOCUMENT_BYTES,
+            "Visio page too large"
+        );
+        write!(out, "</Shapes><Connects>{glue}</Connects></PageContents>")?;
+
+        Ok(out)
+    }
+}
 impl DiagramSession {
+    /// Pass the original import package for a round trip. A new drawing uses
+    /// None. Never silently flatten a source without a matching import model.
     pub fn write_vsdx(&self, original: Option<&[u8]>) -> Result<Vec<u8>> {
+        if let Some(bytes) = original {
+            let base = self
+                .visio_base
+                .as_deref()
+                .context("missing Visio import model")?;
+            return opc::save(bytes, base, self.pages());
+        }
         let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
-        let main_type = original
-            .and_then(original_visio_main_content_type)
-            .unwrap_or("application/vnd.ms-visio.drawing.main+xml");
+        let main_type = "application/vnd.ms-visio.drawing.main+xml";
         let mut types = format!(
             r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Default Extension="webp" ContentType="image/webp"/><Default Extension="bmp" ContentType="image/bmp"/><Override PartName="/visio/document.xml" ContentType="{main_type}"/><Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>"#,
         );
@@ -363,7 +732,6 @@ impl DiagramSession {
         let mut notes = Notes::default();
         let mut p = 0;
         for (at, page) in self.pages().iter().enumerate() {
-            let nodes: HashMap<_, _> = page.nodes.iter().map(|n| (n.id, n)).collect();
             let data = self.page_data(at);
             let backgrounds: Vec<String> = data
                 .value("visioBackgrounds")
@@ -434,255 +802,9 @@ impl DiagramSession {
                     types,
                     r#"<Override PartName="/visio/pages/page{p}.xml" ContentType="application/vnd.ms-visio.page+xml"/>"#
                 )?;
-                let mut out = format!(r#"<PageContents xmlns="{NS}" xmlns:r="{OFFICE}"><Shapes>"#);
-                let mut media = START.to_owned();
-                let mut glue = String::new();
-                // A target can precede every connector that uses it. Allocate
-                // rows for both ends before emitting any shape on this page.
-                let mut ports = HashMap::new();
-                let mut children: HashMap<_, Vec<_>> = HashMap::new();
-                for n in &page.nodes {
-                    if (skip..end).contains(&n.layer) {
-                        ports.insert(n.id, Ports::new(n.data.as_deref()));
-                        children.entry(n.group_id).or_default().push(n);
-                    }
-                }
-
-                let mut attachments = HashMap::new();
-                for edge in page.edges.iter().filter(|e| (skip..end).contains(&e.layer)) {
-                    for (end, node) in [(false, edge.from_node), (true, edge.to_node)] {
-                        if let Some((target, port)) = node
-                            && let Some(table) = ports.get_mut(&target)
-                        {
-                            let row = table.attach(edge, end, port);
-                            attachments.insert((edge.id, end), (target, row));
-                        }
-                    }
-                }
-                let mut stack = Vec::new();
-                for n in children.remove(&None).unwrap_or_default().into_iter().rev() {
-                    stack.push((Some(n), 0., page.height));
-                }
-                while let Some((node, left, bottom)) = stack.pop() {
-                    let Some(n) = node else {
-                        out.push_str("</Shapes></Shape>");
-                        continue;
-                    };
-                    let id = n.id;
-                    let b = n.bounds;
-                    let (w, h) = (b.w / 96., b.h / 96.);
-                    let data = n.data.as_deref();
-                    notes.add(data, p, Some(id))?;
-                    let mut foreign = String::new();
-                    if let Some(pic) = &n.picture
-                        && let crate::embedded::Content::Raster { original, mime, .. } =
-                            &pic.content
-                    {
-                        let (ext, compression) = match *mime {
-                            "image/jpeg" => ("jpg", "JPEG"),
-                            "image/gif" => ("gif", "GIF"),
-                            "image/bmp" => ("bmp", "BMP"),
-                            "image/webp" => ("webp", "WEBP"),
-                            _ => ("png", "PNG"),
-                        };
-                        let file = format!("image{p}_{id}.{ext}");
-                        part(&mut zip, &format!("visio/media/{file}"), original.as_ref())?;
-                        rel(
-                            &mut media,
-                            id as usize,
-                            &format!("{OFFICE}/image"),
-                            &format!("../media/{file}"),
-                        );
-                        foreign = format!(
-                            r#"<ForeignData ForeignType="Bitmap" CompressionType="{compression}"><Rel r:id="rId{id}"/></ForeignData>"#
-                        );
-                    }
-                    let nested = children.remove(&Some(id)).unwrap_or_default();
-                    let kind = if !nested.is_empty() {
-                        "Group"
-                    } else if !foreign.is_empty() {
-                        "Foreign"
-                    } else {
-                        "Shape"
-                    };
-                    write!(out, r#"<Shape ID="{id}" Type="{kind}">"#)?;
-                    for (k, v) in [
-                        ("PinX", (b.x - left) / 96. + w / 2.),
-                        ("PinY", (bottom - b.y) / 96. - h / 2.),
-                        ("Width", w),
-                        ("Height", h),
-                        ("LocPinX", w / 2.),
-                        ("LocPinY", h / 2.),
-                        ("Angle", -n.rotation_deg.to_radians()),
-                    ] {
-                        cell(&mut out, k, v);
-                    }
-                    if n.layer != skip || !page.layers[skip].name.is_empty() {
-                        cell(&mut out, "LayerMember", n.layer);
-                    }
-                    line(
-                        &mut out,
-                        n.stroke,
-                        n.stroke_width,
-                        n.source_style.split(';').any(|s| s == "dashed=1"),
-                    );
-                    cell(&mut out, "FillPattern", u8::from(n.fill.is_some()));
-                    if let Some(c) = n.fill {
-                        cell(&mut out, "FillForegnd", rgb(c));
-                        cell(&mut out, "FillForegndTrans", 1. - f32::from(c[3]) / 255.);
-                    }
-                    let table = &ports[&id];
-                    if !table.rows.is_empty() {
-                        out.push_str(r#"<Section N="Connection">"#);
-                        for (&ix, &(x, y)) in &table.rows {
-                            write!(out, r#"<Row T="Connection" IX="{ix}">"#)?;
-                            formula(&mut out, "X", w * x, &format!("Width*{x}"));
-                            formula(&mut out, "Y", h * (1. - y), &format!("Height*{}", 1. - y));
-                            cell(&mut out, "Type", 0);
-                            out.push_str("</Row>");
-                        }
-                        out.push_str("</Section>");
-                    }
-                    if n.kind == NodeKind::Ellipse {
-                        out.push_str(r#"<Section N="Geometry" IX="0"><Row IX="1" T="Ellipse">"#);
-                        for (k, v) in [
-                            ("X", w / 2.),
-                            ("Y", h / 2.),
-                            ("A", w),
-                            ("B", h / 2.),
-                            ("C", w / 2.),
-                            ("D", h),
-                        ] {
-                            cell(&mut out, k, v);
-                        }
-                        out.push_str("</Row></Section>");
-                    } else {
-                        let points = match n.kind {
-                            NodeKind::Diamond => [
-                                (w / 2., 0.),
-                                (w, h / 2.),
-                                (w / 2., h),
-                                (0., h / 2.),
-                                (w / 2., 0.),
-                            ],
-                            NodeKind::Parallelogram => {
-                                [(0., 0.), (w * 0.8, 0.), (w, h), (w * 0.2, h), (0., 0.)]
-                            }
-                            _ => [(0., 0.), (w, 0.), (w, h), (0., h), (0., 0.)],
-                        };
-                        geometry(&mut out, points.into_iter());
-                    }
-                    properties(&mut out, data);
-                    caption(
-                        &mut out,
-                        &n.label,
-                        n.rtl,
-                        n.font_size,
-                        n.text_color,
-                        n.source_style
-                            .split(';')
-                            .find_map(|p| p.strip_prefix("fontStyle=")?.parse().ok())
-                            .unwrap_or(u8::from(n.headline)),
-                        &n.runs,
-                    );
-                    out.push_str(&foreign);
-                    if nested.is_empty() {
-                        out.push_str("</Shape>");
-                    } else {
-                        out.push_str("<Shapes>");
-                        stack.push((None, 0., 0.));
-                        for child in nested.into_iter().rev() {
-                            stack.push((Some(child), b.x, b.y + b.h));
-                        }
-                    }
-                    ensure!(
-                        out.len() <= crate::MAX_DOCUMENT_BYTES,
-                        "Visio page too large"
-                    );
-                }
-                for e in page.edges.iter().filter(|e| (skip..end).contains(&e.layer)) {
-                    let id = e.id;
-                    let route = crate::edit::edge_points_with(e, |id| nodes.get(&id).copied());
-                    ensure!(route.len() >= 2, "short route");
-                    let (x, y) = route[0];
-                    let (u, v) = route[route.len() - 1];
-                    write!(out, r#"<Shape ID="{id}" Type="Shape">"#)?;
-                    let (a, b, c, d) = (
-                        x / 96.,
-                        (page.height - y) / 96.,
-                        u / 96.,
-                        (page.height - v) / 96.,
-                    );
-                    formula(&mut out, "PinX", a, "BeginX");
-                    formula(&mut out, "PinY", b, "BeginY");
-                    cell(&mut out, "LocPinX", 0);
-                    cell(&mut out, "LocPinY", 0);
-                    formula(&mut out, "Width", c - a, "EndX-BeginX");
-                    formula(&mut out, "Height", d - b, "EndY-BeginY");
-                    if e.layer != skip || !page.layers[skip].name.is_empty() {
-                        cell(&mut out, "LayerMember", e.layer);
-                    }
-                    cell(&mut out, "FillPattern", 0);
-                    line(
-                        &mut out,
-                        e.stroke.color,
-                        e.stroke.width,
-                        !e.stroke.dash.is_empty(),
-                    );
-                    for (end, arrow, kind, point) in [
-                        (false, e.stroke.start_arrow, e.stroke.start_kind, (a, b)),
-                        (true, e.stroke.end_arrow, e.stroke.end_kind, (c, d)),
-                    ] {
-                        let k = if end { "End" } else { "Begin" };
-                        endpoint(
-                            &mut out,
-                            &mut glue,
-                            id,
-                            end,
-                            point,
-                            attachments.get(&(id, end)).copied(),
-                        );
-                        cell(
-                            &mut out,
-                            &format!("{k}Arrow"),
-                            if !arrow {
-                                0
-                            } else {
-                                match kind {
-                                    crate::Arrow::Open => 1,
-                                    crate::Arrow::Diamond => 22,
-                                    crate::Arrow::Oval => 10,
-                                    crate::Arrow::Classic => 5,
-                                    _ => 2,
-                                }
-                            },
-                        );
-                    }
-                    let path = if e.curved {
-                        Route::for_edge(&nodes, e, (x, y), (u, v))
-                    } else {
-                        Route::polyline(e, route)
-                    };
-                    connector_geometry(&mut out, &path);
-                    ensure!(
-                        out.len() <= crate::MAX_DOCUMENT_BYTES,
-                        "Visio page too large"
-                    );
-                    let data = e.data.as_deref();
-                    notes.add(data, p, Some(id))?;
-                    properties(&mut out, data);
-                    caption(
-                        &mut out,
-                        &e.label,
-                        e.rtl,
-                        e.font_size.unwrap_or(12.),
-                        e.label_color.unwrap_or(crate::INK),
-                        e.font_style,
-                        &e.runs,
-                    );
-                    out.push_str("</Shape>");
-                }
-                write!(out, "</Shapes><Connects>{glue}</Connects></PageContents>")?;
+                let mut output = PageWriter::new(p);
+                let out = output.contents(page, skip..end, &mut notes, &mut zip)?;
+                let media = output.media;
                 part(&mut zip, &format!("visio/pages/page{p}.xml"), out)?;
                 if media != START {
                     part(
@@ -704,58 +826,6 @@ impl DiagramSession {
                     notes.authors, notes.body
                 ),
             )?;
-        }
-        if let Some(bytes) = original {
-            let package = Package::open(bytes)?;
-            let mut room = crate::MAX_DOCUMENT_BYTES;
-            let mut rid = 3;
-            let mut has_bin_default = false;
-            for name in package
-                .names()
-                .filter(|name| passive(name) || crate::policy::is_visio_vba_part(name))
-            {
-                let bytes = package
-                    .read(name, room)
-                    .map_err(|_| anyhow::anyhow!("Visio part limit"))?;
-                room = room.checked_sub(bytes.len()).context("Visio part limit")?;
-                let lower = name.to_ascii_lowercase();
-                if lower == "visio/vbaproject.bin" {
-                    if !has_bin_default {
-                        types.push_str(
-                            r#"<Default Extension="bin" ContentType="application/vnd.ms-office.vbaProject"/>"#,
-                        );
-                        has_bin_default = true;
-                    }
-                    let target = &name["visio/".len()..];
-                    rel(
-                        &mut doc,
-                        rid,
-                        "http://schemas.microsoft.com/office/2006/relationships/vbaProject",
-                        target,
-                    );
-                    rid += 1;
-                } else if lower == "visio/vbaprojectsignature.bin" {
-                    write!(
-                        types,
-                        r#"<Override PartName="/{name}" ContentType="application/vnd.ms-office.vbaProjectSignature"/>"#
-                    )?;
-                } else if lower == "visio/vbadata.xml" {
-                    write!(
-                        types,
-                        r#"<Override PartName="/{name}" ContentType="application/vnd.ms-office.vbaData+xml"/>"#
-                    )?;
-                } else if passive(name)
-                    && let Some(target) = name.strip_prefix("visio/")
-                {
-                    write!(
-                        types,
-                        r#"<Override PartName="/{name}" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"#
-                    )?;
-                    rel(&mut doc, rid, &format!("{OFFICE}/theme"), target);
-                    rid += 1;
-                }
-                part(&mut zip, name, bytes)?;
-            }
         }
         part(&mut zip, "visio/pages/pages.xml", pages + "</Pages>")?;
         part(
@@ -781,137 +851,67 @@ impl DiagramSession {
         Ok(bytes)
     }
 }
-fn passive(name: &str) -> bool {
-    ["visio/theme/", "customXml/"].iter().any(|p| {
-        name.strip_prefix(*p)
-            .and_then(|s| s.strip_suffix(".xml"))
-            .is_some_and(|s| {
-                !s.is_empty()
-                    && s.bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            })
-    })
-}
-
-fn original_visio_main_content_type(bytes: &[u8]) -> Option<&'static str> {
-    let pkg = Package::open(bytes).ok()?;
-    let has_vba = pkg.names().any(crate::policy::is_visio_vba_part);
-    if let Ok(raw) = pkg.read("[Content_Types].xml", 512 * 1024)
-        && let Ok(xml) = std::str::from_utf8(&raw)
-        && let Ok(doc) = roxmltree::Document::parse(xml)
-    {
-        for node in doc
-            .descendants()
-            .filter(|n| n.is_element() && n.tag_name().name() == "Override")
-        {
-            if node.attribute("PartName") == Some("/visio/document.xml")
-                && let Some(ct) = node.attribute("ContentType")
-            {
-                return Some(match ct {
-                    "application/vnd.ms-visio.drawing.macroEnabled.main+xml" => {
-                        "application/vnd.ms-visio.drawing.macroEnabled.main+xml"
-                    }
-                    "application/vnd.ms-visio.stencil.macroEnabled.main+xml" => {
-                        "application/vnd.ms-visio.stencil.macroEnabled.main+xml"
-                    }
-                    "application/vnd.ms-visio.template.macroEnabled.main+xml" => {
-                        "application/vnd.ms-visio.template.macroEnabled.main+xml"
-                    }
-                    "application/vnd.ms-visio.stencil.main+xml" => {
-                        "application/vnd.ms-visio.stencil.main+xml"
-                    }
-                    "application/vnd.ms-visio.template.main+xml" => {
-                        "application/vnd.ms-visio.template.main+xml"
-                    }
-                    _ if has_vba => "application/vnd.ms-visio.drawing.macroEnabled.main+xml",
-                    _ => "application/vnd.ms-visio.drawing.main+xml",
-                });
-            }
-        }
-    }
-    has_vba.then_some("application/vnd.ms-visio.drawing.macroEnabled.main+xml")
-}
-
 impl DiagramSession {
-    /// Count source constructs before replacing their evaluated appearance.
+    /// Warn about edits that can replace formulas and rich formatting.
     pub fn visio_losses(&self, original: Option<&[u8]>, unshown: usize, rtl: bool) -> String {
-        let mut counts = [0usize; 8];
-        counts[0] = unshown;
+        let mut counts = [0usize; 6];
+        let mut imported = HashSet::new();
         if let Some(bytes) = original
-            && let Ok(pkg) = Package::open(bytes)
+            && let Some(base) = &self.visio_base
         {
-            let mut room = crate::MAX_DOCUMENT_BYTES;
-            for name in pkg.names().filter(|s| {
-                s.ends_with(".xml") && !passive(s) && !crate::policy::is_visio_vba_part(s)
-            }) {
-                let Ok(xml) = pkg.read(name, room) else {
-                    counts[1] += 1;
-                    continue;
-                };
-                room = room.saturating_sub(xml.len());
-                let Some(doc) = std::str::from_utf8(&xml)
-                    .ok()
-                    .and_then(|s| roxmltree::Document::parse(s).ok())
-                else {
-                    counts[1] += 1;
-                    continue;
-                };
-                for n in doc.descendants().filter(|n| n.is_element()) {
-                    if let Some(f) = n.attribute("F")
-                        && !f.is_empty()
-                        && f != "Inh"
+            imported.extend(base.iter().flat_map(|page| page.nodes.iter().map(|n| n.id)));
+            // Formula counts describe the source. Only edited cells can
+            // replace them, including cells inherited from a master.
+            if let Ok(pkg) = Package::open(bytes) {
+                let mut room = crate::MAX_DOCUMENT_BYTES;
+                for name in pkg
+                    .names()
+                    .filter(|s| s.starts_with("visio/") && s.ends_with(".xml"))
+                {
+                    let Ok(xml) = pkg.read(name, room) else {
+                        continue;
+                    };
+                    room = room.saturating_sub(xml.len());
+                    if let Some(doc) = std::str::from_utf8(&xml)
+                        .ok()
+                        .and_then(|s| source_xml(s).ok())
                     {
-                        counts[2] += 1;
-                    }
-                    if n.attribute("V") == Some("Themed")
-                        || n.attribute("N")
-                            .is_some_and(|s| s.starts_with("Shdw") || s.starts_with("Glow"))
-                    {
-                        counts[3] += 1;
-                    }
-                    if n.has_tag_name("Shape") && n.has_attribute("Master") {
-                        counts[4] += 1;
-                    }
-                    if n.has_tag_name("Section")
-                        && !matches!(
-                            n.attribute("N"),
-                            Some(
-                                "Layer"
-                                    | "Connection"
-                                    | "Geometry"
-                                    | "Character"
-                                    | "Paragraph"
-                                    | "Hyperlink"
-                                    | "Property"
-                            )
-                        )
-                    {
-                        counts[1] += 1;
+                        counts[2] += doc
+                            .descendants()
+                            .filter(|n| {
+                                n.has_tag_name("Cell")
+                                    && n.attribute("F")
+                                        .is_some_and(|f| !f.is_empty() && f != "Inh")
+                            })
+                            .count();
                     }
                 }
             }
+        } else {
+            counts[0] = unshown;
         }
         for page in self.pages() {
             for n in &page.nodes {
-                if n.art.is_some()
-                    || n.cloud_style.is_some()
-                    || n.frame.is_some()
-                    || n.source_style.has_effects()
-                    || matches!(n.kind, NodeKind::Cylinder | NodeKind::RoundedRect)
-                    || n.data
-                        .as_deref()
-                        .is_some_and(|d| d.value("visioFallback").is_some())
+                if !imported.contains(&n.id)
+                    && (n.art.is_some()
+                        || n.cloud_style.is_some()
+                        || n.frame.is_some()
+                        || n.source_style.has_effects()
+                        || matches!(n.kind, NodeKind::Cylinder | NodeKind::RoundedRect)
+                        || n.data
+                            .as_deref()
+                            .is_some_and(|d| d.value("visioFallback").is_some()))
                 {
-                    counts[5] += 1;
+                    counts[3] += 1;
                 }
                 if n.html_label.is_some() || n.lost_formatting {
-                    counts[6] += 1;
+                    counts[4] += 1;
                 }
             }
             for e in &page.edges {
-                counts[7] += e.labels.len();
+                counts[5] += e.labels.len();
                 if e.html_label.is_some() || e.lost_formatting {
-                    counts[6] += 1;
+                    counts[4] += 1;
                 }
             }
             counts[1] += page.data.as_deref().map_or(0, |d| {
@@ -925,9 +925,7 @@ impl DiagramSession {
             [
                 "أجزاء غير معروضة",
                 "بيانات وأقسام لن تُحفظ",
-                "صيغ ستصبح قيماً ثابتة",
-                "تأثيرات وسمات ستُبسّط",
-                "ارتباطات بالقوالب ستُفصل",
+                "صيغ في الأصل (قد يحلّ تعديل الخلية محل صيغتها)",
                 "أشكال ستُبسّط أو تتحول إلى صور",
                 "تسميات سيفقد نصها بعض التنسيق",
                 "تسميات إضافية ستُحذف",
@@ -936,9 +934,7 @@ impl DiagramSession {
             [
                 "Unshown parts omitted",
                 "Metadata or sections omitted",
-                "Formulas saved as values",
-                "Theme or effect cells simplified",
-                "Master references detached",
+                "Formulas in the source (editing a cell can replace its formula)",
                 "Shapes simplified or saved as pictures",
                 "Labels losing rich formatting",
                 "Extra edge labels omitted",

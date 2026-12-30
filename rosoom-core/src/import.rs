@@ -1263,6 +1263,7 @@ pub(crate) fn build_session(mut builders: Vec<PageBuilder>) -> Result<DiagramSes
         let mut page = DiagramPage {
             hidden_tags: Default::default(),
             origin: Default::default(),
+            visio_layers: Vec::new(),
             background: b.background,
             paper: Paper::default(),
             name: b.name,

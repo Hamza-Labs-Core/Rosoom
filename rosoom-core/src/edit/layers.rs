@@ -75,6 +75,11 @@ impl DiagramSession {
         }
         self.checkpoint();
         let p = &mut self.pages[page];
+        if !p.visio_layers.is_empty() {
+            p.visio_layers.resize(p.layers.len(), None);
+            let source = p.visio_layers.remove(from);
+            p.visio_layers.insert(to, source);
+        }
         let l = p.layers.remove(from);
         p.layers.insert(to, l);
         p.remap_layers(|i| {
@@ -122,6 +127,9 @@ impl DiagramSession {
             p.edges.retain(|e| e.layer != index);
             Self::remove_page_nodes(p, &ids);
             p.refit();
+        }
+        if index < p.visio_layers.len() {
+            p.visio_layers.remove(index);
         }
         p.layers.remove(index);
         p.remap_layers(|i| {

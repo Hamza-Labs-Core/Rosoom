@@ -688,6 +688,7 @@ fn draw(d: &mut Document, file: &File, left: &mut Left, comments: Option<&Xml>) 
             layers.push(next);
         }
         let mut out = Page::new(&page.name, page.width as f32, page.height as f32);
+        state.records.page_id = page.id.parse().ok();
         state.records.background = page.background;
         state.records.scale = page.scale;
         for layer in layers.into_iter().rev() {
@@ -930,6 +931,14 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         }
         self.state.owners.resize(self.state.items.len(), owner);
         // Also when the group itself cannot be shown.
+        // A child expanded from a master has an ID in that master, not
+        // in this page. It must never claim an unrelated local Shape.
+        if taken {
+            self.state.records.shapes[owner]
+                .data
+                .entries
+                .push(("visioInherited".into(), "1".into()));
+        }
         self.state.records.shapes[owner].parent = holder.parent;
         self.state.records.shapes[owner].group = sheet.kind == Some("Group");
         let inside = Holder {

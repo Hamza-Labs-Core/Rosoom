@@ -5,6 +5,8 @@ use super::*;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VisioPage {
+    /// Foreground page ID, independent of the order of the manifest.
+    pub(crate) page_id: Option<u32>,
     pub(crate) glue: HashMap<(usize, u32, bool), (u32, Option<u32>)>,
     pub background: bool,
     pub backgrounds: Vec<String>,
