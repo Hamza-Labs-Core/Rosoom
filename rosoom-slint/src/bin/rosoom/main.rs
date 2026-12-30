@@ -2,6 +2,7 @@
 // A GUI program on Windows: starting it from the Start menu opens no console
 // window. `console` keeps the errors from being lost.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+mod hub;
 use anyhow::{Context, Result};
 use maktab_kit::{
     console, settings,
@@ -80,6 +81,20 @@ fn schedule_snapshot(
 }
 
 fn main() -> ExitCode {
+    let args = std::env::args_os();
+    if args.len() == 2
+        && let Some(mode) = rosoom_core::hub::Mode::from_args(&args.collect::<Vec<_>>())
+    {
+        if !rosoom_core::hub::parent::authenticated() {
+            tracing::info!(name:"ipc.result", accepted=false, "ipc.result");
+            return ExitCode::FAILURE;
+        }
+        let kept = maktab_kit::recovery::folder("Rosoom");
+        let Some(state) = kept.as_deref().and_then(Path::parent) else {
+            return ExitCode::FAILURE;
+        };
+        return hub::run(mode, state, &mut hub::SignedOut);
+    }
     console::attach();
     match run() {
         Ok(()) => ExitCode::SUCCESS,

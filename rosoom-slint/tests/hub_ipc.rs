@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A separate process per exchange, just like the Hub. The installed app
 //! must never accept this harness as an authenticated parent.
+#[path = "../src/bin/rosoom/hub.rs"]
+mod hub;
 use std::{
     io::Write,
     path::Path,
@@ -24,6 +26,7 @@ fn exchange(exe: &Path, dir: &Path, mode: &str, data: &[u8]) -> Output {
     let mut child = Command::new(exe)
         .arg(mode)
         .current_dir(dir)
+        .env("PIPE_TEST_LOG", dir.join("canary-logs"))
         .env("HOME", dir)
         .env("LOCALAPPDATA", dir)
         .env("XDG_STATE_HOME", dir)
@@ -62,7 +65,45 @@ fn denied(output: Output) {
     assert!(output.stderr.is_empty());
 }
 
+fn check_ledger(dir: &Path, receiver: &Path, request: &str, now: u64) {
+    let ledger = dir.join("hub/replay.v1");
+    let call = || exchange(receiver, dir, "--hub-request", &frame(request.as_bytes()));
+    std::fs::write(&ledger, b"truncated").unwrap();
+    denied(call());
+    let mut full = Vec::new();
+    for index in 1..=4096 {
+        full.extend_from_slice(format!("44444444-4444-4444-4444-{index:012x}").as_bytes());
+        full.extend_from_slice(&(now + 60).to_be_bytes());
+    }
+    std::fs::write(&ledger, &full).unwrap();
+    denied(call());
+    assert_eq!(std::fs::read(&ledger).unwrap(), full);
+    full[36..44].copy_from_slice(&now.to_be_bytes());
+    std::fs::write(&ledger, &full).unwrap();
+    assert!(call().status.success());
+    assert_eq!(std::fs::metadata(&ledger).unwrap().len(), 4096 * 44);
+    denied(call());
+}
+
 fn main() {
+    // Only this test executable can substitute an authenticated parent.
+    if let Some(mode) = rosoom_core::hub::Mode::from_args(&std::env::args_os().collect::<Vec<_>>())
+    {
+        let dir = std::env::current_dir().unwrap();
+        if let Some(log) = std::env::var_os("PIPE_TEST_LOG") {
+            rosoom_slint::log_file::start(Path::new(&log));
+        }
+        std::process::exit(
+            if hub::run(mode, &dir, &mut hub::SignedOut) == std::process::ExitCode::SUCCESS {
+                0
+            } else {
+                1
+            },
+        );
+    }
+    for arg in ["--help", "new", "export", "file.drawio", "--hub-select=1"] {
+        assert!(rosoom_core::hub::Mode::from_args(&["rosoom".into(), arg.into()]).is_none());
+    }
     let state = tempfile::tempdir().unwrap();
     let dir = state.path();
     let now = SystemTime::now()
@@ -92,9 +133,10 @@ fn main() {
     }
     assert_eq!(dir.read_dir().unwrap().count(), 0);
 
-    let receiver = Path::new(APP);
+    let exe = std::env::current_exe().unwrap();
+    let receiver = exe.as_path();
     denied(exchange(receiver, dir, select, &[]));
-    assert_eq!(dir.read_dir().unwrap().count(), 0);
+    assert!(!dir.join("hub").exists());
     let expires = (now + 45).to_string();
     for invalid in [
         request.replace("rosoom", "nosos"),
@@ -144,4 +186,27 @@ fn main() {
         open,
         &frame(recent.replacen(BOOK, ID, 1).as_bytes()),
     ));
+
+    for (suffix, kind) in [
+        ("4", r#""kind":"Wake","change_seq":8"#.to_owned()),
+        (
+            "5",
+            format!(r#""kind":"OpenRef","reference":"maktab://open/eu/{ID}/{BOOK}""#),
+        ),
+    ] {
+        let message = request
+            .replace(ID, &ID.replacen('1', suffix, 1))
+            .replace(r#""kind":"Status""#, &kind);
+        let bytes = frame(message.as_bytes());
+        assert!(exchange(receiver, dir, send, &bytes).status.success());
+        denied(exchange(receiver, dir, send, &bytes));
+    }
+    check_ledger(dir, receiver, &request, now);
+    let logs = std::fs::read_to_string(dir.join("canary-logs/rosoom.log")).unwrap();
+    for event in ["hub.select", "hub.request", "hub.recent", "ipc.result"] {
+        assert!(logs.contains(event));
+    }
+    for secret in ["canary", ID, BOOK, SCOPE, &*dir.to_string_lossy()] {
+        assert!(!logs.contains(secret));
+    }
 }

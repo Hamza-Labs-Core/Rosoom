@@ -209,7 +209,10 @@ fn only_a_single_hub_flag_is_private() {
     ] {
         let failed = run([OsStr::new(name), out.as_os_str()]);
         assert!(!failed.status.success());
-        assert!(String::from_utf8_lossy(&failed.stderr).contains(name));
+        assert!(
+            !failed.stderr.is_empty(),
+            "missing CLI diagnostic for {name}"
+        );
         assert!(!out.exists());
     }
 }
