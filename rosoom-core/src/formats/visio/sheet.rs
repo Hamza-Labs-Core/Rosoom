@@ -1189,6 +1189,11 @@ fn merge<'a>(
         let Some(name) = field(section, "N") else {
             continue;
         };
+        let name = if name == "Connections" {
+            "Connection"
+        } else {
+            name
+        };
         if !matches!(
             name,
             "Geometry" | "Connection" | "Character" | "Paragraph" | "FillGradient" | "Field"

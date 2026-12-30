@@ -977,6 +977,8 @@ struct Snapshot {
 /// lowering to paintable [`crate::Document`].
 #[derive(Clone, Debug)]
 pub struct DiagramSession {
+    /// Immutable import values, shared by clones and independent of undo and save revisions.
+    pub(crate) visio_base: Option<std::sync::Arc<[DiagramPage]>>,
     pages: Vec<DiagramPage>,
     pub(crate) around: crate::preserve::Around,
     /// The values of the file once they were changed.
@@ -1019,6 +1021,7 @@ impl DiagramSession {
                 edges: Vec::new(),
                 data: None,
             }],
+            visio_base: None,
             around: Default::default(),
             vars: None,
             shown: Default::default(),
@@ -1040,6 +1043,7 @@ impl DiagramSession {
     fn of_page(page: DiagramPage) -> Self {
         Self {
             pages: vec![page],
+            visio_base: None,
             around: Default::default(),
             vars: None,
             shown: Default::default(),

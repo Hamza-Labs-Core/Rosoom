@@ -2824,6 +2824,7 @@ fn show_file(
         replace_document(ui, editor, session, None, None)?;
         apply_policy(ui, true);
         editor.import_unshown = build_unshown_by_page(doc.pages.len(), &doc.unshown);
+        editor.saving.visio = Some(bytes);
         editor.saving.visio_missing = doc.unshown.len();
         let [en, ar] = editor.page_unshown(editor.page);
         ui.set_unshown(en.into());
@@ -3003,9 +3004,10 @@ fn show_file(
             apply_policy(ui, false);
             own_file(ui, editor, file, bytes);
             editor.saving.visio_missing = unshown.len();
-            tracing::debug!(
+            tracing::info!(
                 pages = pages.len(),
                 unshown = unshown.len(),
+                overlay = editor.saving.visio.is_some(),
                 "opened editable Visio drawing"
             );
             return Ok(OpenedKind::Document);

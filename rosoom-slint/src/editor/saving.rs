@@ -11,8 +11,9 @@ pub(super) struct Saving {
     pub(super) visio_missing: usize,
     /// The file is of another diagram program. Save as begins with its name.
     pub(super) imported: bool,
-    /// The file is a Visio package, the base of the next save.
-    visio: bool,
+    /// Always pair the import snapshot with the same package. Document
+    /// separately tracks the latest saved bytes for conflict detection.
+    pub(super) visio: Option<Vec<u8>>,
     /// The file is from this version of the diagram, or the user agreed to
     /// what its format leaves out. Until then the first save asks.
     accepted: bool,
@@ -27,12 +28,13 @@ pub(super) struct Saving {
 impl Saving {
     pub fn opened(file: &Path, bytes: Vec<u8>, rtl: bool) -> Self {
         let accepted = open_document(file) && DiagramSession::is_own_odg(&bytes);
+        let visio = (is_visio(file) && bytes.starts_with(b"PK")).then(|| bytes.clone());
         let document = Document::from_input(file, bytes);
         let recovered = document.take_recovery(rtl);
         Self {
             visio_missing: 0,
             imported: false,
-            visio: is_visio(file),
+            visio,
             accepted,
             offer: recovered.as_ref().map(|found| found.message(rtl)),
             recovered,
@@ -46,7 +48,6 @@ impl Saving {
     pub fn restored(file: &Path, stamp: Option<&str>) -> Self {
         Self {
             document: Document::restored(file, stamp),
-            visio: is_visio(file),
             ..Self::default()
         }
     }
@@ -54,18 +55,10 @@ impl Saving {
     pub fn saved(&mut self, file: PathBuf, bytes: Vec<u8>, session: &DiagramSession) {
         self.visio_missing = 0;
         self.imported = false;
-        self.visio = is_visio(&file);
         // The dialog said what the chosen format keeps.
         self.accepted = true;
         self.document.saved(file, bytes);
         self.settle(session);
-    }
-
-    /// The writer keeps what it does not know, so the file stays the base of
-    /// the next save.
-    pub(super) fn visio_source(&self) -> Option<&[u8]> {
-        let input = self.document.input().filter(|_| self.visio)?;
-        input.starts_with(b"PK").then_some(input)
     }
 
     fn settle(&mut self, session: &DiagramSession) {
@@ -210,12 +203,28 @@ impl Editor {
 
     pub(super) fn pack_visio(&self) -> Result<Vec<u8>> {
         self.trace_visio_connectors("vsdx");
-        let result = self.session.write_vsdx(self.saving.visio_source());
+        let source = self.saving.visio.as_deref();
+        let pages = self.session.pages();
+        let shapes: usize = pages.iter().map(|p| p.nodes.len() + p.edges.len()).sum();
+        let result = self.session.write_vsdx(source);
         match &result {
             Ok(bytes) => {
-                tracing::info!(format = "vsdx", bytes = bytes.len(), "wrote Visio package")
+                tracing::info!(
+                    format = "vsdx",
+                    overlay = source.is_some(),
+                    pages = pages.len(),
+                    shapes,
+                    bytes = bytes.len(),
+                    "wrote Visio package"
+                )
             }
-            Err(_) => tracing::warn!(format = "vsdx", "could not write Visio package"),
+            Err(_) => tracing::warn!(
+                format = "vsdx",
+                overlay = source.is_some(),
+                pages = pages.len(),
+                shapes,
+                "could not write Visio package"
+            ),
         }
         result
     }
@@ -223,7 +232,7 @@ impl Editor {
     pub(super) fn visio_report(&self, rtl: bool) -> String {
         let report =
             self.session
-                .visio_losses(self.saving.visio_source(), self.saving.visio_missing, rtl);
+                .visio_losses(self.saving.visio.as_deref(), self.saving.visio_missing, rtl);
         tracing::debug!(
             categories = report.lines().count(),
             "checked Visio save losses"

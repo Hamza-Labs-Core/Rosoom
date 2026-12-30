@@ -56,6 +56,9 @@ impl DiagramSession {
                 page.width, page.height
             )?;
             attr(&mut out, "visioScale", &info.scale.to_string());
+            if let Some(id) = info.page_id {
+                attr(&mut out, "visioPage", &id.to_string());
+            }
             if live {
                 let first = info
                     .layers
@@ -346,6 +349,7 @@ impl DiagramSession {
         }
         out.push_str("</mxfile>");
         let mut session = Self::from_drawio(out.as_bytes())?;
+        session.visio_base = Some(session.pages().into());
         if !live {
             session.mark_unsaved();
         }
