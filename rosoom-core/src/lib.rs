@@ -11,6 +11,8 @@ pub use embedded::ScreenPhoto;
 mod figures;
 mod formats;
 pub mod hatch;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod hub;
 pub mod import;
 pub mod label;
 pub mod layout;

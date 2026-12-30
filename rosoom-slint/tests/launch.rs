@@ -192,3 +192,27 @@ fn a_file_is_converted_from_the_terminal() {
     assert!(log.contains("converted a diagram to=mermaid"), "{log}");
     assert!(!log.contains("canary"), "{log}");
 }
+
+#[test]
+fn only_a_single_hub_flag_is_private() {
+    // The existing CLI treats these as file names. A second argument
+    // still selects conversion, including when the input looks like a flag.
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.odg");
+    for name in [
+        "--help",
+        "new",
+        "export",
+        "--hub-request",
+        "--hub-recent",
+        "--hub-select",
+    ] {
+        let failed = run([OsStr::new(name), out.as_os_str()]);
+        assert!(!failed.status.success());
+        assert!(
+            !failed.stderr.is_empty(),
+            "missing CLI diagnostic for {name}"
+        );
+        assert!(!out.exists());
+    }
+}
