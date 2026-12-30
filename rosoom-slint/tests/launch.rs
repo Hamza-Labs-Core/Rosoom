@@ -216,3 +216,25 @@ fn only_a_single_hub_flag_is_private() {
         assert!(!out.exists());
     }
 }
+
+#[test]
+fn ci_reuses_workspace_builds_and_only_saves_main_caches() {
+    let manifest = include_str!("../../Cargo.toml");
+    let (_, overrides) = manifest.split_once("[profile.dev.package.\"*\"]").unwrap();
+    assert_eq!(
+        overrides.lines().find(|line| !line.trim().is_empty()),
+        Some("opt-level = 2")
+    );
+
+    let ci = include_str!("../../.github/workflows/ci.yml");
+    let caches = ci.matches("uses: Swatinem/rust-cache@").count();
+    assert!(caches > 0);
+    assert_eq!(
+        ci.matches("save-if: ${{ github.ref == 'refs/heads/main' }}")
+            .count(),
+        caches
+    );
+    assert!(!ci.contains("SLINT_EMIT_DEBUG_INFO"));
+    assert!(!ci.contains("-p rosoom-slint --test"));
+    assert!(!ci.contains("-p rosoom-render --test"));
+}
