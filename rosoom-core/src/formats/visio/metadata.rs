@@ -5,7 +5,7 @@ use super::*;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VisioPage {
-    pub(crate) glue: HashMap<(usize, u32, bool), u32>,
+    pub(crate) glue: HashMap<(usize, u32, bool), (u32, Option<u32>)>,
     pub background: bool,
     pub backgrounds: Vec<String>,
     pub scale: f64,
@@ -35,6 +35,8 @@ pub struct VisioShape {
     pub(crate) ink: Vec<usize>,
     pub(crate) hidden: Vec<Item>,
     pub(crate) source: usize,
+    pub(crate) connections: BTreeMap<u32, (f32, f32)>,
+    pub(crate) route: Option<connectors::Route>,
 }
 
 fn value<'a>(n: Node<'a, '_>, key: &str) -> Option<&'a str> {
@@ -117,9 +119,14 @@ impl State {
         sheet: &Sheet,
         members: &str,
         parent: Option<usize>,
-        map: Map,
-        (w, h): P,
-    ) -> usize {
+        place: &Place,
+    ) {
+        let Place {
+            map,
+            size: (w, h),
+            names,
+            ..
+        } = *place;
         let mut assigned = members
             .split(';')
             .filter_map(|s| self.layer_map.get(&s.trim().parse::<u32>().ok()?).copied());
@@ -260,19 +267,30 @@ impl State {
         if link_lost {
             self.name(Part::VisioLink, sheet.name);
         }
-        let owner = self.records.shapes.len();
+        let bounds = Box2::new(x, y, (right - x).max(1.), (bottom - y).max(1.));
+        let connections = sheet
+            .connections()
+            .filter_map(|(&ix, row)| {
+                let read = |key: &str| row.cells.get(key)?.length(names);
+                let p = map.at((read("X")?, read("Y")?));
+                // The editable copy uses the transformed box, including flips and groups.
+                let (u, v) = single(p);
+                in_reach(p).then_some((ix, ((u - x) / bounds.w, (v - y) / bounds.h)))
+            })
+            .collect();
         self.records.shapes.push(VisioShape {
             group: false,
             parent: None,
             id: field(node, "ID").and_then(|s| s.parse().ok()),
             layer,
-            bounds: Box2::new(x, y, (right - x).max(1.), (bottom - y).max(1.)),
+            bounds,
+            connections,
+            route: None,
             data,
             ink: vec![],
             hidden: vec![],
             source: self.default_layer,
         });
-        owner
     }
 
     pub(super) fn finish_page(&mut self, page: &mut Page) {

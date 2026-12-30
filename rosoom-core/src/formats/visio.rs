@@ -17,6 +17,8 @@ use std::{
 
 #[cfg(test)]
 mod budget;
+mod connectors;
+pub(crate) use connectors::spline_points;
 mod copy;
 mod metadata;
 pub(crate) mod stencil;
@@ -175,6 +177,7 @@ struct Holder<'a> {
 
 /// Where a shape is.
 struct Place<'p, 'a> {
+    owner: usize,
     names: &'p Names<'p>,
     holder: &'p Holder<'a>,
     map: Map,
@@ -806,10 +809,21 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
                 link.attribute("FromCell"),
             ) && matches!(end, "BeginX" | "EndX")
             {
+                // Connections.X1 names row zero. PinX refers to the whole shape.
+                let row = match link.attribute("ToCell") {
+                    Some("PinX" | "PinY") => None,
+                    cell => cell
+                        .and_then(|s| {
+                            s.strip_prefix("Connections.X")
+                                .or_else(|| s.strip_prefix("Connections.Y"))
+                        })
+                        .and_then(|s| s.parse::<u32>().ok()?.checked_sub(1))
+                        .or_else(|| number("ToPart")?.checked_sub(100)),
+                };
                 self.state
                     .records
                     .glue
-                    .insert((self.state.default_layer, edge, end == "EndX"), node);
+                    .insert((self.state.default_layer, edge, end == "EndX"), (node, row));
             }
         }
         for shape in sheet::shapes(root) {
@@ -894,6 +908,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             return;
         }
         let place = Place {
+            owner: self.state.records.shapes.len(),
             names: &names,
             holder,
             map,
@@ -905,9 +920,9 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             1.
         };
         let start = self.state.items.len();
-        let owner = self
-            .state
-            .record(node, &sheet, layers, holder.layer, map, (w, h));
+        let owner = place.owner;
+        self.state
+            .record(node, &sheet, layers, holder.layer, &place);
         let shadow = self.book.shadow(&sheet, depth == 0, &self.cast);
         let shadow = shadow.filter(|_| !holder.shaded);
         if mode == 1. {
@@ -1051,6 +1066,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
     /// Draw the shape itself. False when it lies out of reach.
     fn own(&mut self, sheet: &Sheet<'a, 'b>, place: &Place) -> bool {
         let Place {
+            owner,
             names,
             holder,
             map,
@@ -1064,8 +1080,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         let rounding = self.book.rounding(sheet);
         let mut outlines = vec![];
         for section in sheet.geometry() {
-            let mut outline = Outline::read(section, size, names, &mut self.state.points);
-            outline.round(rounding);
+            let outline = Outline::read(section, size, names, &mut self.state.points);
             for row in &outline.unknown {
                 self.state.name(Part::Outline((*row).into()), sheet.name);
             }
@@ -1087,6 +1102,17 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         let drawn = if lost && !line && !group && picture.is_none() {
             self.by_name(sheet.universal_name(), map, size, Some((fill, stroke)))
         } else if sheet.has_geometry() && !lost {
+            if line
+                && let [outline] = outlines.as_slice()
+                && let [run] = outline.runs.as_slice()
+                && !run.closed
+            {
+                self.state.records.shapes[owner].route = run.route(map, rounding > 0.);
+            }
+            // Round the viewer's ink only after taking the editable controls.
+            for outline in &mut outlines {
+                outline.round(rounding);
+            }
             self.outlines(&outlines, map, fill, stroke, line, picture.is_some())
         } else if line {
             self.straight(sheet, names, holder.map, stroke)

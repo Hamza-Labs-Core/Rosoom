@@ -2409,9 +2409,7 @@ impl Editor {
             "html" if export => {
                 rosoom_render::interactive_html(&self.session, ui.get_rtl())?.into_bytes()
             }
-            ext if rosoom_core::policy::is_visio_extension(ext) => {
-                self.session.write_vsdx(self.saving.visio_source())?
-            }
+            ext if rosoom_core::policy::is_visio_extension(ext) => self.pack_visio()?,
             "svg" | "png" | "gif" | "jpg" | "jpeg" | "webp" if export => {
                 self.export_pictures(ui, path, &extension)?;
                 ui.set_dialog_open(false);
@@ -2990,6 +2988,13 @@ fn show_file(
         && replace_document(ui, editor, session, None, Some(file)).is_ok()
     {
         let replaceable_visio = matches!(ext.as_str(), "vsdx" | "vsdm");
+        editor.trace_visio_connectors(if ext == "vsd" {
+            "vsd"
+        } else if ext == "vsdm" {
+            "vsdm"
+        } else {
+            "vsdx"
+        });
         editor.import_unshown = build_unshown_by_page(pages.len(), &unshown);
         let [en, ar] = editor.page_unshown(editor.page);
         ui.set_unshown(en.clone().into());

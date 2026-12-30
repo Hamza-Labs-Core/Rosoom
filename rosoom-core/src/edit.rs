@@ -4484,7 +4484,9 @@ fn resolve_as_seen(
         let mut points = if let Some(line) = elbow {
             line
         } else if edge.curved {
-            if edge.waypoints.is_empty() {
+            if let Some(points) = crate::formats::visio::spline_points(edge, start_pt, end_pt) {
+                points
+            } else if edge.waypoints.is_empty() {
                 let ways = [start_node, end_node]
                     .map(|end| end.map_or(Way::default(), |(n, p, _)| way(p, n.rotation_deg)));
                 let [c1, c2] = curve_controls(start_pt, end_pt, ways);
@@ -4774,7 +4776,8 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
     if edge.curved
         && let (Some(a), Some(b)) = (start, end)
     {
-        return curve(a, b, &bends, ways);
+        return crate::formats::visio::spline_points(edge, a, b)
+            .unwrap_or_else(|| curve(a, b, &bends, ways));
     }
     if edge.orthogonal && bends.is_empty() {
         if let (Some(s), Some(e)) = (start, end) {

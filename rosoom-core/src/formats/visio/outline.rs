@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The outline of a shape: the rows of one geometry section, in inches from
 //! the bottom left corner of the shape.
+use super::connectors::{Route, Span};
 use super::sheet::{Names, Row, Section, number};
 use crate::PathBuilder;
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -8,7 +9,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 pub(super) type P = (f64, f64);
 
 /// Points of one curve row, and of all lines that are drawn for it.
-const KNOTS: usize = 4096;
+pub(super) const KNOTS: usize = 4096;
 const STEPS: usize = 24;
 /// Lines for one part of a spline. It is drawn with these, so there are enough
 /// of them to look round on a large screen.
@@ -31,7 +32,16 @@ enum Step {
 pub(super) struct Run {
     start: P,
     steps: Vec<Step>,
+    // The range of tessellated steps corresponding to an original NURBSTo.
+    curves: Vec<Curve>,
     pub closed: bool,
+}
+
+#[derive(Debug)]
+struct Curve {
+    steps: std::ops::Range<usize>,
+    controls: Vec<P>,
+    span: Span,
 }
 
 #[derive(Debug, Default)]
@@ -120,6 +130,47 @@ impl Run {
         }
         self.steps = out;
     }
+    /// Recover the control polygon for editing while keeping the viewer's
+    /// sampling independent of the editable copy.
+    pub fn route(&self, map: super::Map, rounded: bool) -> Option<Route> {
+        if !rounded
+            && self.curves.is_empty()
+            && !self.steps.iter().any(|s| matches!(s, Step::Cubic(..)))
+        {
+            return None;
+        }
+        let mut points = vec![self.start];
+        let mut spans = vec![];
+        let mut curves = self.curves.iter().peekable();
+        let mut i = 0;
+        while i < self.steps.len() {
+            let start = points.len() - 1;
+            if let Some(c) = curves.next_if(|c| c.steps.start == i) {
+                let mut span = c.span.clone();
+                span.0 = start;
+                spans.push(span);
+                points.extend_from_slice(&c.controls);
+                i = c.steps.end;
+                continue;
+            }
+            match self.steps[i] {
+                Step::Line(p) | Step::Chord(p) => points.push(p),
+                Step::Cubic(a, b, p) => {
+                    spans.push((start, 3, vec![0., 0., 0., 0., 1.], vec![1.; 4]));
+                    points.extend([a, b, p]);
+                }
+            }
+            i += 1;
+        }
+        if !points.iter().all(|&p| super::in_reach(map.at(p))) {
+            return None;
+        }
+        Some(Route {
+            points: points.into_iter().map(|p| super::to_page(map, p)).collect(),
+            spans,
+        })
+    }
+
     /// Its corners, and points along its curves.
     pub fn flat(&self) -> impl Iterator<Item = P> + '_ {
         let mut from = self.start;
@@ -289,7 +340,21 @@ impl<'a> Outline<'a> {
                 }
                 points.push((to.0, to.1, get("B")?));
                 knots.extend([get("A")?, head[0]]);
-                self.curve(&points, knots, head[1])?;
+                let start = self.runs.last()?.steps.len();
+                self.curve(&points, knots.clone(), head[1])?;
+                let run = self.runs.last_mut()?;
+                if run.steps.len() > start && !self.cut {
+                    run.curves.push(Curve {
+                        steps: start..run.steps.len(),
+                        controls: points.iter().skip(1).map(|p| (p.0, p.1)).collect(),
+                        span: (
+                            0,
+                            head[1] as usize,
+                            knots,
+                            points.iter().map(|p| p.2).collect(),
+                        ),
+                    });
+                }
             }
             "SplineStart" => {
                 let (from, next) = (self.end()?, point("X", "Y")?);
@@ -334,6 +399,34 @@ impl<'a> Outline<'a> {
         }
         !self.cut
     }
+    pub(super) fn sample(points: &[P], spans: &[Span]) -> Option<Vec<(f32, f32)>> {
+        let mut out = Outline {
+            left: 100_000,
+            ..Default::default()
+        };
+        out.move_to(*points.first()?);
+        let mut at = 0;
+        for (start, degree, knots, weights) in spans {
+            for &p in &points[at + 1..=*start] {
+                out.line_to(p);
+            }
+            at = start + weights.len() - 1;
+            let controls: Vec<_> = points[*start..=at]
+                .iter()
+                .zip(weights)
+                .map(|(&(x, y), &w)| (x, y, w))
+                .collect();
+            out.curve(&controls, knots.clone(), *degree as f64)?;
+            if out.cut {
+                return None;
+            }
+        }
+        for &p in &points[at + 1..] {
+            out.line_to(p);
+        }
+        (!out.cut).then(|| out.runs[0].flat().map(super::single).collect())
+    }
+
     fn move_to(&mut self, start: P) {
         if !self.spend(1) {
             return;
@@ -341,6 +434,7 @@ impl<'a> Outline<'a> {
         self.runs.push(Run {
             start,
             steps: vec![],
+            curves: vec![],
             closed: false,
         });
     }
