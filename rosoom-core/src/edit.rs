@@ -914,6 +914,9 @@ pub struct DiagramPage {
     pub nodes: Vec<DiagramNode>,
     pub edges: Vec<DiagramEdge>,
     pub layers: Vec<Layer>,
+    /// Source Layer row number and Print flag, aligned with editor layers.
+    /// Synthesized defaults and layers added after import have no source row.
+    pub(crate) visio_layers: Vec<Option<(u32, bool)>>,
     pub(crate) data: Option<std::sync::Arc<CellData>>,
 }
 
@@ -1007,6 +1010,7 @@ impl DiagramSession {
             pages: vec![DiagramPage {
                 hidden_tags: Default::default(),
                 origin: Default::default(),
+                visio_layers: Vec::new(),
                 background: None,
                 paper: Default::default(),
                 name: "Page 1".to_string(),
@@ -1226,6 +1230,7 @@ impl DiagramSession {
             DiagramPage {
                 hidden_tags: Default::default(),
                 origin: Default::default(),
+                visio_layers: Vec::new(),
                 background: None,
                 paper: Default::default(),
                 name: p.name.clone(),
@@ -1427,6 +1432,7 @@ impl DiagramSession {
         self.pages.push(DiagramPage {
             hidden_tags: Default::default(),
             origin: Default::default(),
+            visio_layers: Vec::new(),
             background: None,
             paper: Default::default(),
             name: clean.to_string(),

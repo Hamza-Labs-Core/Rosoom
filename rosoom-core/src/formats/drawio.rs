@@ -2891,6 +2891,7 @@ fn editable_groups(
         let mut page = DiagramPage {
             hidden_tags: Default::default(),
             origin: Default::default(),
+            visio_layers: Vec::new(),
             background: field(m, "background").map(str::to_owned),
             paper: crate::edit::Paper::read(m, &mut images),
             name: name.to_owned(),
@@ -2915,6 +2916,11 @@ fn editable_groups(
                 ensure!(name.len() <= 128, Refusal::LayerName);
                 keys.insert(key_offset(c), (page.layers.len() + 1).to_string());
                 layers.insert(cell_id(c).context("layer id")?, page.layers.len());
+                if let Some(ix) = field(c, "visioIndex").and_then(|v| v.parse::<u32>().ok()) {
+                    page.visio_layers.resize(page.layers.len(), None);
+                    page.visio_layers
+                        .push(Some((ix, field(c, "visioPrint") != Some("0"))));
+                }
                 page.layers.push(crate::edit::Layer {
                     name: name.to_owned(),
                     hidden: matches!(field(c, "visible"), Some("0" | "false")),

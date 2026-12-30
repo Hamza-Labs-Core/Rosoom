@@ -101,12 +101,42 @@ fn value(n: Node, key: &str) -> Option<f32> {
         .filter(|x| x.is_finite())
 }
 
-fn resized(changes: &mut Changes, source: Node, old: Node, new: Node, reshaped: bool) {
-    let ratio = |key| {
-        let scale = value(new, key)? / value(old, key)?;
-        (scale.is_finite() && scale != 1.).then_some(scale)
+fn proportional(formula: &str, axis: &str) -> bool {
+    let Some(rest) = formula.trim().strip_prefix(axis) else {
+        return false;
     };
-    let (sx, sy) = (ratio("Width"), ratio("Height"));
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return true;
+    }
+    let Some(factor) = rest.strip_prefix(['*', '/']) else {
+        return false;
+    };
+    factor
+        .trim()
+        .parse::<f64>()
+        .is_ok_and(|k| k.is_finite() && (!rest.starts_with('/') || k != 0.))
+}
+
+fn scaled_cell(changes: &mut Changes, c: Node, axis: &str, result: f32) {
+    if let Some(formula) = c.attribute("F")
+        && !proportional(formula, axis)
+    {
+        let mut text = String::new();
+        cell(&mut text, c.attribute("N").unwrap(), result);
+        changes.replace(c, text);
+    } else {
+        changes.attr(c, "V", &result.to_string());
+    }
+}
+
+fn ratio(old: Node, new: Node, key: &str) -> Option<f32> {
+    let scale = value(new, key)? / value(old, key)?;
+    (scale.is_finite() && scale != 1.).then_some(scale)
+}
+
+fn resized(changes: &mut Changes, source: Node, old: Node, new: Node, reshaped: bool) {
+    let (sx, sy) = (ratio(old, new, "Width"), ratio(old, new, "Height"));
     if sx.is_none() && sy.is_none() {
         return;
     }
@@ -118,7 +148,14 @@ fn resized(changes: &mut Changes, source: Node, old: Node, new: Node, reshaped: 
                 Some("Geometry" | "Connection" | "Connections")
             )
     }) {
-        if reshaped && section.attribute("N") == Some("Geometry") {
+        if section.attribute("N") == Some("Geometry") {
+            if reshaped {
+                continue;
+            }
+        } else if named(old, "Section", "Connection").is_some()
+            && named(new, "Section", "Connection").is_none()
+        {
+            // Removal replaces this entire range.
             continue;
         }
         for row in section.children().filter(|n| n.has_tag_name("Row")) {
@@ -128,18 +165,17 @@ fn resized(changes: &mut Changes, source: Node, old: Node, new: Node, reshaped: 
             }
             for c in row.children().filter(|c| c.has_tag_name("Cell")) {
                 let scale = match c.attribute("N") {
-                    Some("X") => sx,
-                    Some("Y") => sy,
-                    Some("A" | "C") if kind == "Ellipse" => sx,
-                    Some("B" | "D") if kind == "Ellipse" => sy,
+                    Some("X") => sx.map(|k| ("Width", k)),
+                    Some("Y") => sy.map(|k| ("Height", k)),
+                    Some("A" | "C") if kind == "Ellipse" => sx.map(|k| ("Width", k)),
+                    Some("B" | "D") if kind == "Ellipse" => sy.map(|k| ("Height", k)),
                     _ => None,
                 };
-                if let Some(k) = scale
+                if let Some((axis, k)) = scale
                     && let Some(x) = c.attribute("V").and_then(|s| s.parse::<f32>().ok())
                     && (x * k).is_finite()
-                    && x != 0.
                 {
-                    changes.attr(c, "V", &(x * k).to_string());
+                    scaled_cell(changes, c, axis, x * k);
                 }
             }
         }
@@ -178,7 +214,24 @@ fn text_rows(changes: &mut Changes, source: Node, old: Option<Node>, new: Node) 
     changes.append(source, &added);
 }
 
-fn shape(changes: &mut Changes, source: Node, old: Node, new: Node, reshaped: bool) {
+// The editable pin is centered in the preview. Subtract its local
+// displacement and add the displacement of the real ShapeSheet pin.
+fn pin_shift(source: Node, old: Node, new: Node, axis: &str, local: &str) -> Option<(f32, f32)> {
+    let scale = ratio(old, new, axis)?;
+    let start = value(source, local)?;
+    let end = start * scale;
+    let correction = (end - start) - (value(new, local)? - value(old, local)?);
+    (end.is_finite() && correction.is_finite()).then_some((end, correction))
+}
+
+fn shape(
+    changes: &mut Changes,
+    source: Node,
+    old: Node,
+    new: Node,
+    reshaped: bool,
+    children: &str,
+) {
     let edge = named(new, "Cell", "BeginX").is_some();
     let mut cells = String::new();
     let mut sections = String::new();
@@ -220,32 +273,48 @@ fn shape(changes: &mut Changes, source: Node, old: Node, new: Node, reshaped: bo
                 | "BegTrigger"
                 | "EndTrigger"
         );
-        if previous.map(raw) == Some(raw(next)) && !(route_changed && route_cell) {
+        let shift = match key {
+            "LocPinX" | "PinX" if !edge => pin_shift(source, old, new, "Width", "LocPinX"),
+            "LocPinY" | "PinY" if !edge => pin_shift(source, old, new, "Height", "LocPinY"),
+            _ => None,
+        };
+        let correction = shift.map_or(0., |(_, delta)| delta);
+        if previous.map(raw) == Some(raw(next))
+            && !(route_changed && route_cell)
+            && correction == 0.
+        {
             continue;
         }
         let original = named(source, "Cell", key);
+        if matches!(key, "LocPinX" | "LocPinY")
+            && let (Some(c), Some((pin, _))) = (original, shift)
+        {
+            scaled_cell(
+                changes,
+                c,
+                if key == "LocPinX" { "Width" } else { "Height" },
+                pin,
+            );
+            continue;
+        }
+        let mut text = String::new();
         if !edge
             && matches!(key, "PinX" | "PinY" | "Angle")
-            && let (Some(x), Some(a), Some(b)) =
-                (value(source, key), value(old, key), value(new, key))
+            && let (Some(a), Some(b)) = (value(old, key), value(new, key))
         {
-            // Preview ink can be padded or rotated and the local pin can be
-            // off center. Apply the edit as a delta to the actual source pin.
-            let mut text = String::new();
-            cell(&mut text, key, x + (b - a));
-            if let Some(c) = original {
-                changes.replace(c, text);
-            } else {
-                cells += &text;
-            }
-        } else if let Some(c) = original {
-            if !edge && matches!(key, "LocPinX" | "LocPinY") && c.has_attribute("F") {
-                changes.attr(c, "V", next.attribute("V").unwrap());
-            } else {
-                changes.replace(c, raw(next));
-            }
+            // Use the actual source pin for padded or rotated preview ink.
+            cell(
+                &mut text,
+                key,
+                value(source, key).unwrap_or(a) + (b - a) + correction,
+            );
         } else {
-            cells += raw(next);
+            text += raw(next);
+        }
+        if let Some(c) = original {
+            changes.replace(c, text);
+        } else {
+            cells += &text;
         }
     }
     for key in ["BegTrigger", "EndTrigger", "LayerMember"] {
@@ -270,6 +339,13 @@ fn shape(changes: &mut Changes, source: Node, old: Node, new: Node, reshaped: bo
             if !reshaped && !route_changed {
                 continue;
             }
+            for extra in source
+                .children()
+                .filter(|n| n.has_tag_name("Section") && n.attribute("N") == Some("Geometry"))
+                .skip(1)
+            {
+                changes.replace(extra, "");
+            }
         } else if a.map(raw) == b.map(raw) {
             continue;
         }
@@ -287,7 +363,13 @@ fn shape(changes: &mut Changes, source: Node, old: Node, new: Node, reshaped: bo
         } else if key == "Connection"
             && let (Some(section), Some(after)) = (original, b)
         {
-            let existing: HashSet<_> = section.children().filter_map(|r| number(r, "IX")).collect();
+            let mut existing = HashSet::new();
+            let mut next = 0;
+            for r in section.children().filter(|n| n.has_tag_name("Row")) {
+                let ix = number(r, "IX").unwrap_or(next);
+                existing.insert(ix);
+                next = ix.saturating_add(1);
+            }
             let mut added = String::new();
             for row in after.children().filter(|n| n.has_tag_name("Row")) {
                 if number(row, "IX").is_some_and(|i| !existing.contains(&i)) {
@@ -326,7 +408,7 @@ fn shape(changes: &mut Changes, source: Node, old: Node, new: Node, reshaped: bo
         changes.before(n, &sections);
         sections.clear();
     }
-    changes.append(source, &(cells + &sections + &tail));
+    changes.append(source, &(cells + &sections + &tail + children));
 }
 
 fn shapes<'a, 'b>(doc: &'a Document<'b>) -> HashMap<u64, Node<'a, 'b>> {
@@ -354,6 +436,77 @@ fn glue<'a>(doc: &Document<'a>) -> HashMap<(u64, bool), &'a str> {
         .collect()
 }
 
+fn parent_shape_id(n: Node) -> Option<u64> {
+    let parent = n.parent_element()?.parent_element()?;
+    if parent.has_tag_name("Shape") {
+        number(parent, "ID")
+    } else {
+        None
+    }
+}
+
+fn children<'a, 'b>(n: Node<'a, 'b>) -> impl Iterator<Item = Node<'a, 'b>> {
+    child(n, "Shapes")
+        .into_iter()
+        .flat_map(|list| list.children())
+        .filter(|c| c.has_tag_name("Shape"))
+}
+
+// Work from leaves up. Each fragment has one owner in the new tree. Keep
+// source order and unknown siblings when editing an existing Shapes list.
+struct Hierarchy<'a, 'b> {
+    before: HashMap<u64, Node<'a, 'b>>,
+    after: HashMap<u64, Node<'a, 'b>>,
+    ready: HashMap<u64, String>,
+}
+
+impl Hierarchy<'_, '_> {
+    fn moved(&self, id: u64) -> bool {
+        self.before
+            .get(&id)
+            .zip(self.after.get(&id))
+            .is_some_and(|(&a, &b)| parent_shape_id(a) != parent_shape_id(b))
+    }
+
+    fn place(
+        &mut self,
+        changes: &mut Changes,
+        source: Node,
+        next: Node,
+        generated: bool,
+    ) -> String {
+        for n in children(source) {
+            let Some(id) = number(n, "ID") else { continue };
+            if !generated
+                && self.before.contains_key(&id)
+                && (!self.after.contains_key(&id) || self.moved(id))
+            {
+                changes.replace(n, "");
+            } else if let Some(fragment) = self.ready.remove(&id) {
+                changes.replace(n, fragment);
+            }
+        }
+        if generated {
+            return String::new();
+        }
+        let mut extra = String::new();
+        for n in children(next) {
+            if let Some(id) = number(n, "ID")
+                && (!self.before.contains_key(&id) || self.moved(id))
+                && let Some(fragment) = self.ready.remove(&id)
+            {
+                extra += &fragment;
+            }
+        }
+        if let Some(list) = child(source, "Shapes") {
+            changes.append(list, &extra);
+        } else if !extra.is_empty() {
+            return format!("<Shapes>{extra}</Shapes>");
+        }
+        String::new()
+    }
+}
+
 pub(super) fn contents(
     source: &Document,
     before: &str,
@@ -365,61 +518,43 @@ pub(super) fn contents(
         return Ok(xml.to_owned());
     }
     let (old, new) = (Document::parse(before)?, Document::parse(after)?);
-    let (a, b) = (shapes(&old), shapes(&new));
-    let mut changes = Changes::default();
-    let mut removed = HashSet::new();
-    for n in source
+    let original = shapes(source);
+    let mut tree = Hierarchy {
+        before: shapes(&old),
+        after: shapes(&new),
+        ready: HashMap::new(),
+    };
+    let removed: HashSet<_> = tree
+        .before
+        .keys()
+        .filter(|id| !tree.after.contains_key(*id))
+        .copied()
+        .collect();
+    let order: Vec<_> = new
         .descendants()
-        .filter(|n| n.has_tag_name("Shape") && n.parent().is_some_and(|p| p.has_tag_name("Shapes")))
-    {
-        let Some(id) = number(n, "ID") else { continue };
-        if n.ancestors().skip(1).any(|p| {
-            p.has_tag_name("Shape") && number(p, "ID").is_some_and(|i| removed.contains(&i))
-        }) {
-            removed.insert(id);
-            continue;
-        }
-        if let Some(&prev) = a.get(&id) {
-            if let Some(&next) = b.get(&id) {
-                if raw(prev) != raw(next) {
-                    shape(&mut changes, n, prev, next, reshaped.contains(&id));
-                    if let Some(children) = child(next, "Shapes") {
-                        let mut extra = String::new();
-                        for added in children.children().filter(|c| c.has_tag_name("Shape")) {
-                            if number(added, "ID").is_some_and(|key| !a.contains_key(&key)) {
-                                extra += raw(added);
-                            }
-                        }
-                        if let Some(list) = child(n, "Shapes") {
-                            changes.append(list, &extra);
-                        } else if !extra.is_empty() {
-                            changes.append(n, &format!("<Shapes>{extra}</Shapes>"));
-                        }
-                    }
-                }
-            } else {
-                changes.replace(n, "");
-                removed.insert(id);
+        .filter(|n| n.has_tag_name("Shape"))
+        .collect();
+    for next in order.into_iter().rev() {
+        let id = number(next, "ID").context("missing generated shape ID")?;
+        let mut edits = Changes::default();
+        let fragment = if let (Some(&src), Some(&prev)) = (original.get(&id), tree.before.get(&id))
+        {
+            if raw(prev) == raw(next) && !tree.moved(id) {
+                // The original parent already contains this exact fragment.
+                continue;
             }
-        }
+            let extra = tree.place(&mut edits, src, next, false);
+            shape(&mut edits, src, prev, next, reshaped.contains(&id), &extra);
+            edits.fragment(src)?
+        } else {
+            tree.place(&mut edits, next, next, true);
+            edits.fragment(next)?
+        };
+        tree.ready.insert(id, fragment);
     }
     let root = source.root_element();
-    let mut append = String::new();
-    let mut added = String::new();
-    for n in child(new.root_element(), "Shapes")
-        .unwrap()
-        .children()
-        .filter(|n| n.has_tag_name("Shape"))
-    {
-        if number(n, "ID").is_some_and(|id| !a.contains_key(&id)) {
-            added += raw(n);
-        }
-    }
-    if let Some(list) = child(root, "Shapes") {
-        changes.append(list, &added);
-    } else if !added.is_empty() {
-        write!(append, "<Shapes>{added}</Shapes>")?;
-    }
+    let mut changes = Changes::default();
+    let mut append = tree.place(&mut changes, root, new.root_element(), false);
     let (prev, next) = (glue(&old), glue(&new));
     let changed = |key| prev.get(&key) != next.get(&key);
     if let Some(list) = child(root, "Connects") {

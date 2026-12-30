@@ -70,21 +70,51 @@ fn page_cells(page: &DiagramPage, dpi: f32) -> String {
     out
 }
 
-fn layers(page: &DiagramPage) -> String {
+// Reserve the original rows, including ones deleted in this session.
+// Layer positions in the editor include an extra unnamed default layer.
+fn layer_ids(page: &DiagramPage, base: &DiagramPage) -> Vec<Option<u32>> {
+    let mut used: HashSet<_> = base
+        .visio_layers
+        .iter()
+        .skip(first(base))
+        .flatten()
+        .map(|&(ix, _)| ix)
+        .collect();
+    let mut ids = vec![None; page.layers.len()];
+    let start = first(page);
+    let mut next = 0;
+    for (i, l) in page.layers.iter().enumerate().skip(start) {
+        if let Some(&(ix, _)) = page.visio_layers.get(i).and_then(Option::as_ref) {
+            ids[i] = Some(ix);
+        } else if !l.name.is_empty()
+            || l.hidden
+            || l.locked
+            || (i != start && i >= page.visio_layers.len())
+        {
+            while !used.insert(next) {
+                next += 1;
+            }
+            ids[i] = Some(next);
+        }
+    }
+    ids
+}
+
+fn layers(page: &DiagramPage, ids: &[Option<u32>]) -> String {
     let mut out = String::from(r#"<Section N="Layer">"#);
     for (i, l) in page.layers.iter().enumerate().skip(first(page)) {
-        if i == first(page) && l.name.is_empty() && !l.hidden && !l.locked {
-            continue;
-        }
-        write!(out, r#"<Row IX="{i}">"#).unwrap();
+        let Some(ix) = ids[i] else { continue };
+        write!(out, r#"<Row IX="{ix}">"#).unwrap();
         cell(&mut out, "Name", &l.name);
         cell(&mut out, "Visible", u8::from(!l.hidden));
         cell(&mut out, "Lock", u8::from(l.locked));
-        cell(
-            &mut out,
-            "Print",
-            data(page, &format!("visioPrint{i}")).unwrap_or("1"),
-        );
+        let print = page
+            .visio_layers
+            .get(i)
+            .copied()
+            .flatten()
+            .is_none_or(|(_, print)| print);
+        cell(&mut out, "Print", u8::from(print));
         out.push_str("</Row>");
     }
     out + "</Section>"
@@ -94,7 +124,7 @@ fn entry(
     node: Node,
     base: &DiagramPage,
     page: &DiagramPage,
-    dpi: f32,
+    writer: &PageWriter,
     link: &str,
 ) -> Result<String> {
     let mut edit = Changes::default();
@@ -112,15 +142,15 @@ fn entry(
             continue;
         }
         let mut xml = String::new();
-        cell(&mut xml, key, new / dpi);
+        cell(&mut xml, key, new / writer.dpi);
         if let Some(c) = sheet.and_then(|s| s.children().find(|c| c.attribute("N") == Some(key))) {
             edit.replace(c, xml);
         } else {
             sheet_add += &xml;
         }
     }
-    if base.layers != page.layers {
-        let xml = layers(page);
+    if base.layers != page.layers || base.visio_layers != page.visio_layers {
+        let xml = layers(page, &writer.layer_ids);
         if let Some(n) =
             sheet.and_then(|s| s.children().find(|c| c.attribute("N") == Some("Layer")))
         {
@@ -230,13 +260,16 @@ impl Overlay {
         let source = source_xml(&xml)?;
         let before = if let Some(base) = base {
             writer.identify(&source, base, page);
+            let current = std::mem::replace(&mut writer.layer_ids, layer_ids(base, base));
             self.previous.add(base.data.as_deref(), writer.page, None)?;
-            Some(writer.contents(
+            let original = writer.contents(
                 base,
                 first(base)..base.layers.len(),
                 &mut self.previous,
                 zip,
-            )?)
+            )?;
+            writer.layer_ids = current;
+            Some(original)
         } else {
             None
         };
@@ -385,19 +418,6 @@ pub(super) fn save(bytes: &[u8], base: &[DiagramPage], pages: &[DiagramPage]) ->
         .enumerate()
         .filter_map(|(at, &n)| Some((number(n, "ID")?, at)))
         .collect();
-    let mut originals = HashMap::new();
-    let mut indices = HashMap::new();
-    for page in base {
-        let ordinal = page_index(page).context("missing Visio page identity")?;
-        let index = data(page, "visioPage")
-            .and_then(|v| v.parse::<u64>().ok())
-            .and_then(|id| by_id.get(&id).copied())
-            .unwrap_or(ordinal);
-        originals.insert(index, page);
-        indices.insert(ordinal, index);
-    }
-    let locate = |page: &DiagramPage| indices.get(&page_index(page)?).copied();
-    let retained: HashSet<_> = pages.iter().filter_map(locate).collect();
     // A background shared by surviving pages is kept exactly once. If its
     // last foreground was deleted it must not reappear as a new visible tab.
     let backgrounds = |roots: Vec<usize>| {
@@ -418,6 +438,29 @@ pub(super) fn save(bytes: &[u8], base: &[DiagramPage], pages: &[DiagramPage]) ->
         }
         used
     };
+    let foregrounds = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| {
+            (!matches!(n.attribute("Background"), Some("1" | "true"))).then_some(i)
+        })
+        .collect();
+    let hidden = backgrounds(foregrounds);
+    let visible: Vec<_> = (0..entries.len()).filter(|i| !hidden.contains(i)).collect();
+    let mut originals = HashMap::new();
+    let mut indices = HashMap::new();
+    for (visible_at, page) in base.iter().enumerate() {
+        let ordinal = page_index(page).context("missing Visio page identity")?;
+        let index = data(page, "visioPage")
+            .and_then(|v| v.parse::<u64>().ok())
+            .and_then(|id| by_id.get(&id).copied())
+            .or_else(|| visible.get(visible_at).copied())
+            .unwrap_or(ordinal);
+        originals.insert(index, page);
+        indices.insert(ordinal, index);
+    }
+    let locate = |page: &DiagramPage| indices.get(&page_index(page)?).copied();
+    let retained: HashSet<_> = pages.iter().filter_map(locate).collect();
     let mut orphaned = backgrounds(originals.keys().copied().collect());
     let shared = backgrounds(retained.iter().copied().collect());
     orphaned.retain(|i| !shared.contains(i));
@@ -513,18 +556,19 @@ pub(super) fn save(bytes: &[u8], base: &[DiagramPage], pages: &[DiagramPage]) ->
             )?;
         }
         let mut writer = PageWriter::new(p);
+        writer.layer_ids = layer_ids(page, old.unwrap_or(page));
         if let (Some(n), Some(base)) = (node, old) {
             writer.dpi *= data(base, "visioScale")
                 .and_then(|s| s.parse::<f32>().ok())
                 .filter(|x| x.is_finite() && *x > 0.)
                 .unwrap_or(1.);
-            ordered.push(entry(n, base, page, writer.dpi, &link)?);
+            ordered.push(entry(n, base, page, &writer, &link)?);
         } else {
             ordered.push(format!(
                 r#"<Page ID="{p}" Name="{}"><PageSheet>{}{}</PageSheet>{link}</Page>"#,
                 esc(&page.name),
                 page_cells(page, writer.dpi),
-                layers(page)
+                layers(page, &writer.layer_ids)
             ));
         }
         overlay.write_page(&mut parts, &mut zip, &path, writer, old, page)?;

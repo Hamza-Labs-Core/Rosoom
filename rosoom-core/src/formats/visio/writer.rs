@@ -354,6 +354,7 @@ struct PageWriter {
     page: usize,
     dpi: f32,
     ids: HashMap<u64, u64>,
+    layer_ids: Vec<Option<u32>>,
     imported: HashSet<u64>,
     rels: HashSet<String>,
     files: HashSet<String>,
@@ -367,6 +368,7 @@ impl PageWriter {
             page,
             dpi: 96.,
             ids: HashMap::new(),
+            layer_ids: Vec::new(),
             imported: HashSet::new(),
             rels: HashSet::new(),
             files: HashSet::new(),
@@ -378,6 +380,16 @@ impl PageWriter {
 
     fn sheet(&self, id: u64) -> u64 {
         self.ids.get(&id).copied().unwrap_or(id)
+    }
+
+    fn membership(&self, out: &mut String, page: &DiagramPage, skip: usize, layer: usize) {
+        match self.layer_ids.get(layer) {
+            Some(Some(ix)) => cell(out, "LayerMember", ix),
+            None if layer != skip || !page.layers[skip].name.is_empty() => {
+                cell(out, "LayerMember", layer)
+            }
+            _ => {}
+        }
     }
 
     fn contents(
@@ -415,6 +427,103 @@ impl PageWriter {
                     attachments.insert((edge.id, end), (target, row));
                 }
             }
+        }
+        // A connector can move into or out of a group together with its
+        // terminals. Its endpoints are local, but glue remains page-wide.
+        let mut edge_xml: HashMap<Option<u64>, String> = HashMap::new();
+        let mut edge_bytes = 0;
+        for e in page.edges.iter().filter(|e| (skip..end).contains(&e.layer)) {
+            let id = self.sheet(e.id);
+            let mut out = String::new();
+            let parent = e.group_id.filter(|id| ports.contains_key(id));
+            let (left, bottom) =
+                parent
+                    .and_then(|id| nodes.get(&id))
+                    .map_or((0., page.height), |group| {
+                        let b = group.bounds;
+                        (b.x, b.y + b.h)
+                    });
+            let route = crate::edit::edge_points_with(e, |id| nodes.get(&id).copied());
+            ensure!(route.len() >= 2, "short route");
+            let (x, y) = route[0];
+            let (u, v) = route[route.len() - 1];
+            write!(out, r#"<Shape ID="{id}" Type="Shape">"#)?;
+            let (a, b, c, d) = (
+                (x - left) / dpi,
+                (bottom - y) / dpi,
+                (u - left) / dpi,
+                (bottom - v) / dpi,
+            );
+            formula(&mut out, "PinX", a, "BeginX");
+            formula(&mut out, "PinY", b, "BeginY");
+            cell(&mut out, "LocPinX", 0);
+            cell(&mut out, "LocPinY", 0);
+            formula(&mut out, "Width", c - a, "EndX-BeginX");
+            formula(&mut out, "Height", d - b, "EndY-BeginY");
+            self.membership(&mut out, page, skip, e.layer);
+            cell(&mut out, "FillPattern", 0);
+            line(
+                &mut out,
+                e.stroke.color,
+                e.stroke.width,
+                !e.stroke.dash.is_empty(),
+            );
+            for (end, arrow, kind, point) in [
+                (false, e.stroke.start_arrow, e.stroke.start_kind, (a, b)),
+                (true, e.stroke.end_arrow, e.stroke.end_kind, (c, d)),
+            ] {
+                let k = if end { "End" } else { "Begin" };
+                endpoint(
+                    &mut out,
+                    &mut glue,
+                    id,
+                    end,
+                    point,
+                    attachments
+                        .get(&(e.id, end))
+                        .map(|&(target, row)| (self.sheet(target), row)),
+                );
+                cell(
+                    &mut out,
+                    &format!("{k}Arrow"),
+                    if !arrow {
+                        0
+                    } else {
+                        match kind {
+                            crate::Arrow::Open => 1,
+                            crate::Arrow::Diamond => 22,
+                            crate::Arrow::Oval => 10,
+                            crate::Arrow::Classic => 5,
+                            _ => 2,
+                        }
+                    },
+                );
+            }
+            let path = if e.curved {
+                Route::for_edge(&nodes, e, (x, y), (u, v))
+            } else {
+                Route::polyline(e, route)
+            };
+            connector_geometry(&mut out, &path, dpi);
+            let data = e.data.as_deref();
+            notes.add(data, p, Some(id))?;
+            properties(&mut out, data);
+            caption(
+                &mut out,
+                &e.label,
+                e.rtl,
+                e.font_size.unwrap_or(12.),
+                e.label_color.unwrap_or(crate::INK),
+                e.font_style,
+                &e.runs,
+            );
+            out.push_str("</Shape>");
+            edge_bytes += out.len();
+            ensure!(
+                edge_bytes <= crate::MAX_DOCUMENT_BYTES,
+                "Visio page too large"
+            );
+            edge_xml.entry(parent).or_default().push_str(&out);
         }
         let mut stack = Vec::new();
         for n in children.remove(&None).unwrap_or_default().into_iter().rev() {
@@ -471,7 +580,8 @@ impl PageWriter {
                 );
             }
             let nested = children.remove(&Some(n.id)).unwrap_or_default();
-            let kind = if !nested.is_empty() {
+            let edges = edge_xml.remove(&Some(n.id));
+            let kind = if !nested.is_empty() || edges.is_some() {
                 "Group"
             } else if !foreign.is_empty() {
                 "Foreign"
@@ -490,9 +600,7 @@ impl PageWriter {
             ] {
                 cell(&mut out, k, v);
             }
-            if n.layer != skip || !page.layers[skip].name.is_empty() {
-                cell(&mut out, "LayerMember", n.layer);
-            }
+            self.membership(&mut out, page, skip, n.layer);
             line(
                 &mut out,
                 n.stroke,
@@ -559,10 +667,13 @@ impl PageWriter {
                 &n.runs,
             );
             out.push_str(&foreign);
-            if nested.is_empty() {
+            if nested.is_empty() && edges.is_none() {
                 out.push_str("</Shape>");
             } else {
                 out.push_str("<Shapes>");
+                if let Some(edges) = edges {
+                    out.push_str(&edges);
+                }
                 stack.push((None, 0., 0.));
                 for child in nested.into_iter().rev() {
                     stack.push((Some(child), b.x, b.y + b.h));
@@ -573,90 +684,13 @@ impl PageWriter {
                 "Visio page too large"
             );
         }
-        for e in page.edges.iter().filter(|e| (skip..end).contains(&e.layer)) {
-            let id = self.sheet(e.id);
-            let route = crate::edit::edge_points_with(e, |id| nodes.get(&id).copied());
-            ensure!(route.len() >= 2, "short route");
-            let (x, y) = route[0];
-            let (u, v) = route[route.len() - 1];
-            write!(out, r#"<Shape ID="{id}" Type="Shape">"#)?;
-            let (a, b, c, d) = (
-                x / dpi,
-                (page.height - y) / dpi,
-                u / dpi,
-                (page.height - v) / dpi,
-            );
-            formula(&mut out, "PinX", a, "BeginX");
-            formula(&mut out, "PinY", b, "BeginY");
-            cell(&mut out, "LocPinX", 0);
-            cell(&mut out, "LocPinY", 0);
-            formula(&mut out, "Width", c - a, "EndX-BeginX");
-            formula(&mut out, "Height", d - b, "EndY-BeginY");
-            if e.layer != skip || !page.layers[skip].name.is_empty() {
-                cell(&mut out, "LayerMember", e.layer);
-            }
-            cell(&mut out, "FillPattern", 0);
-            line(
-                &mut out,
-                e.stroke.color,
-                e.stroke.width,
-                !e.stroke.dash.is_empty(),
-            );
-            for (end, arrow, kind, point) in [
-                (false, e.stroke.start_arrow, e.stroke.start_kind, (a, b)),
-                (true, e.stroke.end_arrow, e.stroke.end_kind, (c, d)),
-            ] {
-                let k = if end { "End" } else { "Begin" };
-                endpoint(
-                    &mut out,
-                    &mut glue,
-                    id,
-                    end,
-                    point,
-                    attachments
-                        .get(&(e.id, end))
-                        .map(|&(target, row)| (self.sheet(target), row)),
-                );
-                cell(
-                    &mut out,
-                    &format!("{k}Arrow"),
-                    if !arrow {
-                        0
-                    } else {
-                        match kind {
-                            crate::Arrow::Open => 1,
-                            crate::Arrow::Diamond => 22,
-                            crate::Arrow::Oval => 10,
-                            crate::Arrow::Classic => 5,
-                            _ => 2,
-                        }
-                    },
-                );
-            }
-            let path = if e.curved {
-                Route::for_edge(&nodes, e, (x, y), (u, v))
-            } else {
-                Route::polyline(e, route)
-            };
-            connector_geometry(&mut out, &path, dpi);
-            ensure!(
-                out.len() <= crate::MAX_DOCUMENT_BYTES,
-                "Visio page too large"
-            );
-            let data = e.data.as_deref();
-            notes.add(data, p, Some(id))?;
-            properties(&mut out, data);
-            caption(
-                &mut out,
-                &e.label,
-                e.rtl,
-                e.font_size.unwrap_or(12.),
-                e.label_color.unwrap_or(crate::INK),
-                e.font_style,
-                &e.runs,
-            );
-            out.push_str("</Shape>");
+        if let Some(edges) = edge_xml.remove(&None) {
+            out.push_str(&edges);
         }
+        ensure!(
+            out.len() <= crate::MAX_DOCUMENT_BYTES,
+            "Visio page too large"
+        );
         write!(out, "</Shapes><Connects>{glue}</Connects></PageContents>")?;
 
         Ok(out)

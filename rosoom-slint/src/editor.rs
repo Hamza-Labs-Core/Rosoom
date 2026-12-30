@@ -2824,7 +2824,7 @@ fn show_file(
         replace_document(ui, editor, session, None, None)?;
         apply_policy(ui, true);
         editor.import_unshown = build_unshown_by_page(doc.pages.len(), &doc.unshown);
-        editor.saving.visio = Some(bytes);
+        editor.saving.visio = bytes.starts_with(b"PK").then_some(bytes);
         editor.saving.visio_missing = doc.unshown.len();
         let [en, ar] = editor.page_unshown(editor.page);
         ui.set_unshown(en.into());
