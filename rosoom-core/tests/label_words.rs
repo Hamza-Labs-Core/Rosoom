@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! New words in a label whose parts look different.
-use rosoom_core::edit::DiagramSession;
+use rosoom_core::edit::{DiagramSession, Retype};
 use rosoom_core::{
     TextBox,
     label::{TooLong, rich},
@@ -1005,4 +1005,90 @@ fn edits_keep_generated_letter_and_roman_markers() {
             "<ol type='I' reversed><li value='9'>X</li><li>Yes</li></ol>",
         )],
     );
+}
+
+/// The words, and those of them that are underlined.
+fn underlined(html: &str) -> (String, String) {
+    let mut t = TextBox::default();
+    rich(&mut t, html);
+    let lines = t.runs.iter().filter(|r| r.underline);
+    let under = lines.map(|r| &t.text[r.range.clone()]).collect();
+    (t.text, under)
+}
+
+#[test]
+fn every_way_to_write_a_look_is_read() {
+    let first = |html: &str| looks(html)[0];
+    for html in [
+        r#"<span style="font-weight: bolder;">a</span>"#,
+        r#"<span style="font-weight: 650;">a</span>"#,
+        "<h1>a</h1>",
+        "<h6>a</h6>",
+    ] {
+        assert!(first(html).1, "{html}");
+    }
+    assert!(!first(r#"<span style="font-weight: 500;">a</span>"#).1);
+    assert!(!first(r#"<h2><span style="font-weight: normal;">a</span></h2>"#).1);
+    assert!(first(r#"<span style="font-style: oblique 10deg;">a</span>"#).2);
+    for html in [
+        "x <ins>line</ins>",
+        r#"x <span style="text-decoration-line: underline;">line</span>"#,
+        r#"x <span style="text-decoration: underline dotted red;">line</span>"#,
+    ] {
+        assert_eq!(underlined(html), ("x line".into(), "line".into()), "{html}");
+    }
+}
+
+#[test]
+fn a_heading_is_a_line_of_its_own() {
+    for (html, words) in [
+        ("<h1>Title</h1>words", "Title\nwords"),
+        ("words<h3>Title</h3>", "words\nTitle"),
+        ("<h2>One</h2><h2>Two</h2>", "One\nTwo"),
+        ("<h1>Title</h1>\n<p>words</p>", "Title\nwords"),
+    ] {
+        assert_eq!(underlined(html).0, words, "{html}");
+    }
+}
+
+#[test]
+fn a_look_can_be_taken_back_however_it_was_written() {
+    for (html, change) in [
+        ("<h1>Title</h1>", Retype::Bold(false)),
+        ("<ins>Title</ins>", Retype::Underline(false)),
+        (
+            r#"<span style="text-decoration-line: underline;">Title</span>"#,
+            Retype::Underline(false),
+        ),
+    ] {
+        let mut s = open(html);
+        let id = node(&s);
+        let whole = 0.."Title".len();
+        assert!(
+            s.retype_words(0, id, whole, &change).unwrap(),
+            "nothing changed in {html}"
+        );
+        let left = markup(&s);
+        assert!(looks(left).iter().all(|look| !look.1), "{html}: {left}");
+        assert_eq!(underlined(left).1, "", "{html}: {left}");
+        assert_eq!(s.pages()[0].nodes[0].label, "Title");
+    }
+}
+
+#[test]
+fn an_edit_and_a_save_keep_the_look_of_the_other_words() {
+    let html = concat!(
+        r##"<b>Risk</b> <i>review</i><br><font color="#cc0000"><u>late</u></font>"##,
+        r##"<div><ins>since</ins> <span style="color: rgb(0, 128, 0);">May</span></div>"##,
+    );
+    let mut s = open(html);
+    let id = node(&s);
+    let old = s.pages()[0].nodes[0].label.clone();
+    s.set_node_label(0, id, old.replace("May", "June"), None)
+        .unwrap();
+    let changed = html.replace("May", "June");
+    assert_eq!(markup(&s), changed);
+    let again = DiagramSession::from_drawio(write_drawio(&s).unwrap().as_bytes()).unwrap();
+    assert_eq!(markup(&again), changed);
+    assert_eq!(looks(markup(&again)), looks(&changed));
 }

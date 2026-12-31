@@ -338,7 +338,7 @@ fn a_file_is_converted_on_the_command_line() {
         let from = dir.path().join(name);
         fs::write(&from, &bytes).unwrap();
         for ext in [
-            "drawio", "odg", "otg", "fodg", "svg", "mmd", "mermaid", "dot", "gv",
+            "drawio", "odg", "otg", "fodg", "svg", "mmd", "mermaid", "dot", "gv", "pdf",
         ] {
             let to = dir.path().join(format!("{name}.{ext}"));
             assert!(formats::converts_to(&to), "{ext}");

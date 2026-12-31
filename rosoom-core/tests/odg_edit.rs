@@ -286,9 +286,9 @@ fn odg_reports_unsupported_features_honestly_and_rejects_hostile_inputs() {
             <draw:equation draw:name="f0" draw:formula="$0 + 10"/>
           </draw:enhanced-geometry>
         </draw:custom-shape>
-        <draw:rect draw:name="مائل" draw:transform="skewX(0.4)" svg:x="4in" svg:y="3in" svg:width="1.5in" svg:height="1in">
-          <text:p>نص محفوظ</text:p>
-        </draw:rect>
+        <draw:frame draw:name="مائل" draw:transform="skewX(0.4)" svg:x="4in" svg:y="3in" svg:width="1.5in" svg:height="1in">
+          <draw:text-box><text:p>نص محفوظ</text:p></draw:text-box>
+        </draw:frame>
         <anim:par/>
       </draw:page>
     </office:drawing>
