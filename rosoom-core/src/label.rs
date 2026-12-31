@@ -73,9 +73,16 @@ fn attr<'a>(mut s: &'a str, key: &str) -> Option<&'a str> {
 fn apply(run: &mut Run, k: &str, v: &str) {
     let v = v.trim();
     match k.trim() {
-        "font-weight" => run.bold = matches!(v, "bold" | "600" | "700" | "800" | "900"),
-        "font-style" => run.italic = v == "italic",
-        "text-decoration" => run.underline |= v.split_whitespace().any(|w| w == "underline"),
+        "font-weight" => {
+            run.bold = match v.parse::<f32>() {
+                Ok(weight) => weight >= 600.,
+                Err(_) => matches!(v, "bold" | "bolder"),
+            }
+        }
+        "font-style" => run.italic = v.starts_with("italic") || v.starts_with("oblique"),
+        "text-decoration" | "text-decoration-line" => {
+            run.underline |= v.split_whitespace().any(|w| w == "underline")
+        }
         "color" => {
             run.color = v
                 .parse::<svgtypes::Color>()
@@ -401,6 +408,11 @@ fn ordinal(mut n: i64, kind: &str) -> String {
     out
 }
 
+/// A line of its own in bold letters, as in draw.io's text box.
+fn is_heading(name: &str) -> bool {
+    matches!(name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
+}
+
 /// `read` with the line breaks at the end. False when some text is left out.
 fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
     t.text.clear();
@@ -477,10 +489,14 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
             continue;
         }
         if name == "br"
-            || (matches!(
+            || ((matches!(
                 name.as_str(),
                 "div" | "/div" | "p" | "/p" | "li" | "/li" | "tr" | "/tr" | "hr"
-            ) && !t.text.is_empty()
+            ) || is_heading(&name)
+                // A line break that follows in the markup is enough.
+                || name.strip_prefix('/').is_some_and(is_heading)
+                    && !input.starts_with(['\r', '\n']))
+                && !t.text.is_empty()
                 && !t.text.ends_with('\n')
                 // The first paragraph of a row stands beside its mark.
                 && !(marked == Some(t.text.len()) && matches!(name.as_str(), "div" | "p")))
@@ -542,8 +558,9 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
         }
         if !matches!(
             name.as_str(),
-            "b" | "strong" | "i" | "em" | "u" | "span" | "font" | "a" | "div" | "p" | "li"
-        ) {
+            "b" | "strong" | "i" | "em" | "u" | "ins" | "span" | "font" | "a" | "div" | "p" | "li"
+        ) && !is_heading(&name)
+        {
             continue;
         }
         if stack.len() >= 24 {
@@ -554,7 +571,8 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
         match name.as_str() {
             "b" | "strong" => run.bold = true,
             "i" | "em" => run.italic = true,
-            "u" => run.underline = true,
+            "u" | "ins" => run.underline = true,
+            name if is_heading(name) => run.bold = true,
             "a" => {
                 if let Some(url) = attr(attrs, "href").filter(|v| {
                     v.len() <= 512 && (v.starts_with("https://") || v.starts_with("http://"))
@@ -932,6 +950,12 @@ pub(crate) enum Part {
     Link,
 }
 
+/// Does this property of a style say what `css` does?
+fn says(key: &str, css: &str) -> bool {
+    key.eq_ignore_ascii_case(css)
+        || css == "text-decoration" && key.eq_ignore_ascii_case("text-decoration-line")
+}
+
 /// A `text-decoration` as two: the line under the words, and those through and
 /// over them. Each keeps its color and the like.
 fn lines_of(value: &str) -> (Option<String>, Option<String>) {
@@ -953,7 +977,7 @@ pub(crate) fn without(html: &str, part: Part) -> Option<String> {
     let (tags, css, font): (&[&str], &str, Option<&str>) = match part {
         Part::Bold => (&["b", "strong"], "font-weight", None),
         Part::Italic => (&["i", "em"], "font-style", None),
-        Part::Underline => (&["u"], "text-decoration", None),
+        Part::Underline => (&["u", "ins"], "text-decoration", None),
         Part::Font => (&[], "font-family", Some("face")),
         Part::Size => (&[], "font-size", Some("size")),
         Part::Color => (&[], "color", Some("color")),
@@ -979,6 +1003,10 @@ pub(crate) fn without(html: &str, part: Part) -> Option<String> {
         if tags.iter().any(|t| bare.eq_ignore_ascii_case(t)) {
             cuts.push((at(bare)..at(bare) + bare.len(), "span".into()));
         }
+        if part == Part::Bold && is_heading(&bare.to_ascii_lowercase()) {
+            // It stays a line of its own.
+            cuts.push((at(bare)..at(bare) + bare.len(), "div".into()));
+        }
         if let Some(key) = font.filter(|_| bare.eq_ignore_ascii_case("font"))
             && let Some(value) = attr(attrs, key)
         {
@@ -996,7 +1024,7 @@ pub(crate) fn without(html: &str, part: Part) -> Option<String> {
         if let Some(style) = attr(attrs, "style") {
             let left = |d: &str| {
                 let own = d.split_once(':');
-                match own.filter(|(k, _)| k.trim().eq_ignore_ascii_case(css)) {
+                match own.filter(|(k, _)| says(k.trim(), css)) {
                     Some((k, v)) if part == Part::Underline => {
                         let (under, others) = lines_of(v);
                         if under.is_none() {

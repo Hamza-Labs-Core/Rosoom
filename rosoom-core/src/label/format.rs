@@ -3,7 +3,8 @@
 //! markup stays as it is.
 use super::rewrite::{Kind, kind};
 use super::{
-    Changed, Part, Seen, attr, css, end_of_tag, fits, lines_of, read_all, tag_parts, without,
+    Changed, Part, Seen, attr, css, end_of_tag, fits, is_heading, lines_of, read_all, says,
+    tag_parts, without,
 };
 use crate::TextBox;
 use std::collections::{BTreeMap, HashMap};
@@ -201,13 +202,16 @@ fn lowered(src: &str, part: Part) -> String {
         Part::Color => "color",
         Part::Link => "",
     };
-    let all = css(parts_of(src).1).filter(|(k, _)| k.eq_ignore_ascii_case(key));
+    let all = css(parts_of(src).1).filter(|(k, _)| says(k, key));
     let all = all.filter_map(|(k, v)| match part {
         // A line through the words stays with the paragraph.
         Part::Underline => lines_of(v).0.map(|v| format!("{k}: {v};")),
         _ => Some(format!("{k}: {v};")),
     });
-    let style: String = all.collect();
+    let mut style: String = all.collect();
+    if part == Part::Bold && is_heading(&name_of(src)) && style.is_empty() {
+        style.push_str("font-weight: bold;");
+    }
     // A quote of the other kind can be in the name of a font.
     let quote = if style.contains('"') { '\'' } else { '"' };
     format!("<span style={quote}{style}{quote}>")

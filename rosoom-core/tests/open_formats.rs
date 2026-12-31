@@ -5,7 +5,7 @@
 //! lost. As another program sees it, without Rosoom's own copy, the structure
 //! has to be there in plain OpenDocument.
 use rosoom_core::{
-    Arrow,
+    Arrow, Part,
     edit::{DiagramEdge, DiagramNode, DiagramPage, DiagramSession, NodeKind, Port},
     parse,
     write::{write_drawio, write_fodg, write_odg, write_otg},
@@ -535,5 +535,457 @@ fn a_connector_from_another_program_keeps_its_bends() {
     assert_eq!(bends.len(), 2, "{bends:?}");
     for (a, b) in bends.iter().zip([(192., 96.), (192., 192.)]) {
         assert!((a.0 - b.0).abs() < 0.5 && (a.1 - b.1).abs() < 0.5, "{a:?}");
+    }
+}
+
+/// A flat drawing of another program with these shapes.
+fn flat(shapes: &str) -> String {
+    format!(
+        r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:drawing><draw:page draw:name="P">{shapes}</draw:page></office:drawing></office:body></office:document>"#
+    )
+}
+
+/// The corners of the drawn outline on the page, before it is turned.
+fn outline(node: &DiagramNode) -> Vec<(f32, f32)> {
+    let drawn = rosoom_core::shapes::geometry(&node.source_style, node.bounds).unwrap();
+    let points = drawn.layers[0].path.points();
+    points.iter().map(|p| (p.x, p.y)).collect()
+}
+
+fn assert_near(found: &[(f32, f32)], expected: &[(f32, f32)], most: f32) {
+    assert_eq!(found.len(), expected.len(), "{found:?}");
+    for (a, b) in found.iter().zip(expected) {
+        let near = (a.0 - b.0).abs() < most && (a.1 - b.1).abs() < most;
+        assert!(near, "{found:?} is not {expected:?}");
+    }
+}
+
+/// The file as another program sees it, without the copy of Rosoom.
+fn as_others(session: &DiagramSession) -> DiagramSession {
+    open(&resaved(&write_odg(session).unwrap(), false, |xml| xml))
+}
+
+#[test]
+fn a_leaning_shape_keeps_its_corners() {
+    // Half as far to the side as it is high: 2in x 1in at (2in, 2in). As in
+    // LibreOffice, the bottom goes to the right for an angle below zero.
+    let session = open(
+        flat(r#"<draw:rect svg:width="2in" svg:height="1in" draw:transform="skewX(-0.46364761) translate(2in 2in)"><text:p>Lean</text:p></draw:rect>"#)
+            .as_bytes(),
+    );
+    let leaning = node(&session.pages()[0], "Lean");
+    let corners = [(192., 192.), (384., 192.), (432., 288.), (240., 288.)];
+    assert_near(&outline(leaning), &corners, 0.05);
+    assert_eq!(leaning.rotation_deg, 0.);
+
+    let content = text(&write_odg(&session).unwrap(), "content.xml");
+    for part in [
+        r#"draw:transform="skewX(-0.4636"#,
+        "translate(",
+        r#"draw:type="non-primitive""#,
+        r#"svg:viewBox="0 0 21600 21600""#,
+        r#"draw:enhanced-path="M 0 0 L 21600 0"#,
+    ] {
+        assert!(content.contains(part), "no {part} in {content}");
+    }
+    let again = as_others(&session);
+    let again = node(&again.pages()[0], "Lean");
+    assert_near(&outline(again), &corners, 0.1);
+    // A draw.io file has the same shape.
+    let drawio = write_drawio(&session).unwrap();
+    assert!(drawio.contains("shape=stencil("), "{drawio}");
+    let drawio = DiagramSession::from_drawio(drawio.as_bytes()).unwrap();
+    assert_near(&outline(node(&drawio.pages()[0], "Lean")), &corners, 0.05);
+}
+
+#[test]
+fn a_shape_can_lean_and_turn() {
+    let session = open(
+        flat(r#"<draw:ellipse svg:width="2in" svg:height="1in" draw:transform="skewX(-0.3) rotate(-0.5235988) translate(4in 3in)"><text:p>Both</text:p></draw:ellipse>"#)
+            .as_bytes(),
+    );
+    let before = node(&session.pages()[0], "Both");
+    assert!((before.rotation_deg - 30.).abs() < 0.01);
+    let content = text(&write_odg(&session).unwrap(), "content.xml");
+    let start = content.find(r#"draw:transform="skewX("#);
+    let transform = &content[start.expect("no skew")..];
+    let lean: f32 = transform.split(['(', ')']).nth(1).unwrap().parse().unwrap();
+    assert!((lean + 0.3).abs() < 1e-4, "{transform}");
+    let transform = &transform[..transform.find(")\"").unwrap()];
+    assert!(transform.contains(" rotate(-0.5235"), "{transform}");
+    assert!(transform.contains(" translate("), "{transform}");
+    let again = as_others(&session);
+    let after = node(&again.pages()[0], "Both");
+    assert!((after.rotation_deg - before.rotation_deg).abs() < 0.05);
+    assert_near(&outline(after), &outline(before), 0.2);
+}
+
+/// A rectangle of 2in x 1in with this transform.
+fn placed(transform: &str) -> DiagramSession {
+    let shape = format!(
+        r#"<draw:rect svg:width="2in" svg:height="1in" draw:transform="{transform}"><text:p>Lean</text:p></draw:rect>"#
+    );
+    open(flat(&shape).as_bytes())
+}
+
+/// The corners of the drawn outline where people see them.
+fn turned(session: &DiagramSession) -> Vec<(f32, f32)> {
+    let node = node(&session.pages()[0], "Lean");
+    let b = node.bounds;
+    let (x, y) = (b.x + b.w / 2., b.y + b.h / 2.);
+    let (sin, cos) = node.rotation_deg.to_radians().sin_cos();
+    outline(node)
+        .into_iter()
+        .map(|(a, b)| (a - x, b - y))
+        .map(|(a, b)| (x + a * cos - b * sin, y + a * sin + b * cos))
+        .collect()
+}
+
+#[test]
+fn shapes_lean_the_way_of_libreoffice() {
+    for (transform, corners) in [
+        (
+            "skewX(0.46364761) translate(2in 2in)",
+            [(192., 192.), (384., 192.), (336., 288.), (144., 288.)],
+        ),
+        (
+            "skewY(-0.46364761) translate(2in 2in)",
+            [(192., 192.), (384., 288.), (384., 384.), (192., 288.)],
+        ),
+        (
+            "skewY(0.46364761) translate(2in 2in)",
+            [(192., 192.), (384., 96.), (384., 192.), (192., 288.)],
+        ),
+        // First it leans, then it turns, then it moves.
+        (
+            "skewX(-0.3) rotate(-30deg) translate(4in 3in)",
+            [
+                (384., 288.),
+                (550.277, 384.),
+                (527.994, 481.986),
+                (361.718, 385.986),
+            ],
+        ),
+    ] {
+        let session = placed(transform);
+        assert_near(&turned(&session), &corners, 0.2);
+        assert_near(&turned(&as_others(&session)), &corners, 0.4);
+    }
+}
+
+#[test]
+fn an_angle_can_have_a_unit() {
+    let corners = [(192., 192.), (384., 192.), (432., 288.), (240., 288.)];
+    for angle in [
+        "-0.46364761",
+        "-0.46364761rad",
+        "-26.565051deg",
+        "-29.516724grad",
+    ] {
+        let session = placed(&format!("skewX({angle}) translate(2in 2in)"));
+        assert_near(&turned(&session), &corners, 0.1);
+    }
+    for angle in ["-0.5235988", "-30deg", "-33.333333grad", "-0.5235988rad"] {
+        let session = placed(&format!("rotate({angle}) translate(4in 3in)"));
+        let turn = node(&session.pages()[0], "Lean").rotation_deg;
+        assert!((turn - 30.).abs() < 0.01, "{angle}: {turn}");
+    }
+}
+
+/// A custom shape of 2in x 1in at (1in, 1in) with this geometry.
+fn custom(geometry: &str) -> (DiagramSession, Vec<Part>) {
+    let shape = format!(
+        r#"<draw:custom-shape svg:x="1in" svg:y="1in" svg:width="2in" svg:height="1in"><text:p>Go</text:p>{geometry}</draw:custom-shape>"#
+    );
+    let (session, unshown) = DiagramSession::from_odg(flat(&shape).as_bytes()).unwrap();
+    (session, unshown.into_iter().map(|u| u.part).collect())
+}
+
+/// A shape that is shown upright does not get the wide box of a leaning one.
+#[test]
+fn an_upright_shape_keeps_its_own_size() {
+    let shape = r#"<draw:custom-shape svg:width="2in" svg:height="1in" draw:transform="skewX(-0.46364761) translate(2in 2in)"><text:p>Down</text:p><draw:enhanced-geometry draw:type="down-arrow"/></draw:custom-shape>"#;
+    let (session, unshown) = DiagramSession::from_odg(flat(shape).as_bytes()).unwrap();
+    let parts: Vec<_> = unshown.iter().map(|u| &u.part).collect();
+    assert_eq!(parts, [&Part::SkewTransform]);
+    let down = node(&session.pages()[0], "Down");
+    let b = down.bounds;
+    assert!((b.w - 192.).abs() < 0.05, "{b:?}");
+    let middle = [(b.x + b.w / 2., b.y + b.h / 2.)];
+    assert_near(&middle, &[(312., 240.)], 0.05);
+    assert_eq!(down.rotation_deg, 90.);
+}
+
+#[test]
+fn a_path_says_more_than_the_name_of_a_shape() {
+    let corners = [
+        (96., 96.),
+        (230.4, 96.),
+        (288., 144.),
+        (230.4, 192.),
+        (96., 192.),
+    ];
+    let path =
+        r#"svg:viewBox="0 0 100 50" draw:enhanced-path="M 0 0 L 70 0 100 25 70 50 0 50 Z N""#;
+    for name in [
+        // The standard says that it has no usual outline then.
+        "",
+        r#"draw:type="rectangle""#,
+        r#"draw:type="something-new""#,
+        r#"draw:type="right-arrow" draw:modifiers="12000 4000""#,
+    ] {
+        let (session, unshown) = custom(&format!("<draw:enhanced-geometry {name} {path}/>"));
+        assert_eq!(unshown, [], "{name}");
+        assert_near(&outline(node(&session.pages()[0], "Go")), &corners, 0.05);
+    }
+}
+
+#[test]
+fn a_shape_without_a_path_is_what_its_name_says() {
+    let box_path = r#"draw:enhanced-path="M 0 0 L 21600 0 21600 21600 0 21600 0 0 Z N""#;
+    for (geometry, style) in [
+        (String::new(), "rounded=0;"),
+        ("<draw:enhanced-geometry/>".into(), "rounded=0;"),
+        (
+            format!(r#"<draw:enhanced-geometry draw:type="rectangle" {box_path}/>"#),
+            "rounded=0;",
+        ),
+        // With the usual values nothing is lost, and nothing is said.
+        (
+            r#"<draw:enhanced-geometry draw:type="right-arrow" draw:modifiers="16200 5400"/>"#
+                .into(),
+            "shape=singleArrow;",
+        ),
+    ] {
+        let (session, unshown) = custom(&geometry);
+        assert_eq!(unshown, [], "{geometry}");
+        let go = node(&session.pages()[0], "Go");
+        assert!(go.source_style.contains(style), "{geometry}");
+        assert!(!go.source_style.contains("stencil("), "{geometry}");
+    }
+}
+
+/// A name that is known does not hide the outline that the file says.
+#[test]
+fn a_literal_path_counts_more_than_a_known_name() {
+    let path =
+        r#"svg:viewBox="0 0 100 50" draw:enhanced-path="M 50 0 L 100 20 80 50 20 50 0 20 Z N""#;
+    let corners = [
+        (192., 96.),
+        (288., 134.4),
+        (249.6, 192.),
+        (134.4, 192.),
+        (96., 134.4),
+    ];
+    for name in [
+        "diamond",
+        "flowchart-decision",
+        "flowchart-document",
+        "ellipse",
+        "ooxml-diamond",
+        "down-arrow",
+    ] {
+        let geometry = format!(r#"<draw:enhanced-geometry draw:type="{name}" {path}/>"#);
+        let (session, unshown) = custom(&geometry);
+        assert_eq!(unshown, [], "{name}");
+        let go = node(&session.pages()[0], "Go");
+        assert_near(&outline(go), &corners, 0.05);
+        assert_eq!(go.rotation_deg, 0., "{name}");
+    }
+    // This one has no shape like it in draw.io.
+    let (session, unshown) = custom(
+        r#"<draw:enhanced-geometry draw:type="right-triangle" draw:enhanced-path="M 0 0 L 21600 21600 0 21600 Z N"/>"#,
+    );
+    assert_eq!(unshown, []);
+    let corners = [(96., 96.), (288., 192.), (96., 192.)];
+    assert_near(&outline(node(&session.pages()[0], "Go")), &corners, 0.05);
+}
+
+/// The usual outlines are still known by their names, as LibreOffice writes
+/// them and wherever they start.
+#[test]
+fn a_usual_path_keeps_the_known_shape() {
+    for (name, path, style) in [
+        (
+            "diamond",
+            "M 10800 0 L 21600 10800 10800 21600 0 10800 10800 0 Z N",
+            "rhombus;",
+        ),
+        (
+            "flowchart-decision",
+            "M 0 10800 L 10800 0 21600 10800 10800 21600 0 10800 Z N",
+            "rhombus;",
+        ),
+        (
+            "rectangle",
+            "M 0 21600 L 21600 21600 21600 0 0 0 Z N",
+            "rounded=0;",
+        ),
+        ("ellipse", "U 10800 10800 10800 10800 0 360 Z N", "ellipse;"),
+        (
+            "flowchart-terminator",
+            "M 3470 21600 X 0 10800 3470 0 L 18130 0 X 21600 10800 18130 21600 Z N",
+            "rounded=1;arcSize=50;",
+        ),
+        (
+            "flowchart-document",
+            "M 0 0 L 21600 0 21600 17360 C 13050 17220 13340 20770 5620 21600 2860 21100 1850 20700 0 20120 Z N",
+            "shape=document;",
+        ),
+        (
+            "flowchart-or",
+            "U 10800 10800 10800 10800 0 360 Z N M 0 10800 L 21600 10800 N M 10800 0 L 10800 21600 N",
+            "shape=orEllipse;",
+        ),
+    ] {
+        let geometry =
+            format!(r#"<draw:enhanced-geometry draw:type="{name}" draw:enhanced-path="{path}"/>"#);
+        let (session, unshown) = custom(&geometry);
+        assert_eq!(unshown, [], "{name}");
+        let raw = &node(&session.pages()[0], "Go").source_style;
+        assert!(raw.contains(style), "{name}: {}", &**raw);
+        assert!(!raw.contains("stencil("), "{name}: {}", &**raw);
+    }
+}
+
+/// How an outline is painted is a part of it.
+#[test]
+fn a_usual_path_with_other_paint_is_kept() {
+    let geometry = |paint: &str| {
+        format!(
+            r#"<draw:enhanced-geometry draw:type="diamond" draw:enhanced-path="M 10800 0 L 21600 10800 10800 21600 0 10800 Z {paint} N"/>"#
+        )
+    };
+    for (paint, filled, lined) in [("F", false, true), ("S", true, false)] {
+        let (session, unshown) = custom(&geometry(paint));
+        assert_eq!(unshown, [], "{paint}");
+        let go = node(&session.pages()[0], "Go");
+        let raw = &go.source_style;
+        assert!(raw.contains("shape=stencil("), "{paint}: {}", &**raw);
+        let drawn = rosoom_core::shapes::geometry(raw, go.bounds).unwrap();
+        let layer = &drawn.layers[0];
+        assert_eq!(
+            (layer.fill.is_some(), layer.stroke.is_some()),
+            (filled, lined),
+            "{paint}"
+        );
+    }
+}
+
+/// A shape without a fill or a line is still the shape that it was, although
+/// its path says so as well.
+#[test]
+fn a_shape_without_paint_keeps_its_name() {
+    let look = |id: &str, shape: &str, paint: &str, y: u32| {
+        format!(
+            r#"<mxCell id="{id}" value="{id}" style="{shape}{paint}" vertex="1" parent="1"><mxGeometry x="40" y="{y}" width="160" height="80" as="geometry"/></mxCell>"#
+        )
+    };
+    let hexagon = "shape=hexagon;perimeter=hexagonPerimeter2;";
+    let cells = [
+        look("Lines", hexagon, "fillColor=none;strokeColor=#0369A1;", 40),
+        look("Color", hexagon, "fillColor=#BAE6FD;strokeColor=none;", 140),
+        look("Disk", "shape=cylinder3;size=15;", "fillColor=none;", 240),
+    ]
+    .concat();
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"#
+    );
+    let again = as_others(&DiagramSession::from_drawio(xml.as_bytes()).unwrap());
+    for (label, style) in [
+        ("Lines", "shape=hexagon;"),
+        ("Color", "shape=hexagon;"),
+        ("Disk", "shape=cylinder3;"),
+    ] {
+        let raw = &node(&again.pages()[0], label).source_style;
+        assert!(raw.contains(style), "{label}: {}", &**raw);
+    }
+}
+
+/// `count` equations of a custom shape.
+fn equations(count: usize) -> String {
+    (0..count)
+        .map(|i| format!(r#"<draw:equation draw:name="f{i}" draw:formula="left+{i}"/>"#))
+        .collect()
+}
+
+/// Rosoom calculates nothing, so it does not say that nothing is lost.
+#[test]
+fn what_is_calculated_is_told_for_a_known_name() {
+    for (name, modifiers, path, count) in [
+        // LibreOffice has no equations for these.
+        ("pentagon", "", "M ?f0 0 L 21600 8260 0 8260 Z N", 1),
+        ("flowchart-decision", "", "M ?f0 0 L 21600 10800 Z N", 1),
+        ("rectangle", "", "M ?f0 0 L 21600 10800 Z N", 1),
+        ("star5", "", "M ?f0 0 L 21600 10800 Z N", 0),
+        // It has some for these, but they can be others.
+        ("hexagon", "5400", "M ?f0 0 L ?f1 0 Z N", 5),
+        ("flowchart-alternate-process", "", "M ?f0 0 L ?f1 0 Z N", 8),
+        ("right-arrow", "16200 5400", "M ?f0 0 L ?f1 0 Z N", 8),
+        ("right-arrow", "16200 5400", "M 0 $1 L $0 $1 Z N", 0),
+        ("ooxml-hexagon", "25000 115470", "M ?f0 0 L ?f1 0 Z N", 24),
+        ("round-rectangle", "3600", "M ?f7 0 X 0 ?f8 Z N", 0),
+        // These have other values.
+        ("hexagon", "5400 7", "M ?f0 0 L ?f1 0 Z N", 5),
+        ("flowchart-document", "5400", "M ?f0 0 L ?f1 0 Z N", 0),
+        // This path has a step that is not known here.
+        ("diamond", "", "M 0 0 V 1 2 3 4 5 6 7 8 N", 0),
+    ] {
+        let geometry = format!(
+            r#"<draw:enhanced-geometry draw:type="{name}" draw:modifiers="{modifiers}" draw:enhanced-path="{path}">{}</draw:enhanced-geometry>"#,
+            equations(count)
+        );
+        let (session, unshown) = custom(&geometry);
+        assert_eq!(unshown, [Part::CustomGeometry], "{geometry}");
+        // It is shown as the shape that the name means.
+        let raw = &node(&session.pages()[0], "Go").source_style;
+        assert!(!raw.contains("stencil("), "{geometry}");
+    }
+    let geometry = format!(
+        r#"<draw:enhanced-geometry draw:type="hexagon">{}</draw:enhanced-geometry>"#,
+        equations(1)
+    );
+    let (session, unshown) = custom(&geometry);
+    assert_eq!(unshown, [Part::CustomGeometry]);
+    let raw = &node(&session.pages()[0], "Go").source_style;
+    assert!(raw.contains("shape=hexagon;"), "{}", &**raw);
+}
+
+#[test]
+fn an_adjusted_shape_that_is_calculated_is_told() {
+    for geometry in [
+        r#"draw:type="round-rectangle" draw:modifiers="10000" draw:enhanced-path="M ?f7 0 X 0 ?f8 Z N""#,
+        r#"draw:type="right-arrow" draw:modifiers="5000 9000" draw:enhanced-path="M 0 $1 L $0 $1 Z N""#,
+    ] {
+        let (_, unshown) = custom(&format!("<draw:enhanced-geometry {geometry}/>"));
+        assert_eq!(unshown, [Part::CustomGeometry], "{geometry}");
+    }
+}
+
+#[test]
+fn a_custom_outline_of_another_program_is_kept() {
+    let arrow = r#"<draw:custom-shape svg:x="1in" svg:y="1in" svg:width="2in" svg:height="1in"><text:p>Go</text:p><draw:enhanced-geometry draw:type="non-primitive" svg:viewBox="0 0 100 50" draw:enhanced-path="M 0 0 L 70 0 100 25 70 50 0 50 Z N"/></draw:custom-shape>"#;
+    let session = open(flat(arrow).as_bytes());
+    let corners = [
+        (96., 96.),
+        (230.4, 96.),
+        (288., 144.),
+        (230.4, 192.),
+        (96., 192.),
+    ];
+    assert_near(&outline(node(&session.pages()[0], "Go")), &corners, 0.05);
+    let again = as_others(&session);
+    assert_near(&outline(node(&again.pages()[0], "Go")), &corners, 0.1);
+}
+
+#[test]
+fn a_calculated_outline_is_still_told() {
+    for path in ["M ?f0 0 L 100 50 Z N", "M 0 0 V 1 2 3 4 5 6 7 8 N"] {
+        let shape = format!(
+            r#"<draw:custom-shape svg:x="1in" svg:y="1in" svg:width="2in" svg:height="1in"><text:p>Sum</text:p><draw:enhanced-geometry draw:type="non-primitive" draw:enhanced-path="{path}"/></draw:custom-shape>"#
+        );
+        let (session, unshown) = DiagramSession::from_odg(flat(&shape).as_bytes()).unwrap();
+        assert_eq!(unshown.len(), 1, "{path}: {unshown:?}");
+        assert_eq!(node(&session.pages()[0], "Sum").bounds.w, 192.);
     }
 }

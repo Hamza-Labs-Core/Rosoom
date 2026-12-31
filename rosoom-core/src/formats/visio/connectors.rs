@@ -94,6 +94,7 @@ impl Route {
         edge: &DiagramEdge,
         a: Point,
         b: Point,
+        walls: Option<&crate::edit::Walls>,
     ) -> Self {
         if let Some(spans) = spans(edge) {
             return Self {
@@ -101,11 +102,12 @@ impl Route {
                 spans,
             };
         }
-        if edge.waypoints.is_empty() {
-            let ways = [edge.from_node, edge.to_node].map(|end| {
-                end.and_then(|(id, port)| nodes.get(&id).map(|n| way(port, n.rotation_deg)))
-                    .unwrap_or_default()
-            });
+        let ways = [edge.from_node, edge.to_node].map(|end| {
+            end.and_then(|(id, port)| nodes.get(&id).map(|n| way(port, n.rotation_deg)))
+                .unwrap_or_default()
+        });
+        let detour = walls.and_then(|walls| walls.around(edge, [a, b], ways, &edge.waypoints));
+        if detour.is_none() && edge.waypoints.is_empty() {
             let [p, q] = curve_controls(a, b, ways);
             return Self {
                 points: vec![a, p, q, b],
@@ -114,7 +116,10 @@ impl Route {
         }
         // Draw.io joins successive quadratic segments at the midpoint of
         // adjacent controls, a clamped uniform quadratic B-spline.
-        let points = polygon(edge, a, b);
+        let points = match detour {
+            Some(detour) => std::iter::once(a).chain(detour.points).chain([b]).collect(),
+            None => polygon(edge, a, b),
+        };
         let n = points.len();
         let knots = [0., 0., 0.]
             .into_iter()

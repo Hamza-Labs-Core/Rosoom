@@ -13,6 +13,7 @@ use crate::edit::{
     resolve_page_connectors, rotate_point, style_value,
 };
 use crate::embedded::Content;
+use crate::shapes::outline;
 use crate::{Arrow, Box2, Color};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -288,6 +289,10 @@ pub(super) fn key_of(node: &DiagramNode) -> &str {
 /// What OpenDocument calls a shape. One that it has no name for gets one of
 /// Rosoom's, and other programs draw its outline.
 fn shape_type(key: &str, style: &str) -> String {
+    if key == outline::KEY {
+        // Its outline says it all, for every program.
+        return "non-primitive".to_owned();
+    }
     let way = style_value(style, "direction").unwrap_or("east");
     let flipped = |k| style_value(style, k) == Some("1");
     let (over, down) = (flipped("flipH"), flipped("flipV"));
@@ -336,13 +341,22 @@ fn shape_type(key: &str, style: &str) -> String {
     }
 }
 
-/// The drawn outline of a shape in the grid, and where its text goes.
-fn geometry(node: &DiagramNode) -> (String, String) {
+/// The box of a shape that leans before it does: as high, and not as wide.
+fn unleant(b: Box2, lean: f32) -> Box2 {
+    let side = b.w * lean.abs();
+    Box2::new(b.x + side / 2., b.y, b.w - side, b.h)
+}
+
+/// The drawn outline of a shape in the grid, and where its text goes. For one
+/// that leans, that is the outline before the skew.
+fn geometry(node: &DiagramNode, lean: f32) -> (String, String) {
     use usvg::tiny_skia_path::{PathSegment, Point};
-    let b = node.bounds;
+    let all = node.bounds;
+    let b = unleant(all, lean);
     let place = |p: Point| {
         let at = |v: f32, from: f32, size: f32| ((v - from) / size.max(0.01) * GRID).round() as i32;
-        format!(" {} {}", at(p.x, b.x, b.w), at(p.y, b.y, b.h))
+        let aside = ((p.y - all.y) / all.h.max(0.01) - 0.5) * lean * all.w;
+        format!(" {} {}", at(p.x - aside, b.x, b.w), at(p.y, b.y, b.h))
     };
     let mut path = String::new();
     let mut area = "0 0 21600 21600".to_owned();
@@ -390,7 +404,7 @@ fn geometry(node: &DiagramNode) -> (String, String) {
             path.push_str(" N");
         }
         let t = outline.text_rect;
-        if t.w > 1. && t.h > 1. {
+        if t.w > 1. && t.h > 1. && lean == 0. {
             let (from, to) = (
                 place(Point::from_xy(t.x, t.y)),
                 place(Point::from_xy(t.x + t.w, t.y + t.h)),
@@ -872,6 +886,26 @@ impl Drawing {
         }
     }
 
+    /// `place` for a shape that leans: from its corner to the side, then turned,
+    /// and then moved so that its middle is where it was.
+    fn place_leaning(&mut self, all: Box2, turn: f32, lean: f32) {
+        let b = unleant(all, lean);
+        let slope = lean * all.w / all.h.max(0.01);
+        let (x, y) = all.center();
+        let middle = (b.w / 2. + slope * b.h / 2., b.h / 2.);
+        let (dx, dy) = rotate_point(middle, (0., 0.), turn);
+        // The angles run against the clock here, that of the skew as well.
+        let mut steps = format!("skewX({:.8})", -f64::from(slope).atan());
+        if turn.abs() > 0.01 {
+            steps.push_str(&format!(" rotate({:.8})", -f64::from(turn).to_radians()));
+        }
+        steps.push_str(&format!(" translate({} {})", pt(x - dx), pt(y - dy)));
+        attr(&mut self.body, "draw:transform", &steps);
+        for (name, v) in [("svg:width", b.w), ("svg:height", b.h)] {
+            attr(&mut self.body, name, &pt(v));
+        }
+    }
+
     fn shape(&mut self, scene: &Scene, node: &DiagramNode) -> Result<()> {
         let link = scene.link(node.data.as_deref());
         if let Some(link) = &link {
@@ -1229,7 +1263,16 @@ impl Drawing {
         self.body.push_str(&format!("<draw:{element}"));
         attr(&mut self.body, "draw:style-name", &look);
         self.identity(scene, node);
-        self.place(node.bounds, turn);
+        let lean = if element == "custom-shape" {
+            outline::lean(style)
+        } else {
+            0.
+        };
+        if lean == 0. {
+            self.place(node.bounds, turn);
+        } else {
+            self.place_leaning(node.bounds, turn, lean);
+        }
         if element == "rect" && (node.kind == NodeKind::RoundedRect || node.radius.is_some()) {
             attr(
                 &mut self.body,
@@ -1250,7 +1293,7 @@ impl Drawing {
             self.paragraphs(words);
         }
         if element == "custom-shape" {
-            let (path, area) = geometry(node);
+            let (path, area) = geometry(node, lean);
             self.body
                 .push_str("<draw:enhanced-geometry svg:viewBox=\"0 0 21600 21600\"");
             attr(&mut self.body, "draw:type", &shape_type(key, style));

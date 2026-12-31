@@ -394,6 +394,10 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
         );
         ensure!(tag(n) != "svg" || n == root, "nested viewport");
         for a in n.attributes() {
+            // The name of a layer can be any words, and nothing reads them.
+            if embedded && a.namespace() == Some(crate::write::INKSCAPE) && a.name() == "label" {
+                continue;
+            }
             let v = a.value().to_ascii_lowercase();
             if matches!(
                 a.name(),

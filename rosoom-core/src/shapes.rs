@@ -7,6 +7,7 @@ pub(crate) mod engineering;
 pub(crate) mod enterprise;
 pub mod floorplan;
 pub(crate) mod mockups;
+pub(crate) mod outline;
 use anyhow::Context;
 
 pub struct Entry {
@@ -2073,6 +2074,10 @@ pub fn key(raw: &str) -> &str {
                     crate::formats::drawio::said(raw, "rosoomMockup")
                         .filter(|k| mockups::lines(k).is_some())
                 })
+                .or_else(|| {
+                    (crate::formats::drawio::said(raw, outline::KEY) == Some("1"))
+                        .then_some(outline::KEY)
+                })
                 .unwrap_or(stencil)
         }
         "" | "rect" => "rectangle",
@@ -2091,8 +2096,10 @@ pub fn key(raw: &str) -> &str {
 }
 pub fn unknown(raw: &str) -> Option<&str> {
     let k = key(raw);
-    if matches!(k, "mxgraph.bpmn.task2" | "mxgraph.bpmn.data2")
-        || enterprise::is_known(k)
+    if matches!(
+        k,
+        "mxgraph.bpmn.task2" | "mxgraph.bpmn.data2" | outline::KEY
+    ) || enterprise::is_known(k)
         || floorplan::is_known(k)
         || engineering::is_known(k)
     {
@@ -2326,9 +2333,13 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
         }
     }
 
-    let mut g = match figures::draw(k, raw, &get, b)? {
+    let own = (k == outline::KEY).then(|| outline::draw(raw, b)).flatten();
+    let mut g = match own {
         Some(g) => g,
-        None => preset_geometry(preset, b, &adj)?,
+        None => match figures::draw(k, raw, &get, b)? {
+            Some(g) => g,
+            None => preset_geometry(preset, b, &adj)?,
+        },
     };
     let mut path = PathBuilder::new();
     let mut line = |pts: &[(f32, f32)]| {

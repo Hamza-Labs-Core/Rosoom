@@ -92,7 +92,8 @@ fn standalone_svg_exports_offline_vector_math_without_scripts_or_network() {
     assert!(!svg.contains("<script"), "SVG must contain zero scripts");
     let svg_without_xmlns = svg
         .replace("http://www.w3.org/2000/svg", "")
-        .replace("http://www.w3.org/1999/xlink", "");
+        .replace("http://www.w3.org/1999/xlink", "")
+        .replace("http://www.inkscape.org/namespaces/inkscape", "");
     assert!(
         !svg_without_xmlns.contains("http://") && !svg_without_xmlns.contains("https://"),
         "SVG must perform zero external network fetches: {svg}"

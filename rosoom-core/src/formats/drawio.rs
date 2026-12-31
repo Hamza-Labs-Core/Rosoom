@@ -33,7 +33,7 @@ fn decode(b: &[u8]) -> Result<String> {
 fn expand(r: impl Read, len: usize) -> Result<Vec<u8>> {
     read_limit(r, XML_LIMIT.min(len * 150))
 }
-fn metadata(data: &[u8]) -> Result<String> {
+pub(super) fn metadata(data: &[u8]) -> Result<String> {
     if data.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'<') {
         return Ok(std::str::from_utf8(data)?.to_owned());
     }
@@ -2721,7 +2721,7 @@ pub(crate) fn dash_style(dash: &[f32]) -> String {
 /// The parts of a connector's style that the writer has no other place for.
 /// A new way of the connector would not get along with `noEdgeStyle`.
 fn spare_style(raw: &str) -> Option<std::sync::Arc<str>> {
-    const READ: [&str; 50] = [
+    const READ: [&str; 52] = [
         "edgeStyle",
         "noEdgeStyle",
         "elbow",
@@ -2750,6 +2750,8 @@ fn spare_style(raw: &str) -> Option<std::sync::Arc<str>> {
         "rosoomAutoDot",
         "rosoomRoute",
         crate::edit::CURVE_MARK,
+        crate::edit::DETOUR_MARK,
+        crate::edit::DETOUR_PINS,
         "jettySize",
         "sourceJettySize",
         "targetJettySize",
@@ -2835,6 +2837,9 @@ pub(crate) fn embedded(bytes: &[u8]) -> Result<Option<String>> {
     ensure!(bytes.len() <= USUAL.file, crate::FILE_TOO_LARGE);
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return png(bytes).map(Some);
+    }
+    if super::pdf::is(bytes) {
+        return super::pdf::diagram(bytes).map(Some);
     }
     if let Some(xml) = web_xml(bytes)? {
         return Ok(Some(xml));
@@ -3530,6 +3535,15 @@ fn editable_groups(
                 },
                 data: crate::placeholders::data(c),
             };
+            if edge.curved
+                && let Some(mark) = st.get(crate::edit::DETOUR_MARK)
+                && let pins = st.get(crate::edit::DETOUR_PINS).copied()
+                && let Some(bends) = crate::edit::pins_of(mark, pins, &edge.waypoints)
+            {
+                // The rest of the points went around other shapes, and does so
+                // again from here.
+                edge.waypoints = bends;
+            }
             let mark = st.get(crate::edit::CURVE_MARK).copied();
             if (is_sleek || mark.is_some()) && edge.curved && edge.waypoints.len() == 2 {
                 // Rosoom wrote these two points for a curve it shapes itself,

@@ -183,8 +183,9 @@ fn placeholders_are_printed_as_their_values() {
 
 #[test]
 fn poster_guides_describe_the_print_controls() {
-    let paper = Paper::new(&session("orders-en.drawio"), 0, "Orders").unwrap();
-    let config = paper.config(false);
+    let drawing = session("orders-en.drawio");
+    let paper = Paper::new(&drawing, 0, "Orders").unwrap();
+    let config = paper.with_diagram(&drawing).config(false);
     for (arabic, guide, example) in [
         (
             false,
@@ -198,7 +199,7 @@ fn poster_guides_describe_the_print_controls() {
         ),
     ] {
         assert!(guide.contains(example));
-        for id in ["labels", "marks", "overlap"] {
+        for id in ["labels", "marks", "overlap", "diagram"] {
             let extra = config.extras.iter().find(|e| e.id == id).unwrap();
             assert!(guide.contains(if arabic { extra.label.1 } else { extra.label.0 }));
         }
@@ -682,5 +683,113 @@ fn print_window_captures() {
                 .unwrap();
         }
         ui.hide().unwrap();
+    }
+}
+
+/// One switch puts the diagram into the PDF. Without it the PDF is only pages.
+#[test]
+fn a_pdf_can_hold_the_diagram() -> anyhow::Result<()> {
+    let mut drawing = session("orders-en.drawio");
+    drawing.add_page("ملاحظات", 400., 300.)?;
+    let paper = Paper::new(&drawing, 0, "Orders")?;
+    let offered = |paper: &Paper| {
+        let extras = paper.config(false).extras;
+        extras.iter().any(|extra| extra.id == "diagram")
+    };
+    assert!(!offered(&paper));
+    let paper = paper.with_diagram(&drawing);
+    assert!(offered(&paper));
+
+    let mut setup = paper.config(false).setup;
+    let plain = build(&paper, &setup);
+    let word = b"vnd.jgraph.mxfile";
+    let place = |pdf: &[u8]| pdf.windows(word.len()).position(|part| part == word);
+    assert_eq!(place(&plain.pdf), None);
+    assert!(DiagramSession::from_drawio(&plain.pdf).is_err());
+
+    setup.options.insert("diagram", 1);
+    let job = build(&paper, &setup);
+    let read = DiagramSession::from_drawio(&job.pdf)?;
+    let xml = |s: &DiagramSession| rosoom_core::write::write_drawio(s).unwrap();
+    assert_eq!(xml(&read), xml(&drawing));
+    // The pages look the same, and the window tells what is in the file.
+    assert_eq!(job.sheets, plain.sheets);
+    let look = |job: &Printout| {
+        let pdf = Preview::open(Arc::new(job.pdf.clone())).unwrap();
+        pdf.page(0, 1., &Cancel::default()).unwrap().rgba
+    };
+    assert!(look(&job) == look(&plain), "the page changed");
+    assert_eq!(job.notes.len(), plain.notes.len() + 1);
+    assert!(!job.partial);
+
+    // draw.io looks for these words, and unpacks what comes two bytes after
+    // the line of the stream. It takes no other version of PDF.
+    assert!(job.pdf.starts_with(b"%PDF-1.7"));
+    let at = place(&job.pdf).expect("no diagram");
+    assert!(job.pdf[..at].ends_with(b"application#2F"));
+    let before = &job.pdf[at.saturating_sub(100)..at];
+    assert!(before.windows(12).any(|part| part == b"EmbeddedFile"));
+    let rest = &job.pdf[at..at + 1024];
+    let start = rest.windows(7).position(|part| part == b"stream\n");
+    let start = start.expect("no stream") + 7;
+    assert_eq!(rest[start] & 15, 8, "not packed");
+    let head = u16::from_be_bytes([rest[start], rest[start + 1]]);
+    assert!(head.is_multiple_of(31), "not packed");
+
+    // Other readers find it in the list of attached files.
+    let pdf = lopdf::Document::load_mem(&job.pdf)?;
+    let names = pdf.get_dictionary(pdf.catalog()?.get(b"Names")?.as_reference()?)?;
+    let files = names.get(b"EmbeddedFiles")?.as_dict()?;
+    assert_eq!(files.get(b"Names")?.as_array()?.len(), 2);
+    keep("editable", &job, &[&["Orders cluster", "Load balancer"]]);
+    Ok(())
+}
+
+/// Without a window, all pages are in the file.
+#[test]
+fn the_command_line_makes_an_editable_pdf() -> anyhow::Result<()> {
+    let mut drawing = session("web-ar.drawio");
+    drawing.add_page("Empty", 400., 300.)?;
+    let pdf = print::editable_pdf(&drawing, "Web")?;
+    assert_eq!(lopdf::Document::load_mem(&pdf)?.page_iter().count(), 2);
+    let read = DiagramSession::from_drawio(&pdf)?;
+    assert_eq!(read.pages().len(), 2);
+    assert_eq!(read.pages()[0].nodes.len(), drawing.pages()[0].nodes.len());
+    Ok(())
+}
+
+/// A PDF that is written without a window has every page, or is not written.
+#[test]
+fn an_editable_pdf_leaves_out_no_page() {
+    let session = session("orders-en.drawio");
+    let page = |name: &str, width: f32, groups: usize| {
+        let mut page = rosoom_core::Page::new(name, width, 1169.);
+        let words = rosoom_core::Item::Text(rosoom_core::TextBox {
+            bounds: rosoom_core::Box2::new(100., 100., 400., 80.),
+            text: name.into(),
+            size: 24.,
+            ..Default::default()
+        });
+        page.items = vec![(0..groups).fold(words, |item, _| rosoom_core::Item::Group {
+            opacity: 1.,
+            transform: rosoom_core::Transform::identity(),
+            clip: None,
+            items: vec![item],
+        })];
+        Arc::new(page)
+    };
+    let written = |pages: &[Arc<rosoom_core::Page>]| {
+        let paper = Paper::viewed(pages, 0, "Plan").unwrap();
+        paper.with_diagram(&session).editable_pdf()
+    };
+    let good = page("Good", 827., 1);
+    let pdf = written(&[good.clone(), good.clone()]).unwrap();
+    let pages = lopdf::Document::load_mem(&pdf).unwrap().page_iter().count();
+    assert_eq!(pages, 2);
+    assert!(DiagramSession::from_drawio(&pdf).is_ok());
+    // One that has no size, and one that fails while it is drawn.
+    for bad in [page("Bad", f32::NAN, 1), page("Deep", 827., 80)] {
+        assert!(written(&[good.clone(), bad.clone()]).is_err());
+        assert!(written(&[bad, good.clone()]).is_err());
     }
 }

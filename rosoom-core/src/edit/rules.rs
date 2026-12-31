@@ -4,8 +4,14 @@
 //! gateways without branch labels or with a single branch, start events with
 //! incoming edges, end events with outgoing edges, and unlabelled shapes.
 //!
+//! BPMN 2.0 also says which flows go where: sequence flows stay in their pool
+//! and message flows leave it, an event-based gateway leads to events, and a
+//! boundary event only starts a flow. Those checks look at BPMN alone, so that
+//! dashed lines and lanes of other diagrams stay free.
+//!
 //! Per-cell and per-rule ignores persist cleanly in `.drawio` `<object>`
 //! attributes without breaking draw.io compatibility.
+use super::state::Hidden;
 use super::*;
 use crate::formats::drawio;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -24,10 +30,16 @@ pub enum DiagramRule {
     StartWithIncoming,
     EndWithOutgoing,
     UnlabelledShape,
+    SequenceFlowAcrossPools,
+    MessageFlowInsidePool,
+    EventGatewayTarget,
+    BoundaryWithIncoming,
+    CompensationSequenceFlow,
+    EmptyContainer,
 }
 
 impl DiagramRule {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 14] = [
         Self::LooseConnector,
         Self::StepWithoutEntry,
         Self::StepWithoutExit,
@@ -36,6 +48,12 @@ impl DiagramRule {
         Self::StartWithIncoming,
         Self::EndWithOutgoing,
         Self::UnlabelledShape,
+        Self::SequenceFlowAcrossPools,
+        Self::MessageFlowInsidePool,
+        Self::EventGatewayTarget,
+        Self::BoundaryWithIncoming,
+        Self::CompensationSequenceFlow,
+        Self::EmptyContainer,
     ];
 
     pub fn code(self) -> &'static str {
@@ -48,6 +66,12 @@ impl DiagramRule {
             Self::StartWithIncoming => "start-incoming",
             Self::EndWithOutgoing => "end-outgoing",
             Self::UnlabelledShape => "unlabelled-shape",
+            Self::SequenceFlowAcrossPools => "sequence-across-pools",
+            Self::MessageFlowInsidePool => "message-inside-pool",
+            Self::EventGatewayTarget => "event-gateway-target",
+            Self::BoundaryWithIncoming => "boundary-incoming",
+            Self::CompensationSequenceFlow => "compensation-sequence",
+            Self::EmptyContainer => "empty-container",
         }
     }
 
@@ -74,6 +98,18 @@ impl DiagramRule {
             (Self::EndWithOutgoing, true) => "حدث نهاية له موصل صادر",
             (Self::UnlabelledShape, false) => "Shape without a label",
             (Self::UnlabelledShape, true) => "شكل بلا تسمية",
+            (Self::SequenceFlowAcrossPools, false) => "Sequence flow between pools",
+            (Self::SequenceFlowAcrossPools, true) => "تدفق تسلسلي بين حوضين",
+            (Self::MessageFlowInsidePool, false) => "Message flow inside one pool",
+            (Self::MessageFlowInsidePool, true) => "تدفق رسائل داخل حوض واحد",
+            (Self::EventGatewayTarget, false) => "Event-based gateway with a wrong target",
+            (Self::EventGatewayTarget, true) => "بوابة أحداث تؤدي إلى هدف غير صالح",
+            (Self::BoundaryWithIncoming, false) => "Boundary event with incoming flow",
+            (Self::BoundaryWithIncoming, true) => "حدث حدّي له تدفق وارد",
+            (Self::CompensationSequenceFlow, false) => "Compensation event with sequence flow",
+            (Self::CompensationSequenceFlow, true) => "حدث تعويض يخرج منه تدفق تسلسلي",
+            (Self::EmptyContainer, false) => "Empty pool or sub-process",
+            (Self::EmptyContainer, true) => "حوض أو عملية فرعية بلا محتوى",
         }
     }
 }
@@ -253,6 +289,191 @@ fn classify_node(node: &DiagramNode, container_ids: &HashSet<u64>) -> Option<Flo
     Some(FlowRole::Step)
 }
 
+/// What a connector means in BPMN, by the way it is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Flow {
+    Sequence,
+    Message,
+    Association,
+}
+
+fn flow_of(edge: &DiagramEdge) -> Flow {
+    match edge.stroke.dash[..] {
+        [] => Flow::Sequence,
+        // Dots, not dashes.
+        [first, ..] if first <= edge.stroke.width.max(1.) * 1.6 => Flow::Association,
+        _ => Flow::Message,
+    }
+}
+
+/// The line starts with the circle that only a message flow has.
+fn starts_as_message(edge: &DiagramEdge) -> bool {
+    edge.stroke.start_arrow
+        && matches!(
+            edge.stroke.start_kind,
+            crate::Arrow::Oval | crate::Arrow::Circle
+        )
+}
+
+fn bpmn_key(node: &DiagramNode) -> Option<&str> {
+    Some(crate::shapes::key(&node.source_style)).filter(|k| k.starts_with("mxgraph.bpmn."))
+}
+
+/// The pools of a page, and what is in them.
+struct Pools<'a> {
+    nodes: HashMap<u64, &'a DiagramNode>,
+    /// The outermost lanes, each true once it is known to be a pool of BPMN.
+    pools: HashMap<u64, bool>,
+    /// Those that hold more than their own lanes.
+    filled: HashSet<u64>,
+}
+
+impl<'a> Pools<'a> {
+    fn of(page: &'a DiagramPage, hidden: &Hidden) -> Self {
+        let mut out = Self {
+            nodes: page.nodes.iter().map(|n| (n.id, n)).collect(),
+            pools: HashMap::new(),
+            filled: HashSet::new(),
+        };
+        for n in &page.nodes {
+            if let Some(pool) = out.pool_of(n.id) {
+                // A single lane can be a class or a list just as well.
+                let lane = n.source_style.lanes() != lane::Lanes::None;
+                let known = (lane && n.id != pool) || bpmn_key(n).is_some();
+                *out.pools.entry(pool).or_default() |= known;
+                if !lane && !n.group {
+                    out.filled.insert(pool);
+                }
+            }
+        }
+        // A closed pool has nothing in it that tells what it is. What it sends
+        // and receives does, and so do the steps at the other end, which can be
+        // in a closed pool themselves.
+        let mut closed = Vec::new();
+        let mut linked: HashMap<u64, Vec<u64>> = HashMap::new();
+        for e in &page.edges {
+            let flow = flow_of(e);
+            let (Some((from, _)), Some((to, _))) = (e.from_node, e.to_node) else {
+                continue;
+            };
+            if flow == Flow::Association || page.layers[e.layer].hidden || e.hidden(hidden) {
+                continue;
+            }
+            let mail = flow == Flow::Message && starts_as_message(e);
+            for (id, other) in [(from, to), (to, from)] {
+                if out.pools.get(&id) != Some(&false) || out.filled.contains(&id) {
+                    continue;
+                }
+                if mail || out.side(other).is_some() {
+                    closed.push(id);
+                } else if let Some(pool) = out.pool_of(other) {
+                    linked.entry(pool).or_default().push(id);
+                }
+            }
+        }
+        // Each one that is found tells about those that it is linked to.
+        while let Some(id) = closed.pop() {
+            out.pools.insert(id, true);
+            closed.extend(linked.remove(&id).unwrap_or_default());
+        }
+        out
+    }
+
+    /// The outermost lane that a shape is in, or that it is.
+    fn pool_of(&self, id: u64) -> Option<u64> {
+        let (mut at, mut pool) = (Some(id), None);
+        for _ in 0..64 {
+            let Some(n) = at.and_then(|id| self.nodes.get(&id)) else {
+                break;
+            };
+            if n.source_style.lanes() != lane::Lanes::None {
+                pool = Some(n.id);
+            }
+            at = n.group_id;
+        }
+        pool
+    }
+
+    /// The pool of a step, or None inside when nobody has drawn one around it.
+    /// None when this is no step of BPMN.
+    fn side(&self, id: u64) -> Option<Option<u64>> {
+        match self.pool_of(id) {
+            Some(pool) => (self.pools.get(&pool) == Some(&true)).then_some(Some(pool)),
+            None => bpmn_key(self.nodes.get(&id)?).map(|_| None),
+        }
+    }
+
+    /// Are both ends steps of BPMN, of two different processes?
+    fn apart(&self, from: u64, to: u64) -> bool {
+        matches!((self.side(from), self.side(to)), (Some(a), Some(b)) if a != b)
+    }
+
+    /// A pool with nothing in it but lanes.
+    fn is_closed(&self, id: u64) -> bool {
+        self.pools.get(&id) == Some(&true) && !self.filled.contains(&id)
+    }
+
+    /// `pool_of` for both ends of a line, if both are in pools of BPMN.
+    fn between(&self, from: u64, to: u64) -> Option<(u64, u64)> {
+        let known = |id: u64| {
+            self.pool_of(id)
+                .filter(|pool| self.pools.get(pool) == Some(&true))
+        };
+        Some((known(from)?, known(to)?))
+    }
+
+    fn are_bpmn(&self, ids: [u64; 2]) -> bool {
+        let steps = |id: &u64| self.nodes.get(id).is_some_and(|n| bpmn_key(n).is_some());
+        ids.iter().all(steps)
+    }
+}
+
+/// A gateway that waits for one of several events.
+fn waits_for_events(node: &DiagramNode) -> bool {
+    let said = |k: &str| drawio::said(&node.source_style, k).unwrap_or("");
+    bpmn_key(node) == Some("mxgraph.bpmn.gateway2")
+        && matches!(said("symbol"), "multiple" | "parallelMultiple")
+        && matches!(said("gwType"), "" | "none")
+}
+
+fn is_receive_task(node: &DiagramNode) -> bool {
+    bpmn_key(node) == Some("mxgraph.bpmn.task2")
+        && drawio::said(&node.source_style, "taskMarker") == Some("receive")
+}
+
+/// Is this event on the border of the other shape?
+fn is_attached(event: &DiagramNode, to: &DiagramNode) -> bool {
+    let ((x, y), b) = (event.bounds.center(), to.bounds);
+    let half = event.bounds.w.max(event.bounds.h) / 2.;
+    let within =
+        |by: f32| x >= b.x - by && x <= b.x + b.w + by && y >= b.y - by && y <= b.y + b.h + by;
+    event.group_id == Some(to.id) || (within(half) && !within(-half))
+}
+
+/// Can an event-based gateway lead here?
+fn can_be_awaited(node: &DiagramNode) -> bool {
+    let said = |k: &str| drawio::said(&node.source_style, k).unwrap_or("");
+    match bpmn_key(node) {
+        Some("mxgraph.bpmn.event") => {
+            said("outline") == "catching"
+                && matches!(
+                    said("symbol"),
+                    "message" | "timer" | "conditional" | "signal" | "multiple"
+                )
+        }
+        _ => is_receive_task(node),
+    }
+}
+
+/// A sub-process that is drawn open. A closed one has a plus sign instead of
+/// what is in it.
+fn is_open_subprocess(node: &DiagramNode) -> bool {
+    let said = |k: &str| drawio::said(&node.source_style, k).unwrap_or("");
+    bpmn_key(node) == Some("mxgraph.bpmn.task2")
+        && matches!(said("bpmnShapeType"), "subprocess" | "transaction")
+        && said("isLoopSub") != "1"
+}
+
 fn is_closed_outline(edge: &DiagramEdge) -> bool {
     edge.from_node.is_none()
         && edge.to_node.is_none()
@@ -316,6 +537,35 @@ fn finding_messages(rule: DiagramRule, detail_count: usize) -> (String, String) 
             "This shape has no label.".into(),
             "هذا الشكل بلا تسمية.".into(),
         ),
+        DiagramRule::SequenceFlowAcrossPools => (
+            "A sequence flow cannot leave its pool. Use a message flow between pools.".into(),
+            "لا يخرج التدفق التسلسلي من حوضه. استخدم تدفق رسائل بين الأحواض.".into(),
+        ),
+        DiagramRule::MessageFlowInsidePool => (
+            "A message flow connects two pools. Use a sequence flow inside one pool.".into(),
+            "يربط تدفق الرسائل بين حوضين. استخدم تدفقًا تسلسليًا داخل الحوض الواحد.".into(),
+        ),
+        DiagramRule::EventGatewayTarget => (
+            format!(
+                "An event-based gateway leads to catching events, or to receive tasks in place of message events. Nothing else leads to them, and the tasks have no boundary events ({detail_count} wrong)."
+            ),
+            format!(
+                "تؤدي بوابة الأحداث إلى أحداث التقاط، أو إلى مهام استقبال بدل أحداث الرسائل. ولا يؤدي إليها غير البوابة، ولا أحداث حدّية على المهام ({detail_count} مخالف)."
+            ),
+        ),
+        DiagramRule::BoundaryWithIncoming => (
+            "A boundary event cannot have incoming sequence flows.".into(),
+            "لا يجوز أن يدخل تدفق تسلسلي إلى حدث حدّي.".into(),
+        ),
+        DiagramRule::CompensationSequenceFlow => (
+            "A compensation event leads to its task by an association, not by a sequence flow."
+                .into(),
+            "يصل حدث التعويض إلى مهمته بارتباط، لا بتدفق تسلسلي.".into(),
+        ),
+        DiagramRule::EmptyContainer => (
+            "This pool or sub-process has nothing in it.".into(),
+            "لا يحتوي هذا الحوض أو العملية الفرعية على شيء.".into(),
+        ),
     }
 }
 
@@ -376,6 +626,15 @@ impl DiagramSession {
                 .filter_map(|n| n.group_id)
                 .collect();
 
+            let pools = Pools::of(&shown, &hidden);
+            // Between two pools a message can come to a start and leave an end.
+            let is_mail = |e: &&DiagramEdge| {
+                flow_of(e) == Flow::Message
+                    && e.from_node
+                        .zip(e.to_node)
+                        .is_some_and(|((from, _), (to, _))| pools.apart(from, to))
+            };
+
             let mut incoming: HashMap<u64, Vec<&DiagramEdge>> = HashMap::new();
             let mut outgoing: HashMap<u64, Vec<&DiagramEdge>> = HashMap::new();
 
@@ -402,6 +661,36 @@ impl DiagramSession {
                     (Some(u), Some(v)) => {
                         outgoing.entry(u).or_default().push(edge);
                         incoming.entry(v).or_default().push(edge);
+                        let rule = match (flow_of(edge), pools.between(u, v)) {
+                            (Flow::Sequence, Some((a, b))) if a != b => {
+                                DiagramRule::SequenceFlowAcrossPools
+                            }
+                            // Also from a process that has no pool around it.
+                            (Flow::Sequence, None)
+                                if (pools.is_closed(u) || pools.is_closed(v))
+                                    && pools.apart(u, v) =>
+                            {
+                                DiagramRule::SequenceFlowAcrossPools
+                            }
+                            (Flow::Message, Some((a, b)))
+                                if a == b
+                                    && (starts_as_message(edge) || pools.are_bpmn([u, v])) =>
+                            {
+                                DiagramRule::MessageFlowInsidePool
+                            }
+                            _ => continue,
+                        };
+                        if !page_ignored.contains(&rule) && !cell_ignored.contains(&rule) {
+                            let (message_en, message_ar) = finding_messages(rule, 0);
+                            findings.push(RuleFinding {
+                                page: p_idx,
+                                cell: Cell::Line(edge.id),
+                                rule,
+                                subject: short_subject(&edge.label),
+                                message_en,
+                                message_ar,
+                            });
+                        }
                     }
                     (s, t) => {
                         let rule = DiagramRule::LooseConnector;
@@ -433,10 +722,26 @@ impl DiagramSession {
                 .collect();
             steps::sort_nodes_reading_order(&mut ordered, rtl);
 
+            let on_borders: Vec<&DiagramNode> = ordered
+                .iter()
+                .copied()
+                .filter(|n| classify_node(n, &container_ids) == Some(FlowRole::BoundaryEvent))
+                .collect();
+            let parents: HashSet<u64> = shown.nodes.iter().filter_map(|n| n.group_id).collect();
             for node in ordered {
-                let Some(role) = classify_node(node, &container_ids) else {
+                let role = classify_node(node, &container_ids);
+                let in_edges = incoming.get(&node.id).map_or(&[][..], Vec::as_slice);
+                let out_edges = outgoing.get(&node.id).map_or(&[][..], Vec::as_slice);
+                // A pool that only sends and receives messages is a closed one.
+                let is_pool = pools.pools.get(&node.id) == Some(&true);
+                let empty = (is_pool
+                    && !pools.filled.contains(&node.id)
+                    && in_edges.is_empty()
+                    && out_edges.is_empty())
+                    || (is_open_subprocess(node) && !parents.contains(&node.id));
+                if role.is_none() && !empty {
                     continue;
-                };
+                }
                 let cell_ignored =
                     parse_rule_list(node.data.as_deref().and_then(|d| d.value(CELL_IGNORED_KEY)));
                 let subject = short_subject(&node.label);
@@ -454,6 +759,12 @@ impl DiagramSession {
                     }
                 };
 
+                if empty {
+                    emit(DiagramRule::EmptyContainer, 0);
+                }
+                let Some(role) = role else {
+                    continue;
+                };
                 if node.label.trim().is_empty()
                     && node.picture.is_none()
                     && node.cloud_style.is_none()
@@ -461,13 +772,11 @@ impl DiagramSession {
                     emit(DiagramRule::UnlabelledShape, 0);
                 }
 
-                let in_edges = incoming.get(&node.id).map_or(&[][..], Vec::as_slice);
-                let out_edges = outgoing.get(&node.id).map_or(&[][..], Vec::as_slice);
                 let (in_n, out_n) = (in_edges.len(), out_edges.len());
 
                 match role {
                     FlowRole::StartEvent => {
-                        if in_n > 0 {
+                        if !in_edges.iter().all(is_mail) {
                             emit(DiagramRule::StartWithIncoming, 0);
                         }
                         if out_n == 0 {
@@ -475,7 +784,7 @@ impl DiagramSession {
                         }
                     }
                     FlowRole::EndEvent => {
-                        if out_n > 0 {
+                        if !out_edges.iter().all(is_mail) {
                             emit(DiagramRule::EndWithOutgoing, 0);
                         }
                         if in_n == 0 {
@@ -485,6 +794,15 @@ impl DiagramSession {
                     FlowRole::BoundaryEvent => {
                         if out_n == 0 {
                             emit(DiagramRule::StepWithoutExit, 0);
+                        }
+                        let sequence = |e: &&DiagramEdge| flow_of(e) == Flow::Sequence;
+                        if in_edges.iter().any(sequence) {
+                            emit(DiagramRule::BoundaryWithIncoming, 0);
+                        }
+                        if drawio::said(&node.source_style, "symbol") == Some("compensation")
+                            && out_edges.iter().any(sequence)
+                        {
+                            emit(DiagramRule::CompensationSequenceFlow, 0);
                         }
                     }
                     FlowRole::Terminator => {
@@ -497,7 +815,11 @@ impl DiagramSession {
                         if in_n == 0 {
                             emit(DiagramRule::StepWithoutEntry, 0);
                         }
-                        if out_n == 0 {
+                        // The task of a compensation event ends there.
+                        let undoes = bpmn_key(node).is_some()
+                            && in_n > 0
+                            && in_edges.iter().all(|e| flow_of(e) == Flow::Association);
+                        if out_n == 0 && !undoes {
                             emit(DiagramRule::StepWithoutExit, 0);
                         }
                     }
@@ -509,11 +831,44 @@ impl DiagramSession {
                         } else if in_n == 0 {
                             emit(DiagramRule::StepWithoutEntry, 0);
                         }
+                        if waits_for_events(node) {
+                            let sequence = |e: &&&DiagramEdge| flow_of(e) == Flow::Sequence;
+                            let next: BTreeSet<u64> = out_edges
+                                .iter()
+                                .filter(sequence)
+                                .filter_map(|e| Some(e.to_node?.0))
+                                .collect();
+                            let next: Vec<&DiagramNode> = next
+                                .iter()
+                                .filter_map(|id| pools.nodes.get(id).copied())
+                                .collect();
+                            // The task and the event would wait for the same.
+                            let messages = next.iter().any(|n| {
+                                can_be_awaited(n)
+                                    && drawio::said(&n.source_style, "symbol") == Some("message")
+                                    && !is_receive_task(n)
+                            });
+                            let wrong = next
+                                .iter()
+                                .filter(|n| {
+                                    let others = incoming
+                                        .get(&n.id)
+                                        .map_or(0, |all| all.iter().filter(sequence).count());
+                                    let held = || on_borders.iter().any(|e| is_attached(e, n));
+                                    !can_be_awaited(n)
+                                        || others > 1
+                                        || (is_receive_task(n) && (messages || held()))
+                                })
+                                .count();
+                            if wrong > 0 {
+                                emit(DiagramRule::EventGatewayTarget, wrong);
+                            }
+                        }
                         if out_n == 0 {
                             emit(DiagramRule::StepWithoutExit, 0);
                         } else if out_n == 1 && in_n <= 1 {
                             emit(DiagramRule::GatewaySingleBranch, 0);
-                        } else if out_n >= 2 && !parallel {
+                        } else if out_n >= 2 && !parallel && !waits_for_events(node) {
                             let missing = out_edges
                                 .iter()
                                 .filter(|e| {

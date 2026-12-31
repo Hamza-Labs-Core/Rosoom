@@ -605,6 +605,61 @@ mod web;
 #[cfg(not(target_arch = "wasm32"))]
 pub use web::interactive_html;
 
+/// Other programs find the layers of a picture by this.
+pub(crate) const INKSCAPE: &str = "http://www.inkscape.org/namespaces/inkscape";
+
+/// The groups of a page as elements of its picture. The order in which the
+/// parts are painted stays, so a group can come in several pieces.
+struct Groups {
+    parents: std::collections::HashMap<u64, Option<u64>>,
+    /// Those with something in them.
+    used: std::collections::HashSet<u64>,
+    open: Vec<u64>,
+}
+
+impl Groups {
+    /// Groups inside each other, as elements. The rest is in the last one. A
+    /// reader takes 64 elements in each other, and a shape has some of its own.
+    const DEPTH: usize = 24;
+
+    fn of(page: &crate::edit::DiagramPage) -> Self {
+        let nodes = page.nodes.iter();
+        let held = nodes.clone().filter_map(|n| n.group_id);
+        Self {
+            parents: nodes.map(|n| (n.id, n.group_id)).collect(),
+            used: held
+                .chain(page.edges.iter().filter_map(|e| e.group_id))
+                .collect(),
+            open: Vec::new(),
+        }
+    }
+
+    /// Go to the inside of `inner`, or out of all groups.
+    fn enter(&mut self, inner: Option<u64>, out: &mut String) {
+        let up = |id: &u64| self.parents.get(id).copied().flatten();
+        let mut path: Vec<u64> = std::iter::successors(inner, up)
+            .take(self.parents.len())
+            .collect();
+        path.reverse();
+        path.truncate(Self::DEPTH);
+        let same = self.open.iter().zip(&path).take_while(|(a, b)| a == b);
+        let same = same.count();
+        for _ in same..self.open.len() {
+            out.push_str("</g>\n");
+        }
+        for id in &path[same..] {
+            out.push_str(&format!("<g data-rosoom-group=\"{id}\">"));
+        }
+        self.open = path;
+    }
+
+    /// Before a shape. One that holds others is in its own group.
+    fn enter_for(&mut self, node: &crate::edit::DiagramNode, out: &mut String) {
+        let own = Some(node.id).filter(|id| self.used.contains(id));
+        self.enter(own.or(node.group_id), out);
+    }
+}
+
 struct Portable<'a> {
     size: (u32, u32),
     engine: &'a dyn crate::TextEngine,
@@ -652,7 +707,9 @@ fn svg_view(
     } else {
         30_000
     };
-    optional_attr("content", portable.and_then(|p| p.diagram), &mut out);
+    let diagram = portable.and_then(|p| p.diagram);
+    out.push_str(&format!(" xmlns:inkscape=\"{INKSCAPE}\""));
+    optional_attr("content", diagram, &mut out);
     out.push_str(">\n");
 
     let page = &options.prepare(page);
@@ -729,7 +786,21 @@ fn svg_view(
         );
     }
     let has_schematic = page.has_schematic_nodes();
-    for (nodes, lines) in page.paint_layers() {
+    let mut groups = Groups::of(page);
+    let line_groups: std::collections::HashMap<_, _> =
+        page.edges.iter().map(|e| (e.id, e.group_id)).collect();
+    for (at, (nodes, lines)) in page.paint_layers().enumerate() {
+        let layer = page.layers.get(at);
+        if layer.is_some_and(|layer| layer.hidden) {
+            // Nothing of it is seen, and its name is not for everybody.
+            continue;
+        }
+        out.push_str(&format!(
+            "<g data-rosoom-layer=\"{at}\" inkscape:groupmode=\"layer\""
+        ));
+        let name = layer.map(|layer| layer.name.as_str());
+        optional_attr("inkscape:label", name.filter(|n| !n.is_empty()), &mut out);
+        out.push_str(">\n");
         let mut layer_walls: Vec<(crate::Box2, &str, Color, f32)> = Vec::new();
         for node in nodes.filter(|n| !hidden.contains(&n.id)) {
             if node.source_style.is_wall() && node.rotation_deg.abs() < 0.1 {
@@ -752,6 +823,7 @@ fn svg_view(
             } else {
                 ""
             };
+            groups.enter_for(node, &mut out);
             if let Some(ids) = painted.as_deref_mut() {
                 ids.insert(node.id);
                 out.push_str(&format!(r#"<g data-cell="{}">"#, node.id));
@@ -1019,6 +1091,7 @@ fn svg_view(
                 out.push_str("</g>");
             }
         }
+        groups.enter(None, &mut out);
         if layer_walls.len() >= 2 {
             for patch in crate::shapes::floorplan::wall_seam_patches(&layer_walls) {
                 if let Some(crate::Fill::Solid(c)) = patch.fill {
@@ -1040,6 +1113,8 @@ fn svg_view(
             if conn.points.len() < 2 {
                 continue;
             }
+            let group = conn.edge.and_then(|id| line_groups.get(&id).copied());
+            groups.enter(group.flatten(), &mut out);
             if let (Some(ids), Some(id)) = (painted.as_deref_mut(), conn.edge) {
                 ids.insert(id);
                 out.push_str(&format!(r#"<g data-cell="{id}">"#));
@@ -1081,6 +1156,7 @@ fn svg_view(
                 out.push_str("</g>");
             }
         }
+        groups.enter(None, &mut out);
         for dot in junction_dots {
             if let Some(crate::Fill::Solid(c)) = dot.fill {
                 let (h, a) = hex_rgba(c);
@@ -1089,6 +1165,7 @@ fn svg_view(
                 out.push_str(&format!("\" fill=\"{h}\" fill-opacity=\"{a:.3}\"/>\n"));
             }
         }
+        out.push_str("</g>\n");
     }
     if scale < 1. {
         out.push_str("</g>");
@@ -1354,6 +1431,7 @@ fn page_xml(
         out.push_str("\"/>\n");
     }
     let by_id: std::collections::HashMap<_, _> = page.nodes.iter().map(|n| (n.id, n)).collect();
+    let walls = crate::edit::Walls::of(page);
     for node in page.parent_first()? {
         ensure!(
             node.label.len() <= crate::edit::MAX_LABEL_BYTES,
@@ -1813,15 +1891,36 @@ fn page_xml(
                     edge_style.push_str(&format!("{}={mark};", crate::edit::CURVE_MARK));
                 }
             }
-            if controls.is_empty() {
+            if controls.is_empty() || walls.is_some() {
                 // diagrams.net needs explicit control points even for automatic
                 // curves. The mark says that nobody made them by hand.
                 let met = crate::edit::ends(edge, |id| by_id.get(&id).copied());
                 let ways = crate::edit::ways(met, |id| by_id.get(&id).copied());
-                if let (Some(a), Some(b)) = (
+                let ends = (
                     met[0].map(|e| e.at).or(edge.from_point),
                     met[1].map(|e| e.at).or(edge.to_point),
-                ) {
+                );
+                let detour = walls.as_ref().and_then(|walls| {
+                    walls.around(edge, [ends.0?, ends.1?], ways, &edge.waypoints)
+                });
+                if let Some(detour) = detour {
+                    // The way around other shapes, and which of its points are
+                    // bends that somebody made.
+                    if controls.is_empty() {
+                        let mark = crate::edit::route_mark(&[]);
+                        edge_style.push_str(&format!("{}={mark};", crate::edit::CURVE_MARK));
+                    }
+                    let mark = crate::edit::route_mark(&detour.points);
+                    edge_style.push_str(&format!("{}={mark};", crate::edit::DETOUR_MARK));
+                    if !detour.pins.is_empty() {
+                        let pins: Vec<_> = detour.pins.iter().map(usize::to_string).collect();
+                        let pins = pins.join(",");
+                        edge_style.push_str(&format!("{}={pins};", crate::edit::DETOUR_PINS));
+                    }
+                    controls = detour.points;
+                } else if controls.is_empty()
+                    && let (Some(a), Some(b)) = ends
+                {
                     controls.extend(crate::edit::curve_controls(a, b, ways));
                     let mark = crate::edit::route_mark(&controls);
                     edge_style.push_str(&format!("{}={mark};", crate::edit::CURVE_MARK));
@@ -2120,6 +2219,18 @@ fn place_attrs(place: &crate::edit::Place) -> String {
         }
     }
     out
+}
+
+/// The diagram as a PDF holds it: the `<mxfile>` of [`write_drawio`] in a zlib
+/// stream, which is what `/FlateDecode` says.
+pub fn drawio_for_pdf(session: &DiagramSession) -> Result<Vec<u8>> {
+    use flate2::{Compression, write::ZlibEncoder};
+    use std::io::Write;
+    let xml = write_drawio(session)?;
+    let start = xml.find("<mxfile").context("missing diagram file")?;
+    let mut stream = ZlibEncoder::new(Vec::new(), Compression::default());
+    stream.write_all(xml[start..].trim_end().as_bytes())?;
+    Ok(stream.finish()?)
 }
 
 fn offset_point(place: &crate::edit::Place) -> String {

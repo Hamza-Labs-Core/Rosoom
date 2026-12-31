@@ -1051,6 +1051,8 @@ fn a_file_that_is_refused_says_why() {
     let many = format!("<mxfile>{}</mxfile>", page.repeat(65));
     assert_eq!(why(&many), Some(Refusal::Large));
     tried.push(Refusal::Large);
+    assert_eq!(why("%PDF-1.7\n%%EOF"), Some(Refusal::NoDiagram));
+    tried.push(Refusal::NoDiagram);
     // Another kind of file is no damaged drawing.
     assert_eq!(why("<svg xmlns='http://www.w3.org/2000/svg'/>"), None);
     assert_eq!(why("a letter"), None);

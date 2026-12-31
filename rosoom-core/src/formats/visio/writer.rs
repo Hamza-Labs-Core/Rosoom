@@ -432,6 +432,7 @@ impl PageWriter {
         // terminals. Its endpoints are local, but glue remains page-wide.
         let mut edge_xml: HashMap<Option<u64>, String> = HashMap::new();
         let mut edge_bytes = 0;
+        let walls = crate::edit::Walls::of(page);
         for e in page.edges.iter().filter(|e| (skip..end).contains(&e.layer)) {
             let id = self.sheet(e.id);
             let mut out = String::new();
@@ -443,7 +444,8 @@ impl PageWriter {
                         let b = group.bounds;
                         (b.x, b.y + b.h)
                     });
-            let route = crate::edit::edge_points_with(e, |id| nodes.get(&id).copied());
+            let route =
+                crate::edit::edge_points_with(e, |id| nodes.get(&id).copied(), walls.as_ref());
             ensure!(route.len() >= 2, "short route");
             let (x, y) = route[0];
             let (u, v) = route[route.len() - 1];
@@ -500,7 +502,7 @@ impl PageWriter {
                 );
             }
             let path = if e.curved {
-                Route::for_edge(&nodes, e, (x, y), (u, v))
+                Route::for_edge(&nodes, e, (x, y), (u, v), walls.as_ref())
             } else {
                 Route::polyline(e, route)
             };

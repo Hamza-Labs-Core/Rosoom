@@ -9,6 +9,7 @@
 use super::office::{Package, Unread};
 use super::*;
 use crate::edit::DiagramSession;
+use crate::shapes::outline;
 use crate::write::escape_xml_attr;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::{HashMap, HashSet};
@@ -568,6 +569,21 @@ impl LocalTransform {
     }
 }
 
+/// An angle of a transform in radians. That is also what programs mean by a
+/// number without a unit.
+fn angle(v: &str) -> Result<f32> {
+    use std::f32::consts::PI;
+    let v = v.trim();
+    // "grad" has "rad" at its end.
+    let (number, unit) = [("deg", PI / 180.), ("grad", PI / 200.), ("rad", 1.)]
+        .into_iter()
+        .find_map(|(name, unit)| v.strip_suffix(name).map(|v| (v, unit)))
+        .unwrap_or((v, 1.));
+    let a = number.trim().parse::<f32>()? * unit;
+    ensure!(a.is_finite() && a.abs() <= 100000., "invalid angle");
+    Ok(a)
+}
+
 fn parse_element_transform(n: Node, outer: LocalTransform) -> Result<LocalTransform> {
     let Some(spec) = field(n, "transform") else {
         return Ok(outer);
@@ -580,14 +596,16 @@ fn parse_element_transform(n: Node, outer: LocalTransform) -> Result<LocalTransf
             continue;
         };
         let op = op.trim();
+        let turns = matches!(op, "rotate" | "skewX" | "skewY");
         let vals = args
             .split(|c: char| c == ',' || c.is_whitespace())
             .filter(|s| !s.is_empty())
-            .map(num)
+            .map(if turns { angle } else { num })
             .collect::<Result<Vec<_>>>()?;
         let step = match (op, vals.as_slice()) {
             ("rotate", [r]) => {
-                // ODF draw:transform rotate() angle is counterclockwise radians!
+                // The angles of a file run against the clock, those of a skew
+                // as well. LibreOffice reads and writes them so.
                 let deg = -r.to_degrees();
                 rot_deg += deg;
                 Transform::from_rotate(deg)
@@ -600,13 +618,13 @@ fn parse_element_transform(n: Node, outer: LocalTransform) -> Result<LocalTransf
                 if a.abs() > 1e-4 {
                     skewed = true;
                 }
-                Transform::from_skew(a.tan(), 0.)
+                Transform::from_skew((-a).tan(), 0.)
             }
             ("skewY", [a]) => {
                 if a.abs() > 1e-4 {
                     skewed = true;
                 }
-                Transform::from_skew(0., a.tan())
+                Transform::from_skew(0., (-a).tan())
             }
             ("matrix", [a, b, c, d, x, y]) => {
                 // Detect shear when columns are not orthogonal.
@@ -661,6 +679,57 @@ fn place_box(local: Box2, tf: LocalTransform) -> (Box2, f32) {
         tf.rotation_deg
     };
     (Box2::new(center.0 - w * 0.5, center.1 - h * 0.5, w, h), rot)
+}
+
+/// A shape that leans: how, and which way it is turned besides.
+#[derive(Clone, Copy)]
+struct Leaning {
+    lean: outline::Lean,
+    turn: f32,
+}
+
+/// What a skew does to a shape with an outline. A transform is a turn after a
+/// lean to the side, whatever steps it was written in.
+fn leaning(n: Node, local: Box2, tf: LocalTransform) -> Option<Leaning> {
+    let drawn = matches!(
+        tag(n),
+        "rect" | "ellipse" | "circle" | "custom-shape" | "polygon" | "regular-polygon" | "path"
+    );
+    if !tf.skewed || !drawn {
+        return None;
+    }
+    let m = tf.matrix;
+    let turn = m.ky.atan2(m.sx);
+    let (sin, cos) = turn.sin_cos();
+    let wide = m.sx.hypot(m.ky);
+    let (over, tall) = (cos * m.kx + sin * m.sy, cos * m.sy - sin * m.kx);
+    let size = (local.w * wide, local.h * tall.abs());
+    if size.0 < 0.01 || size.1 < 0.01 {
+        return None;
+    }
+    Some(Leaning {
+        lean: outline::Lean {
+            size,
+            shift: over / tall * size.1,
+            mirror: tall < 0.,
+        },
+        turn: turn.to_degrees().rem_euclid(360.),
+    })
+}
+
+/// `place_box` for any shape. One that leans gets the box around all of it.
+fn place_shape(n: Node, local: Box2, tf: LocalTransform) -> (Box2, f32) {
+    let Some(Leaning { lean, turn }) = leaning(n, local, tf) else {
+        return place_box(local, tf);
+    };
+    let (x, y) = map_point(tf.matrix, local.center());
+    let (w, h) = (lean.size.0 + lean.shift.abs(), lean.size.1);
+    let turn = if turn.min(360. - turn) < 0.05 {
+        0.
+    } else {
+        turn
+    };
+    (Box2::new(x - w * 0.5, y - h * 0.5, w, h), turn)
 }
 
 struct ExtractedText {
@@ -1058,9 +1127,6 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                         self.note_unshown(Part::Shape, name);
                         continue;
                     };
-                    if tf.skewed && !outer_tf.skewed {
-                        self.note_unshown(Part::SkewTransform, name);
-                    }
                     let layer_cell = field(n, "layer")
                         .and_then(|l| self.layer_ids.get(l).cloned())
                         .or_else(|| inherited_layer.map(str::to_owned))
@@ -1142,9 +1208,6 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                         self.note_unshown(Part::Shape, name);
                         continue;
                     };
-                    if tf.skewed && !outer_tf.skewed {
-                        self.note_unshown(Part::SkewTransform, name);
-                    }
                     let layer_cell = field(n, "layer")
                         .and_then(|l| self.layer_ids.get(l).cloned())
                         .or_else(|| inherited_layer.map(str::to_owned))
@@ -1162,9 +1225,6 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                         self.note_unshown(Part::Shape, name);
                         continue;
                     };
-                    if tf.skewed && !outer_tf.skewed {
-                        self.note_unshown(Part::SkewTransform, name);
-                    }
                     let layer_cell = field(n, "layer")
                         .and_then(|l| self.layer_ids.get(l).cloned())
                         .or_else(|| inherited_layer.map(str::to_owned))
@@ -1203,7 +1263,7 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
             self.note_unshown(Part::Shape, name);
             return Ok(None);
         };
-        let (page_box, mut rot_deg) = place_box(local_box, tf);
+        let (mut page_box, mut rot_deg) = place_shape(n, local_box, tf);
         if crate::edit::validate_box(page_box).is_err() {
             self.note_unshown(Part::Shape, name);
             return Ok(None);
@@ -1222,6 +1282,11 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
         let mut style = String::new();
         let mut is_textbox = false;
         let mut is_image = false;
+        let leans = leaning(n, local_box, tf);
+        // Words and pictures are shown upright.
+        let mut upright = tf.skewed && leans.is_none();
+        // What the shape is turned here to look as it is called.
+        let mut extra_turn = 0.;
 
         match tag(n) {
             "rect" | "caption" => {
@@ -1242,24 +1307,70 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
             }
             "custom-shape" => {
                 let geom = n.children().find(|c| tag(*c) == "enhanced-geometry");
-                let kind = geom.and_then(|g| field(g, "type")).unwrap_or("rectangle");
+                let path = geom
+                    .and_then(|g| field(g, "enhanced-path"))
+                    .filter(|path| !path.trim().is_empty());
+                let kind = match geom.and_then(|g| field(g, "type")) {
+                    Some(kind) => kind,
+                    // The standard says this for a shape without a name.
+                    None if path.is_some() => "non-primitive",
+                    None => "rectangle",
+                };
                 let has_equations =
                     geom.is_some_and(|g| g.children().any(|c| tag(c) == "equation"));
+                let own = own_shape_style(kind);
+                let known = map_custom_shape_type(kind);
+                let parts = path
+                    .filter(|_| own.is_none())
+                    .and_then(|path| outline::enhanced(path, geom.and_then(parse_viewbox)));
+                // A known name says less than a path, unless that one is what
+                // the name means.
+                let usual = parts.as_ref().zip(known).is_some_and(|(parts, known)| {
+                    let size = leans.map_or((page_box.w, page_box.h), |l| l.lean.size);
+                    // Where the whole shape has no fill or no line, it makes no
+                    // difference what its path says about that.
+                    let has = |mode: &Option<String>| mode.as_deref() != Some("none");
+                    let paint = [has(&resolved.fill_mode), has(&resolved.stroke_mode)];
+                    let painted = |mut parts: Vec<outline::Part>| {
+                        for part in &mut parts {
+                            part.no_fill &= paint[0];
+                            part.no_stroke &= paint[1];
+                        }
+                        parts
+                    };
+                    let parts = painted(parts.clone());
+                    let same = |other| outline::same(&parts, &painted(other));
+                    outline::of_style(known.0, size, known.1).is_some_and(same)
+                        || [usual_path(kind), older_path(kind)]
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|path| outline::enhanced(path, None))
+                            .any(same)
+                });
+                let outline = parts
+                    .filter(|_| !usual)
+                    .and_then(|parts| outline::style(&parts, 0.));
                 let mirror_h = geom
                     .is_some_and(|g| matches!(field(g, "mirror-horizontal"), Some("true" | "1")));
                 let mirror_v =
                     geom.is_some_and(|g| matches!(field(g, "mirror-vertical"), Some("true" | "1")));
-                if let Some(own) = own_shape_style(kind) {
+                if let Some(own) = own {
                     style.push_str(&own);
-                } else if let Some((mapped_style, extra_rot)) = map_custom_shape_type(kind) {
+                } else if let Some(outline) = outline {
+                    style.push_str(&outline);
+                } else if let Some((mapped_style, extra_rot)) = known {
+                    // Nothing is calculated here, so nobody knows whether this
+                    // is all that the file says.
+                    let modifiers = geom.and_then(|g| field(g, "modifiers"));
+                    if !usual && (has_equations || path.is_some() || is_adjusted(kind, modifiers)) {
+                        self.note_unshown(Part::CustomGeometry, name);
+                    }
                     style.push_str(mapped_style);
-                    rot_deg = (rot_deg + extra_rot).rem_euclid(360.);
+                    extra_turn = extra_rot;
+                    rot_deg = (rot_deg + extra_turn).rem_euclid(360.);
+                    upright |= leans.is_some() && extra_turn != 0.;
                 } else {
-                    if has_equations
-                        || geom
-                            .and_then(|g| field(g, "enhanced-path"))
-                            .is_some_and(|p| p.contains('?') || p.contains('$'))
-                    {
+                    if has_equations || path.is_some() {
                         self.note_unshown(Part::CustomGeometry, name);
                     }
                     style.push_str("rounded=0;");
@@ -1345,6 +1456,23 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                 }
             }
             _ => style.push_str("rounded=0;"),
+        }
+
+        if let Some(Leaning { lean, .. }) = leans.filter(|l| !upright && l.lean.shift.abs() > 0.01)
+        {
+            match outline::leaning(&style, lean) {
+                Some(own) => style = own,
+                None => upright = true,
+            }
+        }
+        if upright {
+            self.note_unshown(Part::SkewTransform, name);
+            // The box around the leaning shape is too wide for an upright one.
+            let (placed, turn) = place_box(local_box, tf);
+            if crate::edit::validate_box(placed).is_ok() {
+                page_box = placed;
+                rot_deg = (turn + extra_turn).rem_euclid(360.);
+            }
         }
 
         if !is_image && !is_textbox {
@@ -1930,7 +2058,7 @@ fn group_bounds(g: Node, outer_tf: LocalTransform) -> Option<Box2> {
                 "rect" | "ellipse" | "circle" | "custom-shape" | "polygon" | "regular-polygon"
                 | "path" | "frame" | "caption" | "measure" => {
                     if let Some(lb) = element_local_box(c) {
-                        let (pb, _) = place_box(lb, ctf);
+                        let (pb, _) = place_shape(c, lb, ctf);
                         *min_x = min_x.min(pb.x);
                         *min_y = min_y.min(pb.y);
                         *max_x = max_x.max(pb.x + pb.w);
@@ -2019,6 +2147,125 @@ fn map_custom_shape_type(kind: &str) -> Option<(&'static str, f32)> {
         "flowchart-display" => ("shape=display;", 0.),
         _ => return None,
     })
+}
+
+/// The path that LibreOffice writes for a shape with a name, where the one of
+/// [`map_custom_shape_type`] is the same shape but not the same line. All are in
+/// a box of 21600.
+fn usual_path(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "flowchart-terminator" => {
+            "M 3470 21600 X 0 10800 3470 0 L 18130 0 X 21600 10800 18130 21600 Z N"
+        }
+        "flowchart-data" => "M 4230 0 L 21600 0 17370 21600 0 21600 Z N",
+        "flowchart-manual-operation" => "M 0 0 L 21600 0 17250 21600 4350 21600 Z N",
+        "flowchart-preparation" => {
+            "M 4350 0 L 17250 0 21600 10800 17250 21600 4350 21600 0 10800 Z N"
+        }
+        "pentagon" => "M 10800 0 L 0 8260 4230 21600 17370 21600 21600 8260 Z N",
+        "flowchart-magnetic-disk" => {
+            "M 0 3400 Y 10800 0 21600 3400 L 21600 18200 Y 10800 21600 0 18200 Z N M 0 3400 Y 10800 6800 21600 3400 F N"
+        }
+        "star5" => {
+            "M 10797 0 L 8278 8256 0 8256 6722 13405 4198 21600 10797 16580 17401 21600 14878 13405 21600 8256 13321 8256 Z N"
+        }
+        "flowchart-document" => {
+            "M 0 0 L 21600 0 21600 17360 C 13050 17220 13340 20770 5620 21600 2860 21100 1850 20700 0 20120 Z N"
+        }
+        "flowchart-multidocument" => {
+            "M 0 3600 L 1500 3600 1500 1800 3000 1800 3000 0 21600 0 21600 14409 20100 14409 20100 16209 18600 16209 18600 18009 C 11610 17893 11472 20839 4833 21528 2450 21113 1591 20781 0 20300 Z N M 1500 3600 F L 18600 3600 18600 16209 N M 3000 1800 F L 20100 1800 20100 14409 N"
+        }
+        "flowchart-predefined-process" => {
+            "M 0 0 L 21600 0 21600 21600 0 21600 Z N M 2540 0 L 2540 21600 N M 19060 0 L 19060 21600 N"
+        }
+        "flowchart-internal-storage" => {
+            "M 0 0 L 21600 0 21600 21600 0 21600 Z N M 4230 0 L 4230 21600 N M 0 4230 L 21600 4230 N"
+        }
+        "flowchart-manual-input" => "M 0 4300 L 21600 0 21600 21600 0 21600 Z N",
+        "flowchart-card" => "M 4300 0 L 21600 0 21600 21600 0 21600 0 4300 Z N",
+        "flowchart-punched-tape" => {
+            "M 0 2230 C 820 3990 3410 3980 5370 4360 7430 4030 10110 3890 10690 2270 11440 300 14200 160 16150 0 18670 170 20690 390 21600 2230 L 21600 19420 C 20640 17510 18320 17490 16140 17240 14710 17370 11310 17510 10770 19430 10150 21150 7380 21290 5290 21600 3220 21250 610 21130 0 19420 Z N"
+        }
+        "flowchart-off-page-connector" => "M 0 0 L 21600 0 21600 17150 10800 21600 0 17150 Z N",
+        "flowchart-or" => {
+            "U 10800 10800 10800 10800 0 360 Z N M 0 10800 L 21600 10800 N M 10800 0 L 10800 21600 N"
+        }
+        "flowchart-summing-junction" => {
+            "U 10800 10800 10800 10800 0 360 Z N M 3100 3100 L 18500 18500 N M 3100 18500 L 18500 3100 N"
+        }
+        "flowchart-stored-data" => {
+            "M 3600 21600 X 0 10800 3600 0 L 21600 0 X 18000 10800 21600 21600 Z N"
+        }
+        "flowchart-delay" => "M 10800 0 X 21600 10800 10800 21600 L 0 21600 0 0 Z N",
+        "flowchart-display" => {
+            "M 3600 0 L 17800 0 X 21600 10800 17800 21600 L 3600 21600 0 10800 Z N"
+        }
+        _ => return None,
+    })
+}
+
+/// The path of LibreOffice 24.2 and older, where that is another one. They
+/// also fill the lid.
+fn older_path(kind: &str) -> Option<&'static str> {
+    (kind == "flowchart-magnetic-disk").then_some(
+        "M 0 3400 Y 10800 0 21600 3400 L 21600 18200 Y 10800 21600 0 18200 Z N M 0 3400 Y 10800 6800 21600 3400 N",
+    )
+}
+
+/// Does somebody have adjusted a shape with a name? Programs write the usual
+/// values as well, and [`map_custom_shape_type`] knows the shape only as it is
+/// with those.
+fn is_adjusted(kind: &str, modifiers: Option<&str>) -> bool {
+    // LibreOffice has two sets for some, one of them in its gallery.
+    let usual: &[&[f32]] = match kind {
+        "round-rectangle" => &[&[3600.]],
+        "parallelogram" | "trapezoid" | "hexagon" | "cross" | "can" | "cube" | "ring" | "sun" => {
+            &[&[5400.]]
+        }
+        "octagon" => &[&[5000.], &[6326.]],
+        "isosceles-triangle" | "moon" => &[&[10800.]],
+        "right-arrow" | "down-arrow" => &[&[16200., 5400.]],
+        "left-arrow" | "up-arrow" => &[&[5400., 5400.]],
+        "left-right-arrow" => &[&[4300., 5400.]],
+        "up-down-arrow" => &[&[5400., 4300.]],
+        "chevron" => &[&[16200.]],
+        "paper" => &[&[18900.]],
+        "smiley" => &[&[17520.], &[18520.]],
+        "forbidden" => &[&[2700.]],
+        "star4" => &[&[8100.]],
+        "star8" | "star24" => &[&[2500.]],
+        "rectangular-callout" | "round-rectangular-callout" => {
+            &[&[1400., 25920.], &[6300., 24300.]]
+        }
+        "oval-callout" | "cloud-callout" => &[&[1350., 25920.], &[6300., 24300.]],
+        "line-callout-1" => &[&[-8300., 24500., -1800., 4000.]],
+        "line-callout-2" => &[&[-10000., 24500., -3600., 4000., -1800., 4000.]],
+        "ooxml-roundRect" => &[&[16667.]],
+        "ooxml-parallelogram" | "ooxml-trapezoid" | "ooxml-can" | "ooxml-cube" | "ooxml-sun" => {
+            &[&[25000.]]
+        }
+        "ooxml-hexagon" => &[&[25000., 115470.]],
+        "ooxml-octagon" => &[&[29289.]],
+        "ooxml-pentagon" => &[&[105146., 110557.]],
+        "ooxml-chevron" | "ooxml-moon" => &[&[50000.]],
+        "ooxml-star4" => &[&[12500.]],
+        "ooxml-star5" => &[&[19098., 105146., 110557.]],
+        "ooxml-star6" => &[&[28868., 115470.]],
+        "ooxml-star8" | "ooxml-star12" | "ooxml-star24" => &[&[37500.]],
+        // No other shape has values.
+        _ => &[],
+    };
+    let values: Vec<f32> = modifiers
+        .unwrap_or_default()
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter_map(|v| v.parse().ok())
+        .collect();
+    // Nobody sees less than this.
+    let near = |(a, b): (&f32, &f32)| (a - b).abs() <= 1. + b.abs() * 0.02;
+    !values.is_empty()
+        && !usual
+            .iter()
+            .any(|usual| values.len() == usual.len() && values.iter().zip(*usual).all(near))
 }
 
 fn classify_polygon_or_path(n: Node) -> &'static str {
