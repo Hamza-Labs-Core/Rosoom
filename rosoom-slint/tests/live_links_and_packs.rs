@@ -1,0 +1,537 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The window of live data links (R-P1.3) and stencil packs (R-P2.9) in English
+//! and Arabic, with answers from a list in the place of the web.
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use rosoom_core::{
+    edit::{DiagramSession, Fetch, LinkFault, Reply},
+    packs::{PackEntry, PackManifest, PackPlace},
+};
+use rosoom_slint::{
+    Command, DataLinks, EditorWindow, StencilPacks, editor, fetch_tables_with,
+    keep_stencil_packs_in, log_file::FileLog,
+};
+use slint::{ComponentHandle, LogicalSize, Model};
+use std::{
+    collections::HashMap,
+    fs,
+    path::Path,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+include!("support/speak.rs");
+
+#[path = "../../rosoom-core/tests/support/stencil.rs"]
+mod support;
+use support::many;
+
+const TABLE: &str = "https://data.example/hosts.csv";
+const SECRET: &str = "canary-token-7f3a";
+
+/// A web server that is only a list, and the sign-ins it was given.
+#[derive(Default)]
+struct Pages {
+    answers: Mutex<HashMap<String, Reply>>,
+    asked: Mutex<Vec<bool>>,
+}
+
+impl Pages {
+    fn put(&self, address: &str, status: u16, body: impl Into<Vec<u8>>) {
+        let reply = Reply {
+            status,
+            body: body.into(),
+            ..Reply::default()
+        };
+        self.answers
+            .lock()
+            .unwrap()
+            .insert(address.to_owned(), reply);
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.lock().unwrap().len()
+    }
+}
+
+impl Fetch for Pages {
+    fn get(
+        &self,
+        address: &str,
+        headers: &[(&str, &str)],
+        most: usize,
+    ) -> Result<Reply, LinkFault> {
+        let signed = headers.iter().any(|(_, value)| value.contains(SECRET));
+        self.asked.lock().unwrap().push(signed);
+        let answers = self.answers.lock().unwrap();
+        let reply = answers.get(address).ok_or(LinkFault::Status(404))?;
+        if reply.body.len() > most {
+            return Err(LinkFault::TooLarge);
+        }
+        Ok(reply.clone())
+    }
+}
+
+fn wait(ms: u64) {
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(ms));
+}
+
+/// The language is one for all windows, so only one test has a window.
+static ONE: Mutex<()> = Mutex::new(());
+
+struct Desk {
+    ui: EditorWindow,
+    web: Arc<Pages>,
+    folder: tempfile::TempDir,
+    _one: MutexGuard<'static, ()>,
+}
+
+impl Desk {
+    fn new(arabic: bool) -> Self {
+        thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
+        BACKEND.with(|()| ());
+        let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        speak(arabic);
+        let folder = tempfile::tempdir().unwrap();
+        let web = Arc::new(Pages::default());
+        fetch_tables_with(web.clone());
+        keep_stencil_packs_in(Some(folder.path().join("packs")));
+        let file = folder.path().join("hosts.drawio");
+        fs::write(&file, diagram()).unwrap();
+        let ui = editor(Some(&file)).unwrap();
+        if ui.get_rtl() != arabic {
+            ui.invoke_toggle_language();
+        }
+        ui.window().set_size(LogicalSize::new(1360., 1000.));
+        ui.show().unwrap();
+        wait(5);
+        Self {
+            ui,
+            web,
+            folder,
+            _one: one,
+        }
+    }
+
+    fn links(&self) -> DataLinks<'_> {
+        self.ui.global::<DataLinks>()
+    }
+
+    fn packs(&self) -> StencilPacks<'_> {
+        self.ui.global::<StencilPacks>()
+    }
+
+    /// Wait for a worker thread and for the timer that takes its answer.
+    fn until(&self, what: &str, done: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !done() {
+            assert!(Instant::now() < end, "still waiting: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+            wait(60);
+        }
+    }
+
+    fn read(&self) {
+        self.until("table", || self.links().get_state() != 1);
+    }
+
+    fn press(&self, label: &str) {
+        wait(5);
+        let button = ElementHandle::find_by_accessible_label(&self.ui, label)
+            .find(|e| e.accessible_role() == Some(AccessibleRole::Button))
+            .unwrap_or_else(|| panic!("no button {label:?}"));
+        assert_ne!(button.accessible_enabled(), Some(false), "{label} is off");
+        button.invoke_accessible_default_action();
+        wait(5);
+    }
+
+    fn has(&self, label: &str) -> bool {
+        ElementHandle::find_by_accessible_label(&self.ui, label)
+            .next()
+            .is_some()
+    }
+
+    fn save(&self) -> String {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let at = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = self.folder.path().join(format!("saved-{at}.drawio"));
+        self.ui
+            .invoke_write_file(path.to_str().unwrap().into(), false);
+        fs::read_to_string(path).unwrap()
+    }
+
+    fn value(&self, name: &str) -> Option<String> {
+        let s = DiagramSession::from_drawio(self.save().as_bytes()).unwrap();
+        let id = s.pages()[0].nodes.iter().find(|n| n.label == "web-01")?.id;
+        let entries = s.cell_data(0, id)?.entries;
+        entries
+            .into_iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value)
+    }
+
+    /// Fill in the form and link the page.
+    fn link(&self, button: &str) {
+        self.web
+            .put(TABLE, 200, "host,cpu\nweb-01,42\ndb-01,7\nnew-1,1\n");
+        self.ui.invoke_open_links(0);
+        self.links().set_address(TABLE.into());
+        self.links().set_sign_in(SECRET.into());
+        self.links().set_key_column("host".into());
+        self.press(button);
+        self.read();
+    }
+}
+
+fn diagram() -> String {
+    let shape = |id: &str, name: &str, x: u32| {
+        format!(
+            r#"<mxCell id="{id}" value="{name}" style="rounded=1;html=0;" vertex="1" parent="1"><mxGeometry x="{x}" y="160" width="140" height="60" as="geometry"/></mxCell>"#
+        )
+    };
+    format!(
+        r#"<mxfile><diagram id="p" name="Hosts"><mxGraphModel pageWidth="900" pageHeight="500"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{}{}</root></mxGraphModel></diagram></mxfile>"#,
+        shape("a", "web-01", 60),
+        shape("b", "db-01", 340)
+    )
+}
+
+#[test]
+fn a_table_is_shown_linked_refreshed_and_unlinked() {
+    let desk = Desk::new(false);
+    desk.ui.invoke_open_links(0);
+    assert!(desk.ui.get_links_open());
+    assert_eq!(desk.links().get_status(), "Not linked");
+    desk.web
+        .put(TABLE, 200, "host,cpu\nweb-01,42\ndb-01,7\nnew-1,1\n");
+    desk.links().set_address(TABLE.into());
+    desk.links().set_sign_in(SECRET.into());
+    desk.links().set_key_column("host".into());
+
+    // Refresh alone shows the rows and changes nothing.
+    desk.press("Refresh now");
+    desk.read();
+    assert_eq!(desk.links().get_problem(), "");
+    assert_eq!(desk.links().get_titles().row_count(), 2);
+    let matched: Vec<bool> = desk.links().get_rows().iter().map(|r| r.matched).collect();
+    assert_eq!(matched, [true, true, false]);
+    assert_eq!(desk.links().get_unmatched(), 1);
+    assert!(!desk.links().get_linked());
+    assert_eq!(desk.value("cpu"), None);
+
+    desk.press("Add to canvas");
+    desk.read();
+    assert!(desk.links().get_linked());
+    assert!(desk.links().get_status().starts_with("Synced"));
+    assert_eq!(desk.value("cpu").as_deref(), Some("42"));
+    assert!(desk.web.asked.lock().unwrap().iter().all(|signed| *signed));
+
+    desk.web
+        .put(TABLE, 200, "host,cpu\nweb-01,97\ndb-01,7\nnew-2,1\n");
+    desk.press("Refresh now");
+    desk.read();
+    assert_eq!(desk.links().get_added(), 1);
+    assert_eq!(desk.links().get_updated(), 1);
+    assert_eq!(desk.value("cpu").as_deref(), Some("97"));
+
+    // A bad answer keeps the last good table.
+    desk.web.put(TABLE, 503, "");
+    desk.press("Refresh now");
+    desk.read();
+    assert_eq!(desk.links().get_state(), 3);
+    assert!(desk.links().get_problem().contains("503"));
+    assert!(desk.links().get_problem().contains("last good table"));
+    assert!(desk.links().get_linked());
+    assert_eq!(desk.links().get_titles().row_count(), 2);
+    assert_eq!(desk.value("cpu").as_deref(), Some("97"));
+
+    // The file has the address but not the sign-in.
+    let saved = desk.save();
+    assert!(saved.contains("data.example") && !saved.contains(SECRET));
+
+    desk.press("Unlink");
+    assert!(!desk.links().get_linked());
+    assert_eq!(desk.links().get_sign_in(), "");
+    assert_eq!(desk.value("cpu").as_deref(), Some("97"));
+    assert!(!desk.save().contains("data.example"));
+
+    // Each refresh was one undo step.
+    desk.ui.invoke_command(Command::Undo);
+    assert!(desk.save().contains("data.example"));
+    desk.ui.invoke_command(Command::Undo);
+    assert_eq!(desk.value("cpu").as_deref(), Some("42"));
+    desk.ui.invoke_command(Command::Redo);
+    assert_eq!(desk.value("cpu").as_deref(), Some("97"));
+}
+
+#[test]
+fn the_window_speaks_arabic_and_refuses_private_addresses() {
+    let desk = Desk::new(true);
+    desk.ui.invoke_open_links(0);
+    assert_eq!(desk.links().get_status(), "غير مرتبط");
+    for label in [
+        "ترويسة تسجيل الدخول",
+        "عمود المفتاح",
+        "خاصية الشكل",
+        "مسار السجلات",
+        "الأعمدة",
+    ] {
+        assert!(desk.has(label), "{label}");
+    }
+    for address in ["http://data.example/a.csv", "https://169.254.169.254/"] {
+        desk.links().set_address(address.into());
+        desk.press("تحديث الآن");
+        assert_eq!(desk.links().get_state(), 3, "{address}");
+        assert!(desk.links().get_problem().contains("العنوان") || address.starts_with("http:"));
+    }
+    assert_eq!(desk.web.asked(), 0);
+    desk.link("إضافة إلى اللوحة");
+    assert!(desk.links().get_status().starts_with("متزامن"));
+    assert_eq!(desk.value("cpu").as_deref(), Some("42"));
+    // An address that may hold a key says so, and is not in the file.
+    let private = format!("{TABLE}?sig=canary-sig");
+    desk.web.put(&private, 200, "host,cpu\nweb-01,43\n");
+    desk.links().set_address(private.into());
+    desk.press("إضافة إلى اللوحة");
+    desk.read();
+    assert!(desk.links().get_note().contains("لهذه الجلسة فقط"));
+    assert_eq!(desk.value("cpu").as_deref(), Some("43"));
+    assert!(!desk.save().contains("canary"));
+    desk.press("فك الربط");
+    assert_eq!(desk.links().get_status(), "فُكّ الربط");
+}
+
+#[test]
+fn a_link_is_refreshed_again_and_again_only_while_it_is_there() {
+    let desk = Desk::new(false);
+    desk.link("Add to canvas");
+    let before = desk.web.asked();
+    wait(10 * 60_000);
+    assert_eq!(desk.web.asked(), before, "it is off until it is turned on");
+
+    desk.links().set_every(1);
+    desk.links().invoke_repeat(1);
+    desk.web
+        .put(TABLE, 200, "host,cpu\nweb-01,55\ndb-01,7\nnew-1,1\n");
+    wait(61_000);
+    desk.until("repeat", || desk.web.asked() > before);
+    desk.read();
+    assert_eq!(desk.value("cpu").as_deref(), Some("55"));
+
+    // Another diagram: no more reads, and the sign-in is forgotten.
+    let other = desk.folder.path().join("other.drawio");
+    fs::write(&other, diagram()).unwrap();
+    desk.ui.invoke_open_file(other.to_str().unwrap().into());
+    wait(5);
+    let before = desk.web.asked();
+    wait(5 * 60_000);
+    assert_eq!(desk.web.asked(), before);
+    desk.ui.invoke_open_links(0);
+    assert_eq!(desk.links().get_sign_in(), "");
+    assert_eq!(desk.links().get_address(), "");
+    assert_eq!(desk.links().get_every(), 0);
+}
+
+#[test]
+fn a_file_can_take_the_place_of_a_link() {
+    let desk = Desk::new(false);
+    desk.link("Add to canvas");
+    let sheet = desk.folder.path().join("hosts.csv");
+    fs::write(&sheet, "host,cpu\nweb-01,11\n").unwrap();
+    assert!(desk.links().invoke_replace(sheet.to_str().unwrap().into()));
+    assert!(!desk.links().get_linked());
+    assert_eq!(desk.links().get_status(), "From a file");
+    assert_eq!(desk.value("cpu").as_deref(), Some("11"));
+    let saved = desk.save();
+    assert!(!saved.contains("data.example") && !saved.contains("hosts.csv"));
+}
+
+fn pack(file: &str, version: &str, masters: usize, bytes: &[u8]) -> Vec<u8> {
+    PackManifest {
+        id: "example.racks".into(),
+        title_en: "Racks".into(),
+        title_ar: "الخزائن".into(),
+        version: version.into(),
+        publisher: "Example Works".into(),
+        updates: Some("https://packs.example/pack.json".into()),
+        tags: vec!["network".into()],
+        entries: vec![PackEntry {
+            place: PackPlace::File(file.into()),
+            sha256: rosoom_digest(bytes),
+            masters,
+            title: String::new(),
+            tags: vec![],
+        }],
+    }
+    .write()
+}
+
+/// The digest as the store itself makes it for a file without a manifest.
+fn rosoom_digest(bytes: &[u8]) -> String {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("a.vssx");
+    fs::write(&file, bytes).unwrap();
+    let package = rosoom_sets::packs::Package::from_files(&[file], &Pages::default()).unwrap();
+    package.manifest().entries[0].sha256.clone()
+}
+
+fn install(desk: &Desk, kind: i32, given: &str) {
+    assert!(desk.packs().invoke_install(kind, given.into()));
+    assert!(desk.packs().get_busy());
+    desk.until("install", || !desk.packs().get_busy());
+}
+
+#[test]
+fn a_large_pack_is_installed_searched_placed_and_removed() {
+    let desk = Desk::new(false);
+    let racks = many(2048, true);
+    let folder = desk.folder.path().join("racks");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("racks.vssm"), &racks).unwrap();
+    fs::write(
+        folder.join("pack.json"),
+        pack("racks.vssm", "1.0", 2048, &racks),
+    )
+    .unwrap();
+    desk.ui.invoke_open_links(1);
+    assert_eq!(desk.packs().get_packs().row_count(), 0);
+    install(&desk, 2, folder.to_str().unwrap());
+    assert_eq!(desk.packs().get_problem(), "");
+    let row = desk.packs().get_packs().row_data(0).unwrap();
+    assert_eq!((&*row.title, row.masters), ("Racks", 2048));
+    assert!(row.macros && row.enabled && row.problem.is_empty());
+    let badge = "The file has macros. They are never run or copied to a diagram.";
+    assert!(desk.has(badge));
+
+    // All of them are found, a page at a time.
+    assert_eq!(desk.packs().get_found(), 2048);
+    assert_eq!(desk.packs().get_pages(), 256);
+    assert_eq!(desk.packs().get_tiles().row_count(), 8);
+    desk.press("Next page of shapes");
+    assert_eq!(desk.packs().get_page(), 1);
+    let started = Instant::now();
+    desk.packs().set_query("unit 2048".into());
+    desk.packs().invoke_show("unit 2048".into(), 0);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(desk.packs().get_found(), 1);
+    assert_eq!(
+        desk.packs().get_tiles().row_data(0).unwrap().name,
+        "وحدة 2048"
+    );
+    desk.press("وحدة 2048");
+    assert_eq!(desk.ui.get_nodes(), 3);
+    let saved = desk.save();
+    assert!(!saved.contains("MACRO_PAYLOAD") && !saved.contains("vbaProject"));
+    desk.ui.invoke_command(Command::Undo);
+    assert_eq!(desk.ui.get_nodes(), 2);
+
+    // Off: nothing is found, but the pack stays.
+    desk.ui.invoke_open_links(1);
+    desk.packs().set_query("".into());
+    desk.packs().invoke_show("".into(), 0);
+    desk.packs().invoke_enable("example.racks".into(), false);
+    assert_eq!(desk.packs().get_all(), 0);
+    assert_eq!(desk.packs().get_packs().row_count(), 1);
+    desk.packs().invoke_enable("example.racks".into(), true);
+    desk.until("load", || desk.packs().get_all() == 2048);
+
+    desk.press("Remove: Racks");
+    assert_eq!(desk.packs().get_packs().row_count(), 1, "it asks first");
+    desk.press("Remove pack: Racks");
+    assert_eq!(desk.packs().get_packs().row_count(), 0);
+    assert_eq!(desk.packs().get_all(), 0);
+}
+
+#[test]
+fn packs_are_updated_and_damaged_ones_refused_in_arabic() {
+    let desk = Desk::new(true);
+    let home = "https://packs.example/pack.json";
+    let (one, two) = (many(3, false), many(5, false));
+    desk.web.put(home, 200, pack("a.vssx", "1.0", 3, &one));
+    desk.web.put("https://packs.example/a.vssx", 200, one);
+    desk.ui.invoke_open_links(1);
+    install(&desk, 0, home);
+    let row = desk.packs().get_packs().row_data(0).unwrap();
+    assert_eq!((&*row.title, &*row.version), ("الخزائن", "1.0"));
+    assert!(desk.packs().get_status().contains("ثُبّتت الحزمة"));
+
+    let update = || {
+        desk.packs().invoke_update("example.racks".into());
+        desk.until("update", || !desk.packs().get_busy());
+    };
+    update();
+    assert_eq!(desk.packs().get_status(), "هذه الحزمة محدّثة.");
+    desk.web.put(home, 200, pack("a.vssx", "1.1", 5, &two));
+    update();
+    let row = desk.packs().get_packs().row_data(0).unwrap();
+    assert_eq!((&*row.version, &*row.newer), ("1.0", "1.1"));
+    // The stencil is still the old one, so its digest is wrong.
+    update();
+    assert!(desk.packs().get_problem().contains("SHA-256"));
+    assert_eq!(desk.packs().get_all(), 3);
+    desk.web.put("https://packs.example/a.vssx", 200, two);
+    update();
+    assert_eq!(desk.packs().get_problem(), "");
+    assert_eq!(desk.packs().get_all(), 5);
+    assert!(desk.has("إزالة: الخزائن"));
+}
+
+fn everything_in(folder: &Path) -> String {
+    let mut text = String::new();
+    for item in fs::read_dir(folder).unwrap() {
+        text += &fs::read_to_string(item.unwrap().path()).unwrap();
+    }
+    text
+}
+
+#[test]
+fn the_log_tells_what_happened_without_names_or_content() {
+    let logs = tempfile::tempdir().unwrap();
+    let log = FileLog::new(logs.path(), 1 << 20).unwrap();
+    tracing::subscriber::with_default(log, || {
+        let desk = Desk::new(false);
+        desk.link("Add to canvas");
+        desk.web.put(TABLE, 503, "");
+        desk.press("Refresh now");
+        desk.read();
+        desk.links().set_address("https://10.0.0.7/secret".into());
+        desk.press("Refresh now");
+        desk.links().set_address(TABLE.into());
+        desk.press("Unlink");
+
+        let racks = many(3, true);
+        let file = desk.folder.path().join("canary racks.vssm");
+        fs::write(&file, &racks).unwrap();
+        desk.ui.invoke_open_links(1);
+        install(&desk, 1, file.to_str().unwrap());
+        install(&desk, 0, "https://packs.example/missing.json");
+        let id = desk.packs().get_packs().row_data(0).unwrap().id;
+        desk.packs().invoke_remove(id);
+    });
+    let text = everything_in(logs.path());
+    for wanted in [
+        "read a live table",
+        "format=auto",
+        "rows=3",
+        "could not read a live table",
+        "status=503",
+        "reason=private-address",
+        "unlinked a live table",
+        "installed a stencil pack",
+        "masters=3",
+        "macros=true",
+        "stencil pack operation failed",
+        "status=404",
+        "removed a stencil pack",
+        "elapsed_ms=",
+    ] {
+        assert!(text.contains(wanted), "{wanted}: {text}");
+    }
+    for private in [
+        "canary", "example", "https", "10.0.0.7", "web-01", "host", "Rack", "vssm", "Bearer",
+    ] {
+        assert!(!text.contains(private), "{private}: {text}");
+    }
+}
