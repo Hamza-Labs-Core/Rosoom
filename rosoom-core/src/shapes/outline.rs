@@ -245,17 +245,9 @@ pub(crate) fn lean(raw: &str) -> f32 {
     }
 }
 
-/// The style of a shape that leans, from the one that it has when it is upright.
-pub(crate) fn leaning(upright: &str, by: Lean) -> Option<String> {
+/// The outline of a drawn shape, with each point where `at` puts it.
+fn traced(drawn: &PresetGeometry, at: impl Fn(usvg::tiny_skia_path::Point) -> Point) -> Vec<Part> {
     use usvg::tiny_skia_path::PathSegment;
-    let (w, h) = by.size;
-    let wide = w + by.shift.abs();
-    let drawn = geometry(upright, Box2::new(0., 0., w, h)).ok()?;
-    let at = |p: usvg::tiny_skia_path::Point| {
-        let y = if by.mirror { 1. - p.y / h } else { p.y / h };
-        let x = p.x + by.shift.abs() / 2. + (y - 0.5) * by.shift;
-        (x / wide, y)
-    };
     let mut parts = Vec::new();
     for layer in &drawn.layers {
         let mut steps = Vec::new();
@@ -294,7 +286,97 @@ pub(crate) fn leaning(upright: &str, by: Lean) -> Option<String> {
             no_stroke: layer.stroke.is_none(),
         });
     }
+    parts
+}
+
+/// The style of a shape that leans, from the one that it has when it is upright.
+pub(crate) fn leaning(upright: &str, by: Lean) -> Option<String> {
+    let (w, h) = by.size;
+    let wide = w + by.shift.abs();
+    let drawn = geometry(upright, Box2::new(0., 0., w, h)).ok()?;
+    let parts = traced(&drawn, |p| {
+        let y = if by.mirror { 1. - p.y / h } else { p.y / h };
+        let x = p.x + by.shift.abs() / 2. + (y - 0.5) * by.shift;
+        (x / wide, y)
+    });
     style(&parts, by.shift / wide)
+}
+
+/// The outline that a style draws in a box of this size, turned around its
+/// middle.
+pub(crate) fn of_style(raw: &str, (w, h): Point, turn: f32) -> Option<Vec<Part>> {
+    let drawn = geometry(raw, Box2::new(0., 0., w, h)).ok()?;
+    Some(traced(&drawn, |p| {
+        let (x, y) = crate::edit::rotate_point((p.x, p.y), (w / 2., h / 2.), turn);
+        (x / w, y / h)
+    }))
+}
+
+/// Do people see the same lines? Where they start, which way they go and how
+/// they are painted makes no difference.
+pub(crate) fn same(a: &[Part], b: &[Part]) -> bool {
+    // As a part of the size of the shape.
+    const NEAR: f32 = 0.01;
+    let steps = |parts: &[Part]| parts.iter().map(|p| p.steps.len()).sum::<usize>();
+    let (few, many) = (steps(a).min(steps(b)), steps(a).max(steps(b)));
+    if many > 4 * few + 32 {
+        return false;
+    }
+    let (a, b) = (lines(a), lines(b));
+    let on = |p: Point, lines: &[(Point, Point, usize)]| {
+        lines.iter().any(|&(from, to, _)| {
+            let (u, v) = (to.0 - from.0, to.1 - from.1);
+            let t = ((p.0 - from.0) * u + (p.1 - from.1) * v) / (u * u + v * v).max(1e-12);
+            let t = t.clamp(0., 1.);
+            (from.0 + u * t - p.0).hypot(from.1 + v * t - p.1) <= NEAR
+        })
+    };
+    let all_on = |some: &[(Point, Point, usize)], others: &[(Point, Point, usize)]| {
+        some.iter().all(|&(from, to, count)| {
+            (0..=count).all(|i| {
+                let t = i as f32 / count as f32;
+                let p = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+                on(p, others)
+            })
+        })
+    };
+    all_on(&a, &b) && all_on(&b, &a)
+}
+
+/// The straight lines of an outline, and in how many pieces to look at each.
+fn lines(parts: &[Part]) -> Vec<(Point, Point, usize)> {
+    const CHORDS: usize = 8;
+    let mut out = Vec::new();
+    for part in parts {
+        let (mut start, mut now) = ((0., 0.), (0., 0.));
+        for step in &part.steps {
+            match *step {
+                Step::Move(p) => (start, now) = (p, p),
+                Step::Line(p) => {
+                    out.push((now, p, 16));
+                    now = p;
+                }
+                Step::Curve(c, d, p) => {
+                    let from = now;
+                    for i in 1..=CHORDS {
+                        let t = i as f32 / CHORDS as f32;
+                        let s = 1. - t;
+                        let mix = |a: f32, b: f32, c: f32, d: f32| {
+                            s * s * s * a + 3. * s * s * t * b + 3. * s * t * t * c + t * t * t * d
+                        };
+                        let next = (mix(from.0, c.0, d.0, p.0), mix(from.1, c.1, d.1, p.1));
+                        out.push((now, next, 2));
+                        now = next;
+                    }
+                }
+                Step::Close => {
+                    out.push((now, start, 16));
+                    now = start;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The outline that a custom shape of an OpenDocument drawing says. None when
@@ -381,6 +463,19 @@ pub(crate) fn enhanced(path: &str, view: Option<(f32, f32, f32, f32)>) -> Option
                     now = p;
                     level = !level;
                 }
+            }
+            // A whole ellipse: its middle, its radii, and from where to where.
+            "U" if points.len() == 3 && even && numbers[4..] == [0., 360.] => {
+                const K: f32 = 0.552_284_8;
+                let ((x, y), rx, ry) = (points[0], numbers[2] / w, numbers[3] / h);
+                part.steps.push(Step::Move((x + rx, y)));
+                for (u, v) in [(1., 0.), (0., 1.), (-1., 0.), (0., -1.)] {
+                    // From one end of an axis to the next one.
+                    let at = |a: f32, b: f32| (x + (u * a - v * b) * rx, y + (v * a + u * b) * ry);
+                    part.steps
+                        .push(Step::Curve(at(1., K), at(K, 1.), at(0., 1.)));
+                }
+                now = (x + rx, y);
             }
             "Z" if numbers.is_empty() => part.steps.push(Step::Close),
             "F" if numbers.is_empty() => part.no_fill = true,

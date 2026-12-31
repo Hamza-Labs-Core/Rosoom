@@ -347,8 +347,10 @@ impl<'a> Pools<'a> {
             }
         }
         // A closed pool has nothing in it that tells what it is. What it sends
-        // and receives does, and so do the steps at the other end.
+        // and receives does, and so do the steps at the other end, which can be
+        // in a closed pool themselves.
         let mut closed = Vec::new();
+        let mut linked: HashMap<u64, Vec<u64>> = HashMap::new();
         for e in &page.edges {
             let flow = flow_of(e);
             let (Some((from, _)), Some((to, _))) = (e.from_node, e.to_node) else {
@@ -359,15 +361,21 @@ impl<'a> Pools<'a> {
             }
             let mail = flow == Flow::Message && starts_as_message(e);
             for (id, other) in [(from, to), (to, from)] {
-                if out.pools.get(&id) == Some(&false)
-                    && !out.filled.contains(&id)
-                    && (mail || out.side(other).is_some())
-                {
+                if out.pools.get(&id) != Some(&false) || out.filled.contains(&id) {
+                    continue;
+                }
+                if mail || out.side(other).is_some() {
                     closed.push(id);
+                } else if let Some(pool) = out.pool_of(other) {
+                    linked.entry(pool).or_default().push(id);
                 }
             }
         }
-        out.pools.extend(closed.into_iter().map(|id| (id, true)));
+        // Each one that is found tells about those that it is linked to.
+        while let Some(id) = closed.pop() {
+            out.pools.insert(id, true);
+            closed.extend(linked.remove(&id).unwrap_or_default());
+        }
         out
     }
 

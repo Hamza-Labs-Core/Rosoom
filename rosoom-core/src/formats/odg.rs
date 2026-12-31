@@ -1316,29 +1316,43 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                     None if path.is_some() => "non-primitive",
                     None => "rectangle",
                 };
-                let has_equations =
-                    geom.is_some_and(|g| g.children().any(|c| tag(c) == "equation"));
+                let equations = geom.map_or(0, |g| {
+                    let all = g.children().filter(|c| tag(*c) == "equation");
+                    all.count()
+                });
+                let own = own_shape_style(kind);
                 let known = map_custom_shape_type(kind);
-                let adjusted = is_adjusted(kind, geom.and_then(|g| field(g, "modifiers")));
-                let is_box = matches!(kind, "rectangle" | "rect");
-                let outline = path
-                    .filter(|_| known.is_none() || is_box || adjusted)
-                    .and_then(|path| outline::enhanced(path, geom.and_then(parse_viewbox)))
+                let parts = path
+                    .filter(|_| own.is_none())
+                    .and_then(|path| outline::enhanced(path, geom.and_then(parse_viewbox)));
+                // A known name says less than a path, unless that one is what
+                // the name means.
+                let usual = parts.as_ref().zip(known).is_some_and(|(parts, known)| {
+                    let size = leans.map_or((page_box.w, page_box.h), |l| l.lean.size);
+                    let here = outline::of_style(known.0, size, known.1);
+                    let there = usual_path(kind).and_then(|path| outline::enhanced(path, None));
+                    let same =
+                        |other: Option<Vec<_>>| other.is_some_and(|o| outline::same(parts, &o));
+                    same(here) || same(there)
+                });
+                let outline = parts
+                    .filter(|_| !usual)
                     .and_then(|parts| outline::style(&parts, 0.));
                 let mirror_h = geom
                     .is_some_and(|g| matches!(field(g, "mirror-horizontal"), Some("true" | "1")));
                 let mirror_v =
                     geom.is_some_and(|g| matches!(field(g, "mirror-vertical"), Some("true" | "1")));
-                if let Some(own) = own_shape_style(kind) {
+                if let Some(own) = own {
                     style.push_str(&own);
                 } else if let Some(outline) = outline {
                     style.push_str(&outline);
                 } else if let Some((mapped_style, extra_rot)) = known {
-                    // These have no values to adjust, so a path that is
-                    // calculated, or that is no box, is not the usual one.
-                    let calculated = path.is_some_and(|path| path.contains(['?', '$']));
-                    let plain = matches!(kind, "ellipse" | "diamond");
-                    if adjusted || (is_box && path.is_some()) || (plain && calculated) {
+                    let modifiers = geom.and_then(|g| field(g, "modifiers"));
+                    let calculated = path.is_none_or(|path| path.contains(['?', '$']));
+                    let lost = is_adjusted(kind, modifiers)
+                        || !calculated
+                        || (path.is_some() || equations > 0) && !is_usual_formula(kind, equations);
+                    if lost && !usual {
                         self.note_unshown(Part::CustomGeometry, name);
                     }
                     style.push_str(mapped_style);
@@ -1346,7 +1360,7 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                     rot_deg = (rot_deg + extra_turn).rem_euclid(360.);
                     upright |= leans.is_some() && extra_turn != 0.;
                 } else {
-                    if has_equations || path.is_some() {
+                    if equations > 0 || path.is_some() {
                         self.note_unshown(Part::CustomGeometry, name);
                     }
                     style.push_str("rounded=0;");
@@ -2125,6 +2139,97 @@ fn map_custom_shape_type(kind: &str) -> Option<(&'static str, f32)> {
     })
 }
 
+/// The path that LibreOffice writes for a shape with a name, where the one of
+/// [`map_custom_shape_type`] is the same shape but not the same line. All are in
+/// a box of 21600.
+fn usual_path(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "flowchart-terminator" => {
+            "M 3470 21600 X 0 10800 3470 0 L 18130 0 X 21600 10800 18130 21600 Z N"
+        }
+        "flowchart-data" => "M 4230 0 L 21600 0 17370 21600 0 21600 Z N",
+        "flowchart-manual-operation" => "M 0 0 L 21600 0 17250 21600 4350 21600 Z N",
+        "flowchart-preparation" => {
+            "M 4350 0 L 17250 0 21600 10800 17250 21600 4350 21600 0 10800 Z N"
+        }
+        "pentagon" => "M 10800 0 L 0 8260 4230 21600 17370 21600 21600 8260 Z N",
+        "flowchart-magnetic-disk" => {
+            "M 0 3400 Y 10800 0 21600 3400 L 21600 18200 Y 10800 21600 0 18200 Z N M 0 3400 Y 10800 6800 21600 3400 F N"
+        }
+        "star5" => {
+            "M 10797 0 L 8278 8256 0 8256 6722 13405 4198 21600 10797 16580 17401 21600 14878 13405 21600 8256 13321 8256 Z N"
+        }
+        "flowchart-document" => {
+            "M 0 0 L 21600 0 21600 17360 C 13050 17220 13340 20770 5620 21600 2860 21100 1850 20700 0 20120 Z N"
+        }
+        "flowchart-multidocument" => {
+            "M 0 3600 L 1500 3600 1500 1800 3000 1800 3000 0 21600 0 21600 14409 20100 14409 20100 16209 18600 16209 18600 18009 C 11610 17893 11472 20839 4833 21528 2450 21113 1591 20781 0 20300 Z N M 1500 3600 F L 18600 3600 18600 16209 N M 3000 1800 F L 20100 1800 20100 14409 N"
+        }
+        "flowchart-predefined-process" => {
+            "M 0 0 L 21600 0 21600 21600 0 21600 Z N M 2540 0 L 2540 21600 N M 19060 0 L 19060 21600 N"
+        }
+        "flowchart-internal-storage" => {
+            "M 0 0 L 21600 0 21600 21600 0 21600 Z N M 4230 0 L 4230 21600 N M 0 4230 L 21600 4230 N"
+        }
+        "flowchart-manual-input" => "M 0 4300 L 21600 0 21600 21600 0 21600 Z N",
+        "flowchart-card" => "M 4300 0 L 21600 0 21600 21600 0 21600 0 4300 Z N",
+        "flowchart-punched-tape" => {
+            "M 0 2230 C 820 3990 3410 3980 5370 4360 7430 4030 10110 3890 10690 2270 11440 300 14200 160 16150 0 18670 170 20690 390 21600 2230 L 21600 19420 C 20640 17510 18320 17490 16140 17240 14710 17370 11310 17510 10770 19430 10150 21150 7380 21290 5290 21600 3220 21250 610 21130 0 19420 Z N"
+        }
+        "flowchart-off-page-connector" => "M 0 0 L 21600 0 21600 17150 10800 21600 0 17150 Z N",
+        "flowchart-or" => {
+            "U 10800 10800 10800 10800 0 360 Z N M 0 10800 L 21600 10800 N M 10800 0 L 10800 21600 N"
+        }
+        "flowchart-summing-junction" => {
+            "U 10800 10800 10800 10800 0 360 Z N M 3100 3100 L 18500 18500 N M 3100 18500 L 18500 3100 N"
+        }
+        "flowchart-stored-data" => {
+            "M 3600 21600 X 0 10800 3600 0 L 21600 0 X 18000 10800 21600 21600 Z N"
+        }
+        "flowchart-delay" => "M 10800 0 X 21600 10800 10800 21600 L 0 21600 0 0 Z N",
+        "flowchart-display" => {
+            "M 3600 0 L 17800 0 X 21600 10800 17800 21600 L 3600 21600 0 10800 Z N"
+        }
+        _ => return None,
+    })
+}
+
+/// Can this be the usual path of a shape with a name, when it is calculated with
+/// so many equations? LibreOffice always writes the same number of them, and
+/// the shapes that are not here have none.
+fn is_usual_formula(kind: &str, equations: usize) -> bool {
+    let usual = match kind {
+        "ring" | "chevron" => 2,
+        "smiley" => 3,
+        "cross" => 4,
+        "hexagon" | "star4" => 5,
+        "trapezoid" => 7,
+        "flowchart-alternate-process"
+        | "isosceles-triangle"
+        | "can"
+        | "line-callout-1"
+        | "line-callout-2"
+        | "right-arrow"
+        | "left-arrow"
+        | "down-arrow"
+        | "up-arrow" => 8,
+        "octagon" => 9,
+        "left-right-arrow" | "up-down-arrow" => 10,
+        "round-rectangle" | "moon" => 11,
+        "paper" => 12,
+        "cube" => 13,
+        "parallelogram" => 14,
+        "forbidden" => 17,
+        "cloud-callout" => 21,
+        "rectangular-callout" | "round-rectangular-callout" => 42,
+        "sun" => 55,
+        "star8" | "star24" => 101,
+        // All of these are calculated. Only their values can be changed there.
+        _ => return kind.starts_with("ooxml-"),
+    };
+    equations == 0 || equations == usual
+}
+
 /// Does somebody have adjusted a shape with a name? Programs write the usual
 /// values as well, and [`map_custom_shape_type`] knows the shape only as it is
 /// with those.
@@ -2165,7 +2270,8 @@ fn is_adjusted(kind: &str, modifiers: Option<&str>) -> bool {
         "ooxml-star5" => &[&[19098., 105146., 110557.]],
         "ooxml-star6" => &[&[28868., 115470.]],
         "ooxml-star8" | "ooxml-star12" | "ooxml-star24" => &[&[37500.]],
-        _ => return false,
+        // No other shape has values.
+        _ => &[],
     };
     let values: Vec<f32> = modifiers
         .unwrap_or_default()
@@ -2177,7 +2283,7 @@ fn is_adjusted(kind: &str, modifiers: Option<&str>) -> bool {
     !values.is_empty()
         && !usual
             .iter()
-            .any(|usual| values.iter().zip(*usual).all(near))
+            .any(|usual| values.len() == usual.len() && values.iter().zip(*usual).all(near))
 }
 
 fn classify_polygon_or_path(n: Node) -> &'static str {
