@@ -436,3 +436,33 @@ fn what_an_event_gateway_waits_for_belongs_together() {
     ];
     is(&with(&[&several]), &wrong);
 }
+
+/// A closed pool tells what the next one is, wherever their lines are in the
+/// file.
+#[test]
+fn closed_pools_are_known_by_each_other() {
+    let message = "dashed=1;dashPattern=8 4;endArrow=blockThin;html=1;";
+    let shapes = [
+        shape("Go", "1", &event("standard", "message"), [30, 50, 40, 40]),
+        shape("Client", "1", POOL, [20, 200, 500, 60]),
+        shape("Bank", "1", POOL, [20, 300, 500, 60]),
+        shape("Shop", "1", POOL, [20, 400, 500, 60]),
+    ];
+    let mut lines = vec![
+        line("ask", message, "Client", "Go"),
+        line("one", SEQUENCE, "Client", "Bank"),
+        line("two", SEQUENCE, "Bank", "Shop"),
+    ];
+    for _ in 0..2 {
+        is(
+            &found(&open(&[&shapes[..], &lines].concat())),
+            &[
+                ("one", "sequence-across-pools"),
+                ("two", "sequence-across-pools"),
+            ],
+        );
+        lines.reverse();
+    }
+    // Without a step of BPMN these are only lanes.
+    is(&found(&open(&[&shapes[1..], &lines[1..]].concat())), &[]);
+}

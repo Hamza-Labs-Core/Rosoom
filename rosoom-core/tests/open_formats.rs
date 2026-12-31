@@ -768,6 +768,132 @@ fn a_shape_without_a_path_is_what_its_name_says() {
     }
 }
 
+/// A name that is known does not hide the outline that the file says.
+#[test]
+fn a_literal_path_counts_more_than_a_known_name() {
+    let path =
+        r#"svg:viewBox="0 0 100 50" draw:enhanced-path="M 50 0 L 100 20 80 50 20 50 0 20 Z N""#;
+    let corners = [
+        (192., 96.),
+        (288., 134.4),
+        (249.6, 192.),
+        (134.4, 192.),
+        (96., 134.4),
+    ];
+    for name in [
+        "diamond",
+        "flowchart-decision",
+        "flowchart-document",
+        "ellipse",
+        "ooxml-diamond",
+        "down-arrow",
+    ] {
+        let geometry = format!(r#"<draw:enhanced-geometry draw:type="{name}" {path}/>"#);
+        let (session, unshown) = custom(&geometry);
+        assert_eq!(unshown, [], "{name}");
+        let go = node(&session.pages()[0], "Go");
+        assert_near(&outline(go), &corners, 0.05);
+        assert_eq!(go.rotation_deg, 0., "{name}");
+    }
+    // This one has no shape like it in draw.io.
+    let (session, unshown) = custom(
+        r#"<draw:enhanced-geometry draw:type="right-triangle" draw:enhanced-path="M 0 0 L 21600 21600 0 21600 Z N"/>"#,
+    );
+    assert_eq!(unshown, []);
+    let corners = [(96., 96.), (288., 192.), (96., 192.)];
+    assert_near(&outline(node(&session.pages()[0], "Go")), &corners, 0.05);
+}
+
+/// The usual outlines are still known by their names, as LibreOffice writes
+/// them and wherever they start.
+#[test]
+fn a_usual_path_keeps_the_known_shape() {
+    for (name, path, style) in [
+        (
+            "diamond",
+            "M 10800 0 L 21600 10800 10800 21600 0 10800 10800 0 Z N",
+            "rhombus;",
+        ),
+        (
+            "flowchart-decision",
+            "M 0 10800 L 10800 0 21600 10800 10800 21600 0 10800 Z N",
+            "rhombus;",
+        ),
+        (
+            "rectangle",
+            "M 0 21600 L 21600 21600 21600 0 0 0 Z N",
+            "rounded=0;",
+        ),
+        ("ellipse", "U 10800 10800 10800 10800 0 360 Z N", "ellipse;"),
+        (
+            "flowchart-terminator",
+            "M 3470 21600 X 0 10800 3470 0 L 18130 0 X 21600 10800 18130 21600 Z N",
+            "rounded=1;arcSize=50;",
+        ),
+        (
+            "flowchart-document",
+            "M 0 0 L 21600 0 21600 17360 C 13050 17220 13340 20770 5620 21600 2860 21100 1850 20700 0 20120 Z N",
+            "shape=document;",
+        ),
+        (
+            "flowchart-or",
+            "U 10800 10800 10800 10800 0 360 Z N M 0 10800 L 21600 10800 N M 10800 0 L 10800 21600 N",
+            "shape=orEllipse;",
+        ),
+    ] {
+        let geometry =
+            format!(r#"<draw:enhanced-geometry draw:type="{name}" draw:enhanced-path="{path}"/>"#);
+        let (session, unshown) = custom(&geometry);
+        assert_eq!(unshown, [], "{name}");
+        let raw = &node(&session.pages()[0], "Go").source_style;
+        assert!(raw.contains(style), "{name}: {}", &**raw);
+        assert!(!raw.contains("stencil("), "{name}: {}", &**raw);
+    }
+}
+
+/// `count` equations of a custom shape.
+fn equations(count: usize) -> String {
+    (0..count)
+        .map(|i| format!(r#"<draw:equation draw:name="f{i}" draw:formula="left+{i}"/>"#))
+        .collect()
+}
+
+#[test]
+fn equations_of_somebody_are_told_for_a_known_name() {
+    for (name, modifiers, path, count) in [
+        // These have no equations of their own.
+        ("pentagon", "", "M ?f0 0 L 21600 8260 0 8260 Z N", 1),
+        ("flowchart-decision", "", "M ?f0 0 L 21600 10800 Z N", 1),
+        ("rectangle", "", "M ?f0 0 L 21600 10800 Z N", 1),
+        ("star5", "", "M ?f0 0 L 21600 10800 Z N", 0),
+        // These have others, or other values.
+        ("hexagon", "5400", "M ?f0 0 L ?f1 0 Z N", 2),
+        ("hexagon", "5400 7", "M ?f0 0 L ?f1 0 Z N", 5),
+        ("flowchart-document", "5400", "M ?f0 0 L ?f1 0 Z N", 0),
+        // This path has a step that is not known here.
+        ("diamond", "", "M 0 0 V 1 2 3 4 5 6 7 8 N", 0),
+    ] {
+        let geometry = format!(
+            r#"<draw:enhanced-geometry draw:type="{name}" draw:modifiers="{modifiers}" draw:enhanced-path="{path}">{}</draw:enhanced-geometry>"#,
+            equations(count)
+        );
+        assert_eq!(custom(&geometry).1, [Part::CustomGeometry], "{geometry}");
+    }
+    // LibreOffice writes the usual equations as well.
+    for (name, modifiers, count) in [
+        ("hexagon", "5400", 5),
+        ("flowchart-alternate-process", "", 8),
+        ("right-arrow", "16200 5400", 8),
+        ("ooxml-hexagon", "25000 115470", 24),
+    ] {
+        let geometry = format!(
+            r#"<draw:enhanced-geometry draw:type="{name}" draw:modifiers="{modifiers}" draw:enhanced-path="M ?f0 0 L ?f1 0 Z N">{}</draw:enhanced-geometry>"#,
+            equations(count)
+        );
+        assert_eq!(custom(&geometry).1, [], "{name}");
+    }
+}
+
 #[test]
 fn an_adjusted_shape_that_is_calculated_is_told() {
     for geometry in [

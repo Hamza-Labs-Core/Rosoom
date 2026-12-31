@@ -237,3 +237,44 @@ fn a_curve_follows_a_shape_that_turns_or_goes() {
     let way = path(&next, line);
     assert!(way.iter().all(|p| (p.1 - 120.).abs() < 0.01), "{way:?}");
 }
+
+/// The ends of a curve can be at shapes that are turned. What is in the upright
+/// box around such a shape is not all in the shape.
+#[test]
+fn a_curve_goes_around_from_a_turned_shape() {
+    let source = Box2::new(20., 100., 80., 40.);
+    let target = Box2::new(500., 100., 80., 40.);
+    // The way as the shape sees it when it is upright.
+    let seen_by = |way: &[Point], b: Box2, turn: f32| -> Vec<Point> {
+        let (x, y) = (b.x + b.w / 2., b.y + b.h / 2.);
+        let (sin, cos) = (-turn).to_radians().sin_cos();
+        way.iter()
+            .map(|p| (p.0 - x, p.1 - y))
+            .map(|(u, v)| (x + u * cos - v * sin, y + u * sin + v * cos))
+            .collect()
+    };
+    for (first, second) in [
+        (30., 0.),
+        (45., 0.),
+        (330., 0.),
+        (90., 0.),
+        (0., 30.),
+        (30., 45.),
+    ] {
+        let (mut s, line, _) = drawing(BETWEEN);
+        for (label, turn) in [("A", first), ("B", second)] {
+            let nodes = &s.pages()[0].nodes;
+            let id = nodes.iter().find(|n| n.label == label).unwrap().id;
+            s.rotate_node(0, id, turn).unwrap();
+        }
+        let way = path(&s, line);
+        assert!(
+            !through(&way, shrunk(BETWEEN, 1.)),
+            "{first} {second}: {way:?}"
+        );
+        for (b, turn) in [(source, first), (target, second)] {
+            let way = seen_by(&way, b, turn);
+            assert!(!through(&way, shrunk(b, 1.)), "{first} {second}: {way:?}");
+        }
+    }
+}

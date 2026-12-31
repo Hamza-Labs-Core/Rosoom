@@ -167,19 +167,48 @@ fn a_layer_can_have_any_name() {
     }
 }
 
+/// The picture of the first page in a page for a browser. It is in the JSON of
+/// an attribute.
+fn web_picture(html: &str) -> String {
+    let start = html.find("<div hidden data-page=").unwrap();
+    let end = start + html[start..].find("</div>").unwrap() + "</div>".len();
+    let page = Document::parse(&html[start..end]).unwrap();
+    let json = page.root_element().attribute("data-page").unwrap();
+    // Quotes in a string are escaped, so this is no part of one.
+    let key = r#""svg":""#;
+    let mut rest = json[json.find(key).unwrap() + key.len()..].chars();
+    let mut svg = String::new();
+    loop {
+        match rest.next().unwrap() {
+            '"' => return svg,
+            '\\' => svg.push(match rest.next().unwrap() {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                'b' => '\u{8}',
+                'f' => '\u{c}',
+                'u' => {
+                    let code: String = rest.by_ref().take(4).collect();
+                    char::from_u32(u32::from_str_radix(&code, 16).unwrap()).unwrap()
+                }
+                other => other,
+            }),
+            other => svg.push(other),
+        }
+    }
+}
+
 /// The page for a browser has its own element around each shape.
 #[test]
 fn a_web_page_has_whole_groups() {
-    let html = interactive_html(&drawing(), false).unwrap();
-    let start = html
-        .find(r#"<svg xmlns="http://www.w3.org/2000/svg" data-rosoom-export"#)
-        .unwrap();
-    let end = start + html[start..].find("</svg>").unwrap() + "</svg>".len();
-    let doc = Document::parse(&html[start..end]).unwrap();
+    let svg = web_picture(&interactive_html(&drawing(), false).unwrap());
+    let doc = Document::parse(&svg).unwrap();
     assert_eq!(groups_of(&doc, "Two").len(), 2);
-    let cells = doc
+    let cells: Vec<_> = doc
         .descendants()
-        .filter(|n| n.attribute("data-cell").is_some());
+        .filter(|n| n.attribute("data-cell").is_some())
+        .collect();
+    assert!(cells.len() > 4, "{svg}");
     for cell in cells {
         // A group is around the whole of a shape, and never in one.
         assert!(
