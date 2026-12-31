@@ -1277,6 +1277,7 @@ impl Editor {
             self.follow_soon(ui);
         }
         self.drop_needless_copy();
+        self.reconcile_links(ui);
         Ok(())
     }
 

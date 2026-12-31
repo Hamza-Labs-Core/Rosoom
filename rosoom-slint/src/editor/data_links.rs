@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The live data link of the diagram: reading a table from its address, putting
-//! it on the shapes, and doing that again while the diagram is open. The log gets
-//! counts, sizes, times and fixed words only.
+//! The live data links of the diagram, one for each page: reading a table from its
+//! address, putting it on the shapes, and doing that again while the diagram is
+//! open. The log gets counts, sizes, times and fixed words only.
 use super::*;
 use chrono::{DateTime, Local};
+use i_slint_core::{SlintContext, animations::Instant as Tick};
 use rosoom_core::edit::{
     DataSource, Fetch, LinkFault, LinkReport, Loaded, RemoteTable, SheetLinkConfig, SheetTable,
     SignIn, TableFormat, check_address, load_table,
 };
 use std::{
+    collections::HashMap,
     sync::mpsc::{Receiver, TryRecvError, channel},
     time::{Duration, Instant},
 };
@@ -18,6 +20,8 @@ const EVERY: [u64; 5] = [0, 1, 5, 15, 60];
 /// What fits in the preview.
 const COLUMNS: usize = 5;
 const ROWS: usize = 6;
+/// How many pages may be read at the same time without anyone asking.
+const MAX_REPEATS: usize = 4;
 
 type SharedFetch = Arc<dyn Fetch + Send + Sync>;
 
@@ -38,8 +42,10 @@ pub(super) fn fetcher(limit: Duration) -> SharedFetch {
         .unwrap_or_else(|| Arc::new(rosoom_sets::net::Web::new(limit)))
 }
 
-/// A page by its place and name, which tell whether it is still there.
-type PageAt = (usize, String);
+/// Now, on the clock that the timers of the window go by.
+fn now() -> Tick {
+    SlintContext::current().map_or_else(Tick::default, |here| Tick::now(&here))
+}
 
 /// Rows and where they go.
 struct Put<'a> {
@@ -48,14 +54,6 @@ struct Put<'a> {
     table: &'a SheetTable,
     before: Option<&'a SheetTable>,
     config: &'a SheetLinkConfig,
-}
-
-struct Link {
-    page: PageAt,
-    table: RemoteTable,
-    sign_in: Option<SignIn>,
-    /// The last good read.
-    last: SheetTable,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -70,7 +68,8 @@ enum Then {
 
 struct Work {
     answer: Receiver<Result<Loaded, LinkFault>>,
-    page: PageAt,
+    /// What came, until the page is at rest.
+    ready: Option<Result<Loaded, LinkFault>>,
     table: RemoteTable,
     sign_in: Option<SignIn>,
     config: SheetLinkConfig,
@@ -92,15 +91,41 @@ enum Told {
     Unlinked,
 }
 
-/// The link of one open diagram. It goes away with the diagram, and its timers
-/// and the sign-in with it.
+/// The link of one page. The sign-in is only ever here and in the window.
+#[derive(Default)]
+struct PageLink {
+    /// The table that the page is linked to since it was read here.
+    table: Option<RemoteTable>,
+    sign_in: Option<SignIn>,
+    /// The last good read, what it did, and with which keys and rules.
+    last: Option<(SheetTable, LinkReport, SheetLinkConfig)>,
+    /// How often to read again. 0 is never.
+    every_secs: u64,
+    next_due: Option<Tick>,
+    told: Told,
+    work: Option<Work>,
+}
+
+impl PageLink {
+    /// The time of the next read, from now, if there is something to repeat.
+    fn plan(&mut self) {
+        self.next_due = (self.every_secs > 0 && self.table.is_some())
+            .then(|| now() + Duration::from_secs(self.every_secs));
+    }
+
+    fn is_due(&self, now: Tick) -> bool {
+        self.work.is_none() && self.next_due.is_some_and(|due| due <= now)
+    }
+}
+
+/// The links of one open diagram. They go away with the diagram, and the timers
+/// and sign-ins with them.
 #[derive(Default)]
 pub(super) struct DataLink {
-    link: Option<Link>,
-    work: Option<Work>,
-    told: Told,
+    /// By [`DiagramPage::id`], which stays when a page is renamed or moved.
+    pages: HashMap<u64, PageLink>,
     /// The page that the fields of the window are about.
-    shown: Option<PageAt>,
+    shown: Option<u64>,
     poll: slint::Timer,
     again: slint::Timer,
 }
@@ -225,29 +250,84 @@ fn clear_results(ui: &EditorWindow) {
 }
 
 impl Editor {
-    fn page_at(&self) -> PageAt {
-        (self.page, self.active().name.clone())
+    fn page_id(&self) -> u64 {
+        self.active().id()
     }
 
     /// Where a page is now. Pages can be moved while a table is read.
-    fn find_page(&self, (at, name): &PageAt) -> Option<usize> {
-        let pages = self.session.pages();
-        if pages.get(*at).is_some_and(|page| page.name == *name) {
-            return Some(*at);
-        }
-        pages.iter().position(|page| page.name == *name)
+    fn find_page(&self, id: u64) -> Option<usize> {
+        self.session.pages().iter().position(|page| page.id() == id)
     }
 
-    /// Whether `page` has the link to `table`. Undo can take it away.
-    fn is_linked(&self, page: usize, table: &RemoteTable) -> bool {
-        let kept = self.data_link.link.as_ref();
-        self.session.has_live_link(page)
-            && match self.session.data_source(page) {
+    fn page_link(&mut self, id: u64) -> &mut PageLink {
+        self.data_link.pages.entry(id).or_default()
+    }
+
+    /// Whether the page `at` this place has the link to `table`. Undo can take it
+    /// away. An address that is not in the file is known here only.
+    fn is_linked(&self, at: usize, table: &RemoteTable) -> bool {
+        self.session.has_live_link(at)
+            && match self.session.data_source(at) {
                 Some(DataSource::Remote(saved)) => saved == *table,
-                _ => kept.is_some_and(|link| {
-                    link.table == *table && self.find_page(&link.page) == Some(page)
-                }),
+                _ => self
+                    .session
+                    .pages()
+                    .get(at)
+                    .and_then(|page| self.data_link.pages.get(&page.id()))
+                    .is_some_and(|link| link.table.as_ref() == Some(table)),
             }
+    }
+
+    /// Forget the links of pages that are gone, and those that undo or another
+    /// source took away, with their sign-ins and times. The window follows the
+    /// page that is shown.
+    pub(super) fn reconcile_links(&mut self, ui: &EditorWindow) {
+        if self.data_link.pages.is_empty() {
+            return;
+        }
+        let mut stale = false;
+        let ids: Vec<u64> = self.data_link.pages.keys().copied().collect();
+        for id in ids {
+            let Some(at) = self.find_page(id) else {
+                self.data_link.pages.remove(&id);
+                continue;
+            };
+            let live = self.session.has_live_link(at);
+            let link = &self.data_link.pages[&id];
+            let table = link.table.as_ref();
+            let lost = table.is_some_and(|table| !self.is_linked(at, table));
+            let told = match (link.told, live) {
+                _ if link.work.is_some() => link.told,
+                (_, true) if lost => Told::Saved,
+                (_, false) if lost => Told::Unlinked,
+                (Told::Nothing | Told::File | Told::Unlinked, true) if table.is_none() => {
+                    Told::Saved
+                }
+                (Told::Saved, false) => Told::Nothing,
+                _ => continue,
+            };
+            if link.work.is_some() && !lost {
+                continue;
+            }
+            let link = self.page_link(id);
+            let work = link.work.take();
+            *link = PageLink {
+                told,
+                work,
+                ..PageLink::default()
+            };
+            stale |= self.data_link.shown == Some(id);
+        }
+        let shown = self.data_link.shown;
+        if ui.get_links_open() {
+            if stale || shown.is_some_and(|id| id != self.page_id()) {
+                self.data_link.shown = None;
+                self.load_link(ui);
+            }
+        } else if stale {
+            self.data_link.shown = None;
+            forget(ui);
+        }
     }
 
     /// How rows go to shapes: as the page says, with the keys of the window.
@@ -264,42 +344,57 @@ impl Editor {
 
     /// Fill the window with the link of this page.
     fn load_link(&mut self, ui: &EditorWindow) {
-        let page = self.page_at();
-        let fields = ui.global::<DataLinks>();
-        if self.data_link.shown.as_ref() != Some(&page) {
-            let every = fields.get_every();
+        let id = self.page_id();
+        if self.data_link.shown != Some(id) {
             forget(ui);
-            let config = self.session.sheet_config(self.page);
-            if !config.shape_key.is_empty() {
-                fields.set_shape_key(config.shape_key.into());
-            }
-            fields.set_key_column(config.sheet_key.into());
-            self.data_link.told = Told::Nothing;
-            let live = self.data_link.link.as_ref().filter(|l| l.page == page);
-            let table = match self.session.data_source(self.page) {
+            let live = self.session.has_live_link(self.page);
+            let saved = match self.session.data_source(self.page) {
                 Some(DataSource::Remote(table)) => Some(table),
-                _ => live.map(|link| link.table.clone()),
+                _ => None,
             };
+            let kept = self.session.sheet_config(self.page);
+            let link = self.page_link(id);
+            if link.table.is_none() && link.work.is_none() {
+                link.told = if live { Told::Saved } else { Told::Nothing };
+            }
+            // What is being read now says more than what was read before.
+            let (table, sign_in, config) = match &link.work {
+                Some(work) => (Some(&work.table), &work.sign_in, &work.config),
+                None => (link.table.as_ref().or(saved.as_ref()), &link.sign_in, &kept),
+            };
+            let fields = ui.global::<DataLinks>();
+            if !config.shape_key.is_empty() {
+                fields.set_shape_key(config.shape_key.as_str().into());
+            }
+            fields.set_key_column(config.sheet_key.as_str().into());
             if let Some(table) = table {
                 let format = TableFormat::ALL.iter().position(|f| *f == table.format);
                 fields.set_format(format.unwrap_or_default() as i32);
-                fields.set_address(table.address.into());
-                fields.set_records(table.records.into());
+                fields.set_address(table.address.as_str().into());
+                fields.set_records(table.records.as_str().into());
                 fields.set_columns(table.columns.join(", ").into());
-                self.data_link.told = Told::Saved;
             }
-            if let Some(link) = live {
-                fields.set_every(every);
-                let sign_in = link.sign_in.as_ref().map(SignIn::header);
-                fields.set_sign_in(sign_in.unwrap_or_default().into());
+            let sign_in = sign_in.as_ref().map(SignIn::header);
+            fields.set_sign_in(sign_in.unwrap_or_default().into());
+            let every = EVERY.iter().position(|m| m * 60 == link.every_secs);
+            fields.set_every(every.unwrap_or_default() as i32);
+            self.data_link.shown = Some(id);
+            let link = self.data_link.pages.get(&id);
+            if let Some((table, report, config)) = link.and_then(|link| link.last.as_ref()) {
+                self.preview_link(ui, self.page, table, config, report);
             }
-            self.data_link.shown = Some(page);
         }
         self.tell_link(ui);
     }
 
     /// Say how the link is, in the language that the window has now.
     pub(super) fn tell_link(&self, ui: &EditorWindow) {
+        let id = self.page_id();
+        if self.data_link.shown != Some(id) {
+            return;
+        }
+        let told = self.data_link.pages.get(&id).map(|link| link.told);
+        let told = told.unwrap_or_default();
         let fields = ui.global::<DataLinks>();
         let rtl = ui.get_rtl();
         let table = asked(ui).ok().map(|(table, _)| table);
@@ -308,13 +403,13 @@ impl Editor {
             None => self.session.has_live_link(self.page),
         };
         fields.set_linked(linked);
-        fields.set_state(match self.data_link.told {
+        fields.set_state(match told {
             Told::Nothing | Told::Saved | Told::Unlinked => 0,
             Told::Reading => 1,
             Told::Read(_) | Told::File => 2,
             Told::Failed(_) => 3,
         });
-        let status = match (self.data_link.told, rtl) {
+        let status = match (told, rtl) {
             (Told::Nothing, false) => "Not linked".into(),
             (Told::Nothing, true) => "غير مرتبط".into(),
             (Told::Saved, false) => "Linked · not refreshed yet".into(),
@@ -331,7 +426,7 @@ impl Editor {
             (Told::Unlinked, true) => "فُكّ الربط".into(),
         };
         fields.set_status(status.into());
-        let problem = match self.data_link.told {
+        let problem = match told {
             Told::Failed(fault) => {
                 let text = fault_text(fault, rtl);
                 match (linked, rtl) {
@@ -359,7 +454,8 @@ impl Editor {
     }
 
     fn fail_link(&mut self, ui: &EditorWindow, fault: LinkFault) {
-        self.data_link.told = Told::Failed(fault);
+        let id = self.page_id();
+        self.page_link(id).told = Told::Failed(fault);
         self.tell_link(ui);
     }
 
@@ -426,36 +522,41 @@ impl Editor {
             && !ui.get_confirm_close()
     }
 
-    /// Use what a read brought.
-    fn finish_link(&mut self, ui: &EditorWindow, work: Work, answer: Result<Loaded, LinkFault>) {
+    /// Use what a read for the page `id` brought.
+    fn finish_link(
+        &mut self,
+        ui: &EditorWindow,
+        id: u64,
+        work: Work,
+        answer: Result<Loaded, LinkFault>,
+    ) {
+        let Some(page) = self.find_page(id) else {
+            self.data_link.pages.remove(&id);
+            return;
+        };
         let elapsed_ms = work.started.elapsed().as_millis() as u64;
         let repeated = work.then == Then::Again;
+        let linked = self.is_linked(page, &work.table);
+        // It is not looked at while its page changes.
+        let mut link = self.data_link.pages.remove(&id).unwrap_or_default();
         let done = answer.and_then(|loaded| {
-            // The page was deleted meanwhile.
-            let page = self.find_page(&work.page).ok_or(LinkFault::Diagram)?;
-            let linked = self.is_linked(page, &work.table);
             if repeated && !linked {
                 return Ok(None);
             }
             let keep = linked || work.then == Then::Link;
             let source = DataSource::Remote(work.table.clone());
-            let link = self.data_link.link.take();
-            let before = link
-                .as_ref()
-                .filter(|link| linked && link.table == work.table)
-                .map(|link| &link.last);
+            let last = link.last.as_ref();
+            let before = last.filter(|_| linked && link.table.as_ref() == Some(&work.table));
             let table = &loaded.table;
             let put = Put {
                 page,
                 source: &source,
                 table,
-                before,
+                before: before.map(|(table, ..)| table),
                 config: &work.config,
             };
-            let report = self.put_rows(ui, put, keep);
-            self.data_link.link = link;
-            let report = report?;
-            if page == self.page {
+            let report = self.put_rows(ui, put, keep)?;
+            if page == self.page && self.data_link.shown == Some(id) {
                 self.preview_link(ui, page, table, &work.config, &report);
             }
             tracing::info!(
@@ -479,19 +580,23 @@ impl Editor {
         });
         match done {
             Ok(None) => {
-                self.data_link.again.stop();
-                ui.global::<DataLinks>().set_every(0);
-                self.data_link.told = Told::Unlinked;
+                link = PageLink {
+                    told: Told::Unlinked,
+                    ..PageLink::default()
+                };
+                if self.data_link.shown == Some(id) {
+                    ui.global::<DataLinks>().set_every(0);
+                }
             }
             Ok(Some((keep, last, report))) => {
-                self.data_link.told = Told::Read(Local::now());
+                link.told = Told::Read(Local::now());
                 if keep {
-                    self.data_link.link = Some(Link {
-                        page: work.page,
-                        table: work.table,
-                        sign_in: work.sign_in,
-                        last,
-                    });
+                    link.table = Some(work.table);
+                    link.sign_in = work.sign_in;
+                    link.last = Some((last, report, work.config));
+                    if link.next_due.is_none() {
+                        link.plan();
+                    }
                     if !repeated || report.changed {
                         ui.set_route_status(link_status(&report, ui.get_rtl()).into());
                     }
@@ -510,7 +615,7 @@ impl Editor {
                     elapsed_ms,
                     "could not read a live table"
                 );
-                self.data_link.told = Told::Failed(fault);
+                link.told = Told::Failed(fault);
                 if repeated {
                     ui.set_route_status(
                         if ui.get_rtl() {
@@ -523,28 +628,28 @@ impl Editor {
                 }
             }
         }
+        self.data_link.pages.insert(id, link);
         self.tell_link(ui);
     }
 
     fn unlink_table(&mut self, ui: &EditorWindow) {
+        let id = self.page_id();
         let mut candidate = self.session.clone();
         match candidate.set_data_source(self.page, None) {
             Ok(changed) => {
+                let link = self.data_link.pages.remove(&id);
                 if changed {
                     let last = std::mem::replace(&mut self.session, candidate);
                     if self.sync(ui).is_err() {
                         self.session = last;
                         let _ = self.sync(ui);
+                        self.data_link.pages.extend(link.map(|link| (id, link)));
                         self.fail_link(ui, LinkFault::Diagram);
                         return;
                     }
                 }
-                self.drop_link(ui);
-                let fields = ui.global::<DataLinks>();
-                fields.set_address(Default::default());
-                fields.set_sign_in(Default::default());
+                self.drop_link(ui, Told::Unlinked);
                 clear_results(ui);
-                self.data_link.told = Told::Unlinked;
                 self.tell_link(ui);
                 tracing::info!(changed, "unlinked a live table");
             }
@@ -552,13 +657,18 @@ impl Editor {
         }
     }
 
-    /// Stop refreshing, and forget the last table and the sign-in.
-    fn drop_link(&mut self, ui: &EditorWindow) {
-        self.data_link.link = None;
-        self.data_link.work = None;
-        self.data_link.again.stop();
-        self.data_link.poll.stop();
-        ui.global::<DataLinks>().set_every(0);
+    /// Stop refreshing this page, and forget its last table and its sign-in.
+    fn drop_link(&mut self, ui: &EditorWindow, told: Told) {
+        let id = self.page_id();
+        *self.page_link(id) = PageLink {
+            told,
+            ..PageLink::default()
+        };
+        self.data_link.shown = Some(id);
+        let fields = ui.global::<DataLinks>();
+        fields.set_every(0);
+        fields.set_address(Default::default());
+        fields.set_sign_in(Default::default());
     }
 
     /// Use a sheet file in the place of the link.
@@ -583,13 +693,17 @@ impl Editor {
             before: None,
             config: &config,
         };
-        let report = self.put_rows(ui, put, true)?;
-        self.drop_link(ui);
-        let fields = ui.global::<DataLinks>();
-        fields.set_address(Default::default());
-        fields.set_sign_in(Default::default());
+        let id = self.page_id();
+        let link = self.data_link.pages.remove(&id);
+        let report = match self.put_rows(ui, put, true) {
+            Ok(report) => report,
+            Err(fault) => {
+                self.data_link.pages.extend(link.map(|link| (id, link)));
+                return Err(fault);
+            }
+        };
+        self.drop_link(ui, Told::File);
         self.preview_link(ui, self.page, &table, &config, &report);
-        self.data_link.told = Told::File;
         ui.set_route_status(link_status(&report, ui.get_rtl()).into());
         tracing::info!(
             format = format.code(),
@@ -621,22 +735,22 @@ fn link_status(report: &LinkReport, rtl: bool) -> String {
 
 type Shared = Rc<RefCell<Editor>>;
 
-/// Read the table on a thread of its own, and use it when the page is at rest.
+/// Read the table of the page `id` on a thread of its own, and use it when the
+/// page is at rest.
 fn start(
     ui: &EditorWindow,
     state: &Shared,
     frozen: &Arc<AtomicBool>,
+    id: u64,
     table: RemoteTable,
     sign_in: Option<SignIn>,
     then: Then,
 ) {
     let mut s = state.borrow_mut();
-    let (page, config) = match (&s.data_link.link, then) {
-        (Some(link), Then::Again) => match s.find_page(&link.page) {
-            Some(at) => (link.page.clone(), s.session.sheet_config(at)),
-            None => return,
-        },
-        _ => (s.page_at(), s.link_config(ui)),
+    let config = match (then, s.find_page(id)) {
+        (_, None) => return,
+        (Then::Again, Some(at)) => s.session.sheet_config(at),
+        _ => s.link_config(ui),
     };
     let (send, answer) = channel();
     let fetch = fetcher(Duration::from_secs(30));
@@ -647,105 +761,154 @@ fn start(
             let (table, sign_in, key) = asked;
             let _ = send.send(load_table(&table, &key, sign_in.as_ref(), &*fetch));
         });
+    let link = s.page_link(id);
     if worker.is_err() {
-        s.fail_link(ui, LinkFault::Network);
+        link.told = Told::Failed(LinkFault::Network);
+        s.tell_link(ui);
         return;
     }
-    s.data_link.work = Some(Work {
+    link.work = Some(Work {
         answer,
-        page,
+        ready: None,
         table,
         sign_in,
         config,
         started: Instant::now(),
         then,
     });
-    s.data_link.told = Told::Reading;
+    link.told = Told::Reading;
     s.tell_link(ui);
     let weak = ui.as_weak();
     let (editor, frozen) = (Rc::downgrade(state), frozen.clone());
-    let mut ready = None;
     s.data_link.poll.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(50),
         move || {
-            let (Some(w), Some(editor)) = (weak.upgrade(), editor.upgrade()) else {
-                return;
-            };
-            let Ok(mut s) = editor.try_borrow_mut() else {
-                return;
-            };
-            if ready.is_none() {
-                let Some(work) = &s.data_link.work else {
-                    s.data_link.poll.stop();
-                    return;
-                };
-                ready = match work.answer.try_recv() {
-                    Ok(answer) => Some(answer),
-                    Err(TryRecvError::Empty) => return,
-                    // The thread ended without an answer.
-                    Err(TryRecvError::Disconnected) => Some(Err(LinkFault::Format)),
-                };
-            }
-            if !s.is_idle(&w) || is_frozen(&frozen, &w) {
-                return;
-            }
-            s.data_link.poll.stop();
-            if let (Some(work), Some(answer)) = (s.data_link.work.take(), ready.take()) {
-                s.finish_link(&w, work, answer);
+            if let (Some(w), Some(editor)) = (weak.upgrade(), editor.upgrade())
+                && take_answers(&w, &editor, &frozen)
+            {
+                schedule(&w, &editor, &frozen);
             }
         },
     );
 }
 
-/// Refresh every few minutes from now on, or stop doing that.
+/// Use the answers that came. Whether there were some.
+fn take_answers(ui: &EditorWindow, state: &Shared, frozen: &Arc<AtomicBool>) -> bool {
+    let Ok(mut s) = state.try_borrow_mut() else {
+        return false;
+    };
+    let mut ready = vec![];
+    for (id, link) in &mut s.data_link.pages {
+        let Some(work) = &mut link.work else { continue };
+        if work.ready.is_none() {
+            work.ready = match work.answer.try_recv() {
+                Ok(answer) => Some(answer),
+                Err(TryRecvError::Empty) => None,
+                // The thread ended without an answer.
+                Err(TryRecvError::Disconnected) => Some(Err(LinkFault::Format)),
+            };
+        }
+        if work.ready.is_some() {
+            ready.push(*id);
+        }
+    }
+    if !ready.is_empty() && (!s.is_idle(ui) || is_frozen(frozen, ui)) {
+        return false;
+    }
+    let some = !ready.is_empty();
+    for id in ready {
+        let link = s.data_link.pages.get_mut(&id);
+        if let Some(mut work) = link.and_then(|link| link.work.take())
+            && let Some(answer) = work.ready.take()
+        {
+            s.finish_link(ui, id, work, answer);
+        }
+    }
+    if s.data_link.pages.values().all(|link| link.work.is_none()) {
+        s.data_link.poll.stop();
+    }
+    some
+}
+
+/// Refresh this page every few minutes from now on, or stop doing that.
 fn repeat(ui: &EditorWindow, state: &Shared, frozen: &Arc<AtomicBool>) {
     let every = usize::try_from(ui.global::<DataLinks>().get_every()).unwrap_or_default();
-    let minutes = EVERY.get(every).copied().unwrap_or_default();
-    let s = state.borrow();
-    if minutes == 0 {
+    {
+        let mut s = state.borrow_mut();
+        let id = s.page_id();
+        let link = s.page_link(id);
+        link.every_secs = EVERY.get(every).copied().unwrap_or_default() * 60;
+        link.plan();
+    }
+    schedule(ui, state, frozen);
+}
+
+/// Wake up when the next page is due. Pages that cannot be read just then, as
+/// while something is drawn, are tried again a second later.
+fn schedule(ui: &EditorWindow, state: &Shared, frozen: &Arc<AtomicBool>) {
+    let Ok(s) = state.try_borrow() else { return };
+    let links = s.data_link.pages.values();
+    let Some(due) = links.filter_map(|link| link.next_due).min() else {
         s.data_link.again.stop();
         return;
-    }
+    };
     let weak = ui.as_weak();
     let (editor, frozen) = (Rc::downgrade(state), frozen.clone());
     s.data_link.again.start(
         slint::TimerMode::Repeated,
-        Duration::from_secs(minutes * 60),
+        (due - now()).max(Duration::from_secs(1)),
         move || {
-            let (Some(w), Some(editor)) = (weak.upgrade(), editor.upgrade()) else {
-                return;
-            };
-            if is_frozen(&frozen, &w) {
-                return;
-            }
-            let next = {
-                let Ok(s) = editor.try_borrow() else { return };
-                let busy = s.data_link.work.is_some();
-                let link = s.data_link.link.as_ref().filter(|_| !busy);
-                link.map(|link| (link.table.clone(), link.sign_in.clone()))
-            };
-            // Without a link there is nothing to repeat yet.
-            if let Some((table, sign_in)) = next {
-                start(&w, &editor, &frozen, table, sign_in, Then::Again);
+            if let (Some(w), Some(editor)) = (weak.upgrade(), editor.upgrade()) {
+                read_due(&w, &editor, &frozen);
+                schedule(&w, &editor, &frozen);
             }
         },
     );
 }
 
-fn ask(ui: &EditorWindow, state: &Shared, frozen: &Arc<AtomicBool>, then: Then) {
+/// Read the pages whose time has come.
+fn read_due(ui: &EditorWindow, state: &Shared, frozen: &Arc<AtomicBool>) {
+    if is_frozen(frozen, ui) {
+        return;
+    }
+    let mut due = vec![];
     {
+        let Ok(mut s) = state.try_borrow_mut() else {
+            return;
+        };
+        s.reconcile_links(ui);
+        let now = now();
+        let links = &mut s.data_link.pages;
+        let busy = links.values().filter(|link| link.work.is_some()).count();
+        let ready = links.iter_mut().filter(|(_, link)| link.is_due(now));
+        for (id, link) in ready.take(MAX_REPEATS.saturating_sub(busy)) {
+            link.plan();
+            if let Some(table) = link.table.clone() {
+                due.push((*id, table, link.sign_in.clone()));
+            }
+        }
+    }
+    for (id, table, sign_in) in due {
+        start(ui, state, frozen, id, table, sign_in, Then::Again);
+    }
+}
+
+fn ask(ui: &EditorWindow, state: &Shared, frozen: &Arc<AtomicBool>, then: Then) {
+    let id = {
         let mut s = state.borrow_mut();
-        if s.data_link.work.is_some() {
+        let id = s.page_id();
+        if s.page_link(id).work.is_some() {
             return;
         }
         if s.flush().and_then(|()| s.sync(ui)).is_err() {
             ui.set_error(page_error(ui.get_rtl()).into());
             return;
         }
-    }
+        id
+    };
     match asked(ui) {
-        Ok((table, sign_in)) => start(ui, state, frozen, table, sign_in, then),
+        Ok((table, sign_in)) => start(ui, state, frozen, id, table, sign_in, then),
         Err(fault) => {
             tracing::warn!(reason = fault.reason(), "refused a live table");
             state.borrow_mut().fail_link(ui, fault);
@@ -785,7 +948,7 @@ pub(super) fn wire(ui: &EditorWindow, state: &Shared, installing: &Arc<AtomicBoo
         let path = if given.trim().is_empty() {
             let current = state.borrow().current_file.clone();
             w.set_picking(true);
-            let picked = sheet_ui::pick_sheet_file(&w, current.as_deref());
+            let picked = sheet_ui::pick_sheet_file(&w, current.as_deref(), true);
             w.set_picking(false);
             picked
         } else {

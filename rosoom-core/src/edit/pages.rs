@@ -57,6 +57,7 @@ impl DiagramSession {
         self.check_page_name(name, 0)?;
         let source = self.pages.get(index).context("page")?;
         let mut copy = source.clone();
+        copy.id = PageId::fresh();
         copy.name = name.into();
         // The imported XML overlay belongs to the original cell IDs only.
         copy.origin = Default::default();

@@ -289,29 +289,32 @@ impl Store {
         self.root.join(format!(".{id}.old"))
     }
 
-    /// Bring back packs that a crash left aside in the middle of an update.
+    /// Bring back packs that a crash left aside in the middle of an update, and
+    /// take away what an update that worked left there.
     fn recover(&self) {
         for item in fs::read_dir(&self.root).into_iter().flatten().flatten() {
             let name = item.file_name();
             let id = name
                 .to_str()
                 .and_then(|name| name.strip_prefix('.')?.strip_suffix(".old"));
-            if let Some(folder) = id.and_then(|id| self.folder(id).ok())
-                && !folder.exists()
+            let Some((id, folder)) = id.and_then(|id| Some((id, self.folder(id).ok()?))) else {
+                continue;
+            };
+            let aside = item.path();
+            if self.installed(id).is_ok() {
+                let _ = fs::remove_dir_all(aside);
+            } else if !folder.exists()
+                || (manifest_in(&aside, id).is_ok() && fs::remove_dir_all(&folder).is_ok())
             {
-                let _ = fs::rename(item.path(), folder);
+                let _ = fs::rename(aside, folder);
             }
         }
     }
 
     fn installed(&self, id: &str) -> Answer<Installed> {
         let folder = self.folder(id)?;
-        let manifest = PackManifest::read(&read_file(&folder.join(MANIFEST), MAX_MANIFEST_BYTES)?)?;
-        if manifest.id != id {
-            return Err(PackFault::Manifest);
-        }
         Ok(Installed {
-            manifest,
+            manifest: manifest_in(&folder, id)?,
             enabled: !folder.join(OFF).exists(),
         })
     }
@@ -346,40 +349,61 @@ impl Store {
             // The same version is written again, which repairs damaged files.
             package.manifest.replaces(&before.manifest)?;
         }
+        // It is written with more space than it may have come with. Find out now
+        // whether it can be read again, and not when the old pack is gone.
+        let manifest = package.manifest.write();
+        PackManifest::read(&manifest)?;
         fs::create_dir_all(&self.root).map_err(disk)?;
         let staged = tempfolder(&self.root, &id)?;
-        let result = (|| -> std::io::Result<()> {
+        let written = (|| -> std::io::Result<()> {
             for (entry, bytes) in package.manifest.entries.iter().zip(&package.files) {
                 fs::write(staged.join(&entry.sha256), bytes)?;
             }
             if before.as_ref().is_some_and(|before| !before.enabled) {
                 fs::write(staged.join(OFF), [])?;
             }
-            fs::write(staged.join(MANIFEST), package.manifest.write())?;
-            let aside = self.aside(&id);
-            let had = folder.exists();
-            if had {
-                if aside.exists() {
-                    fs::remove_dir_all(&aside)?;
-                }
-                fs::rename(&folder, &aside)?;
+            fs::write(staged.join(MANIFEST), &manifest)
+        })();
+        let installed = written
+            .map_err(disk)
+            .and_then(|()| manifest_in(&staged, &id))
+            .and_then(|_| self.swap(&id, &staged, &folder));
+        if installed.is_err() {
+            let _ = fs::remove_dir_all(&staged);
+        }
+        Ok((installed?, package.stencils))
+    }
+
+    /// Put a finished pack in its place. The one that was there is only deleted
+    /// after the new one was read from that place, and comes back if it was not.
+    fn swap(&self, id: &str, staged: &Path, folder: &Path) -> Answer<Installed> {
+        let aside = self.aside(id);
+        let had = folder.exists();
+        if had {
+            if aside.exists() {
+                fs::remove_dir_all(&aside).map_err(disk)?;
             }
-            if let Err(error) = fs::rename(&staged, &folder) {
-                if had {
-                    fs::rename(&aside, &folder)?;
-                }
-                return Err(error);
-            }
+            fs::rename(folder, &aside).map_err(disk)?;
+        }
+        // Without a pack aside, what is in the folder is all there is.
+        let bring_back = || match had && aside.exists() {
+            true => fs::rename(&aside, folder).map_err(disk),
+            false => Ok(()),
+        };
+        if let Err(error) = fs::rename(staged, folder) {
+            bring_back()?;
+            return Err(disk(error));
+        }
+        let installed = self.installed(id);
+        if installed.is_ok() {
             if had {
                 let _ = fs::remove_dir_all(&aside);
             }
-            Ok(())
-        })();
-        if let Err(error) = result {
-            let _ = fs::remove_dir_all(&staged);
-            return Err(disk(error));
+        } else if !had || aside.exists() {
+            fs::remove_dir_all(folder).map_err(disk)?;
+            bring_back()?;
         }
-        Ok((self.installed(&id)?, package.stencils))
+        installed
     }
 
     /// Read the stencils of a pack, after checking each file again.
@@ -439,6 +463,15 @@ impl Store {
         }
         self.install(package)
     }
+}
+
+/// The manifest of the pack `id` in this folder.
+fn manifest_in(folder: &Path, id: &str) -> Answer<PackManifest> {
+    let manifest = PackManifest::read(&read_file(&folder.join(MANIFEST), MAX_MANIFEST_BYTES)?)?;
+    if manifest.id != id {
+        return Err(PackFault::Manifest);
+    }
+    Ok(manifest)
 }
 
 /// A new empty folder that no other copy of Rosoom uses.

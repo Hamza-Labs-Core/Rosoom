@@ -15,8 +15,12 @@ use std::{
 };
 
 pub(crate) const GRAPHICS_KEY: &str = "rosoomDataGraphicsV1";
+/// What a shape's label was before a text rule first wrote over it, so that the
+/// next refresh still finds the shape by that label.
+const LABEL_KEY: &str = "rosoomLabelKey";
 pub(super) const MAX_SHEET_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DECOMPRESSED_BYTES: u128 = 64 * 1024 * 1024;
+/// Rows below the one with the column names.
 pub(super) const MAX_ROWS: usize = 4096;
 pub(super) const MAX_COLS: usize = 64;
 
@@ -194,7 +198,7 @@ pub fn normalize_property_name(header: &str) -> Option<String> {
     }
     if matches!(
         out.as_str(),
-        "xmlns" | "id" | "label" | "placeholders" | GRAPHICS_KEY | remote::LINK_KEY
+        "xmlns" | "id" | "label" | "placeholders" | GRAPHICS_KEY | LABEL_KEY | remote::LINK_KEY
     ) {
         out.insert(0, '_');
     }
@@ -253,7 +257,7 @@ pub(super) fn workbook_rows(bytes: &[u8]) -> Result<Vec<Vec<String>>> {
         total_bytes += text.len();
         ensure!(total_bytes <= MAX_SHEET_BYTES, "sheet text budget");
         ensure!(
-            row_map.len() < MAX_ROWS || row_map.contains_key(&r),
+            row_map.len() <= MAX_ROWS || row_map.contains_key(&r),
             "too many rows"
         );
         let row = row_map.entry(r).or_default();
@@ -279,12 +283,10 @@ pub(super) fn delimited_rows(bytes: &[u8], separator: u8) -> Result<Vec<Vec<Stri
     let mut total_bytes = 0usize;
     for record in reader.records() {
         let record = record?;
-        ensure!(
-            record.len() <= MAX_COLS && raw_rows.len() < MAX_ROWS,
-            "sheet too large"
-        );
+        ensure!(record.len() <= MAX_COLS, "too many columns");
         let cleaned: Vec<String> = record.iter().map(clean_cell_value).collect();
         if cleaned.iter().any(|v| !v.is_empty()) {
+            ensure!(raw_rows.len() <= MAX_ROWS, "too many rows");
             total_bytes += cleaned.iter().map(String::len).sum::<usize>();
             ensure!(total_bytes <= MAX_SHEET_BYTES, "sheet text budget");
             raw_rows.push(cleaned);
@@ -297,6 +299,7 @@ pub(super) fn delimited_rows(bytes: &[u8], separator: u8) -> Result<Vec<Vec<Stri
 pub(super) fn table_from_rows(mut raw_rows: Vec<Vec<String>>) -> Result<SheetTable> {
     ensure!(!raw_rows.is_empty(), "empty sheet");
     let header_row = raw_rows.remove(0);
+    ensure!(raw_rows.len() <= MAX_ROWS, "too many rows");
     let mut headers = Vec::new();
     let mut attributes = Vec::new();
     let mut col_indices = Vec::new();
@@ -544,13 +547,34 @@ fn decode_config_json(raw: &str) -> Option<SheetLinkConfig> {
     })
 }
 
+/// Whether a rule or a key means the text on the shape and not a column.
+pub(super) fn is_label(name: &str) -> bool {
+    let name = name.trim();
+    name.eq_ignore_ascii_case("label") || name == "التسمية"
+}
+
+/// The label that a text rule wrote over, while the rule's text is there.
+fn label_key(node: &DiagramNode) -> Option<&str> {
+    let data = node.data.as_deref().filter(|data| data.fills)?;
+    data.value(LABEL_KEY).filter(|key| !key.trim().is_empty())
+}
+
+/// The person gave the shape another label, which is its key from now on.
+pub(super) fn forget_label_key(node: &mut DiagramNode) {
+    let Some(data) = &mut node.data else { return };
+    if data.value(LABEL_KEY).is_some() {
+        let data = std::sync::Arc::make_mut(data);
+        data.entries.retain(|(name, _)| name != LABEL_KEY);
+    }
+}
+
 fn node_property<'a>(node: &'a DiagramNode, key: &str) -> Option<&'a str> {
     let trimmed = key.trim();
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.eq_ignore_ascii_case("label") || trimmed == "التسمية" {
-        return Some(node.label.trim());
+    if is_label(trimmed) {
+        return Some(label_key(node).unwrap_or(&node.label).trim());
     }
     let d = node.data.as_deref()?;
     if let Some(v) = d.value(trimmed) {
@@ -589,32 +613,44 @@ pub(super) fn key_column(table: &SheetTable, config: &SheetLinkConfig) -> Option
         })
 }
 
-/// The first row of each key, and how many rows have a key.
-fn rows_by_key(table: &SheetTable, key_col: usize) -> (HashMap<&str, usize>, usize) {
-    let mut rows = HashMap::new();
-    let mut keyed = 0;
-    for (at, row) in table.rows.iter().enumerate() {
-        let key = row.get(key_col).map(|key| key.trim()).unwrap_or_default();
-        if !key.is_empty() {
-            keyed += 1;
-            rows.entry(key).or_insert(at);
+/// The first row of each key, as it is written and in small letters.
+struct KeyedRows<'a> {
+    exact: HashMap<&'a str, usize>,
+    folded: HashMap<String, usize>,
+    /// How many rows have a key.
+    keyed: usize,
+}
+
+impl<'a> KeyedRows<'a> {
+    fn new(table: &'a SheetTable, key_col: usize) -> Self {
+        let mut rows = Self {
+            exact: HashMap::new(),
+            folded: HashMap::new(),
+            keyed: 0,
+        };
+        for (at, row) in table.rows.iter().enumerate() {
+            let key = row.get(key_col).map(|key| key.trim()).unwrap_or_default();
+            if !key.is_empty() {
+                rows.keyed += 1;
+                rows.exact.entry(key).or_insert(at);
+                rows.folded.entry(key.to_lowercase()).or_insert(at);
+            }
         }
+        rows
     }
-    (rows, keyed)
+
+    fn row(&self, key: &str) -> Option<usize> {
+        let exact = self.exact.get(key);
+        exact
+            .or_else(|| self.folded.get(&key.to_lowercase()))
+            .copied()
+    }
 }
 
 /// The shapes that can be changed and whose `shape_key` is the key of a row: the
 /// place of each shape, and its row.
-fn shape_rows(
-    page: &DiagramPage,
-    rows: &HashMap<&str, usize>,
-    shape_key: &str,
-) -> Vec<(usize, usize)> {
+fn shape_rows(page: &DiagramPage, rows: &KeyedRows<'_>, shape_key: &str) -> Vec<(usize, usize)> {
     let hidden = page.hidden();
-    let folded: HashMap<String, usize> = rows
-        .iter()
-        .map(|(key, row)| (key.to_ascii_lowercase(), *row))
-        .collect();
     page.nodes
         .iter()
         .enumerate()
@@ -628,10 +664,7 @@ fn shape_rows(
         })
         .filter_map(|(at, node)| {
             let key = node_property(node, shape_key)?.trim();
-            let row = rows
-                .get(key)
-                .or_else(|| folded.get(&key.to_ascii_lowercase()))?;
-            Some((at, *row))
+            Some((at, rows.row(key)?))
         })
         .collect()
 }
@@ -718,11 +751,17 @@ fn apply_graphics_in_place(
                 RuleGraphic::Text { template } => {
                     let n = &mut trial.pages[page].nodes[idx];
                     let (plain, runs) = crate::formats::drawio::content(template, false);
+                    let mut d = n.data.as_deref().cloned().unwrap_or_default();
+                    // Only the person's own label is worth keeping, not the text
+                    // of this rule or of one before it.
+                    if label_key(n).is_none() && !n.label.trim().is_empty() && n.label != plain {
+                        d.entries.retain(|(name, _)| name != LABEL_KEY);
+                        d.entries.push((LABEL_KEY.to_owned(), n.label.clone()));
+                    }
                     n.label = plain;
                     n.runs = runs.into();
                     n.html_label = None;
                     n.html_edited = true;
-                    let mut d = n.data.as_deref().cloned().unwrap_or_default();
                     d.fills = true;
                     n.data = Some(std::sync::Arc::new(d));
                 }
@@ -1055,10 +1094,10 @@ impl DiagramSession {
             "" => table.attributes[key_col].clone(),
             key => key.to_owned(),
         };
-        let (row_by_key, keyed_rows) = rows_by_key(table, key_col);
+        let rows = KeyedRows::new(table, key_col);
 
         let mut trial = self.without_history();
-        let matches = shape_rows(&trial.pages[page], &row_by_key, &shape_key);
+        let matches = shape_rows(&trial.pages[page], &rows, &shape_key);
         let matched_shapes = matches.len();
         let matched_rows: HashSet<usize> = matches.iter().map(|(_, row)| *row).collect();
         for (at, r_idx) in matches {
@@ -1080,7 +1119,7 @@ impl DiagramSession {
             effective_cfg.shape_key = shape_key;
         }
         if source.is_some() {
-            remote::store_source(&mut trial.pages[page], source);
+            remote::store_source(&mut trial.pages[page], source, &table.attributes);
         }
         // Bars and badges are made again each time. A refresh that brings nothing
         // new must not add an undo step for that.
@@ -1101,7 +1140,7 @@ impl DiagramSession {
         }
         let outcome = SheetLinkOutcome {
             matched_shapes,
-            unmatched_rows: keyed_rows.saturating_sub(matched_rows.len()),
+            unmatched_rows: rows.keyed.saturating_sub(matched_rows.len()),
             rules_applied,
         };
         Ok((outcome, changed))
@@ -1121,7 +1160,7 @@ impl DiagramSession {
             "" => table.attributes[key_col].as_str(),
             key => key,
         };
-        shape_rows(page, &rows_by_key(table, key_col).0, shape_key)
+        shape_rows(page, &KeyedRows::new(table, key_col), shape_key)
             .into_iter()
             .map(|(_, row)| row)
             .collect()

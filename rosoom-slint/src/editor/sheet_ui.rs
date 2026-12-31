@@ -267,18 +267,32 @@ pub(super) fn read_sheet_bytes(path: &Path) -> Result<(Vec<u8>, bool)> {
     Ok((bytes, xlsx))
 }
 
-pub(super) fn pick_sheet_file(w: &EditorWindow, current: Option<&Path>) -> Option<PathBuf> {
-    let ar = w.get_rtl();
+/// Which formats can be picked, and what the dialog calls them. The place of a live
+/// link can also be taken by the text formats that a web address gives.
+fn sheet_filter(ar: bool, for_link: bool) -> (&'static str, &'static [&'static str]) {
+    match (ar, for_link) {
+        (false, false) => ("Spreadsheet (.xlsx / .csv)", &["xlsx", "csv"]),
+        (true, false) => ("جدول بيانات (.xlsx / .csv)", &["xlsx", "csv"]),
+        (false, true) => (
+            "Table (.xlsx / .csv / .tsv / .json)",
+            &["xlsx", "csv", "tsv", "json"],
+        ),
+        (true, true) => (
+            "جدول (.xlsx / .csv / .tsv / .json)",
+            &["xlsx", "csv", "tsv", "json"],
+        ),
+    }
+}
+
+pub(super) fn pick_sheet_file(
+    w: &EditorWindow,
+    current: Option<&Path>,
+    for_link: bool,
+) -> Option<PathBuf> {
+    let (name, endings) = sheet_filter(w.get_rtl(), for_link);
     let mut dialog = rfd::FileDialog::new()
         .set_parent(&w.window().window_handle())
-        .add_filter(
-            if ar {
-                "جدول بيانات (.xlsx / .csv)"
-            } else {
-                "Spreadsheet (.xlsx / .csv)"
-            },
-            &["xlsx", "csv"],
-        );
+        .add_filter(name, endings);
     if let Some(dir) = current.and_then(Path::parent) {
         dialog = dialog.set_directory(dir);
     }
@@ -572,7 +586,7 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
                     .clone()
                     .or_else(|| editor.borrow().current_file.clone());
                 w.set_picking(true);
-                let picked = pick_sheet_file(&w, current.as_deref());
+                let picked = pick_sheet_file(&w, current.as_deref(), false);
                 w.set_picking(false);
                 if w.get_confirm_close() || is_frozen(&frozen, &w) {
                     return false;
@@ -609,7 +623,7 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
                 None => {
                     let current = editor.borrow().current_file.clone();
                     w.set_picking(true);
-                    let picked = pick_sheet_file(&w, current.as_deref());
+                    let picked = pick_sheet_file(&w, current.as_deref(), false);
                     w.set_picking(false);
                     if w.get_confirm_close() || is_frozen(&frozen, &w) {
                         return false;

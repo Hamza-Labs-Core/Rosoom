@@ -212,9 +212,9 @@ A live data link fills shapes from a table at an `https://` address, such as a p
 
 After that, **Refresh now** reads the table again. The window counts the rows that were added or updated and those that match no shape. Each refresh that changes something is one step for <kbd>Ctrl+Z</kbd>.
 
-To refresh without asking, choose a time beside **Repeat refresh**. It is off at first and works only while the diagram is open.
+To refresh without asking, choose a time beside **Repeat refresh**. It is off at first and works only while the diagram is open. Each page has its own link, sign-in and time.
 
-When a refresh fails, the last good table stays on the shapes and the window says why. **Unlink** removes the link and keeps the values. **Replace source** lets you choose a sheet file on this computer in the place of the address.
+When a refresh fails, the last good table stays on the shapes and the window says why. **Unlink** removes the link and keeps the values. **Replace source** lets you choose an XLSX, CSV, TSV or JSON file on this computer in the place of the address.
 
 The sign-in header is kept in memory for this session only. It is never written to a diagram, and it is sent only to the server that you entered. An address that may contain a key is not saved either, so enter it again after you open the diagram. Addresses on this computer or on a private network are refused. A table can have 4,096 rows, 64 columns and 8 MB.
 

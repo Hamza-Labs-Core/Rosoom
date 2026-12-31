@@ -6,7 +6,7 @@
 //! Sign-in details stay in memory. They are never part of a [`RemoteTable`], so
 //! no file that Rosoom writes can hold them.
 use super::sheet::{
-    GRAPHICS_KEY, MAX_COLS, MAX_ROWS, MAX_SHEET_BYTES, clean_cell_value, delimited_rows,
+    GRAPHICS_KEY, MAX_COLS, MAX_ROWS, MAX_SHEET_BYTES, clean_cell_value, delimited_rows, is_label,
     key_column, table_from_rows, workbook_rows,
 };
 use super::*;
@@ -18,6 +18,8 @@ use std::{
 
 /// The page data entry that holds a page's live link.
 pub(crate) const LINK_KEY: &str = "rosoomDataLinkV1";
+/// In that entry, the columns that the last good read had.
+const TITLES: &str = "titles";
 const MAX_ADDRESS_BYTES: usize = 4096;
 const MAX_SIGN_IN_BYTES: usize = 8 * 1024;
 const MAX_REDIRECTS: usize = 5;
@@ -490,8 +492,9 @@ impl DataSource {
         }
     }
 
-    fn save(&self) -> Option<String> {
-        let saved = match self {
+    /// `titles` are the columns of the last good read.
+    fn save(&self, titles: &[String]) -> Option<String> {
+        let mut saved = match self {
             Self::File { format } => serde_json::json!({ "from": "file", "format": format.code() }),
             Self::Remote(table) if table.can_be_saved() => serde_json::json!({
                 "from": "web",
@@ -503,7 +506,15 @@ impl DataSource {
             // The file only says that there was a link.
             Self::Remote(_) => serde_json::json!({ "from": "web" }),
         };
-        Some(saved.to_string()).filter(|text| text.len() <= 16 * 1024)
+        let fits = |saved: &Value| Some(saved.to_string()).filter(|text| text.len() <= 16 * 1024);
+        if matches!(self, Self::Remote(_)) && !titles.is_empty() {
+            let mut titles = titles.to_vec();
+            titles.sort();
+            let bare = saved.clone();
+            saved[TITLES] = titles.into();
+            return fits(&saved).or_else(|| fits(&bare));
+        }
+        fits(&saved)
     }
 
     fn load(text: &str) -> Option<Self> {
@@ -1022,27 +1033,17 @@ fn compare(before: Option<&SheetTable>, now: &SheetTable, config: &SheetLinkConf
     diff
 }
 
-/// Whether the page needs a column that the last read had and this one lost.
-fn lost_column(before: &SheetTable, now: &SheetTable, config: &SheetLinkConfig) -> bool {
-    let has = |table: &SheetTable, name: &str| {
-        table
-            .headers
-            .iter()
-            .chain(&table.attributes)
-            .any(|title| same_name(title, name))
-    };
-    config
-        .rules
-        .iter()
-        .any(|rule| has(before, &rule.column) && !has(now, &rule.column))
+fn has_column(table: &SheetTable, name: &str) -> bool {
+    let mut titles = table.headers.iter().chain(&table.attributes);
+    titles.any(|title| same_name(title, name))
 }
 
 /// Put `source` in a page's data, or take the old one out. An address that may
 /// hold a key is not written.
-pub(super) fn store_source(page: &mut DiagramPage, source: Option<&DataSource>) {
+pub(super) fn store_source(page: &mut DiagramPage, source: Option<&DataSource>, titles: &[String]) {
     let mut data = page.data.as_deref().cloned().unwrap_or_default();
     data.entries.retain(|(name, _)| name != LINK_KEY);
-    if let Some(text) = source.and_then(DataSource::save) {
+    if let Some(text) = source.and_then(|source| source.save(titles)) {
         // Keep the rules last, where a refresh always writes them.
         let at = data
             .entries
@@ -1063,10 +1064,55 @@ impl DiagramSession {
 
     /// Whether `page` has a live link, also one whose address is not in the file.
     pub fn has_live_link(&self, page: usize) -> bool {
-        let data = self.pages.get(page).and_then(|page| page.data.as_deref());
-        data.and_then(|data| data.value(LINK_KEY))
-            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-            .is_some_and(|saved| saved.get("from").and_then(Value::as_str) == Some("web"))
+        self.live_link(page).is_some()
+    }
+
+    fn live_link(&self, page: usize) -> Option<Value> {
+        let data = self.pages.get(page)?.data.as_deref()?;
+        let saved: Value = serde_json::from_str(data.value(LINK_KEY)?).ok()?;
+        (saved.get("from").and_then(Value::as_str) == Some("web")).then_some(saved)
+    }
+
+    /// Whether `table` lacks a column that the page needs: one that the link
+    /// asks for, or one of a rule. A rule may also be about a property that the
+    /// shapes have by themselves, so what counts is whether the last good read
+    /// had the column. After the file was opened again only the link knows that.
+    fn lost_column(
+        &self,
+        page: usize,
+        source: &DataSource,
+        table: &SheetTable,
+        before: Option<&SheetTable>,
+        config: &SheetLinkConfig,
+    ) -> bool {
+        if let DataSource::Remote(link) = source
+            && link.columns.iter().any(|name| !has_column(table, name))
+        {
+            return true;
+        }
+        let link = match before {
+            Some(_) => None,
+            None => self.live_link(page),
+        };
+        let titles = link
+            .as_ref()
+            .and_then(|link| link.get(TITLES)?.as_array())
+            .filter(|titles| !titles.is_empty());
+        let had = |name: &str| match (before, &link, titles) {
+            (Some(before), ..) => has_column(before, name),
+            (None, None, _) => false,
+            (None, Some(_), None) => true,
+            (None, Some(_), Some(titles)) => titles
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|title| same_name(title, name)),
+        };
+        config
+            .rules
+            .iter()
+            .map(|rule| rule.column.trim())
+            .filter(|name| !name.is_empty() && !is_label(name))
+            .any(|name| had(name) && !has_column(table, name))
     }
 
     /// Set or remove the link of `page` as one undo step. Values that are
@@ -1075,7 +1121,7 @@ impl DiagramSession {
         ensure!(!self.locked(), "locked diagram");
         ensure!(page < self.pages.len(), "page");
         let mut trial = self.without_history();
-        store_source(&mut trial.pages[page], source);
+        store_source(&mut trial.pages[page], source, &[]);
         if trial.pages[page].data == self.pages[page].data {
             return Ok(false);
         }
@@ -1103,7 +1149,7 @@ impl DiagramSession {
         if key_column(table, config).is_none() {
             return Err(LinkFault::KeyColumn);
         }
-        if before.is_some_and(|before| lost_column(before, table, config)) {
+        if self.lost_column(page, source, table, before, config) {
             return Err(LinkFault::Schema);
         }
         let diff = compare(before, table, config);

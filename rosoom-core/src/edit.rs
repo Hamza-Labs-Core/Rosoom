@@ -902,8 +902,28 @@ impl Layer {
     }
 }
 
+/// Tells the pages of one session apart, whatever their names and order. It is
+/// not part of what a page holds, so any two of them are equal.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PageId(u64);
+
+impl PageId {
+    /// One that no other page has had since the program started.
+    pub(crate) fn fresh() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+impl PartialEq for PageId {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramPage {
+    pub(crate) id: PageId,
     pub(crate) hidden_tags: std::collections::BTreeSet<String>,
     pub(crate) origin: crate::preserve::Origin,
     pub background: Option<String>,
@@ -1008,6 +1028,7 @@ impl DiagramSession {
         validate_size(width, height)?;
         Ok(Self {
             pages: vec![DiagramPage {
+                id: PageId::fresh(),
                 hidden_tags: Default::default(),
                 origin: Default::default(),
                 visio_layers: Vec::new(),
@@ -1228,6 +1249,7 @@ impl DiagramSession {
                 return p.clone();
             }
             DiagramPage {
+                id: p.id,
                 hidden_tags: Default::default(),
                 origin: Default::default(),
                 visio_layers: Vec::new(),
@@ -1430,6 +1452,7 @@ impl DiagramSession {
         self.checkpoint();
         let idx = self.pages.len();
         self.pages.push(DiagramPage {
+            id: PageId::fresh(),
             hidden_tags: Default::default(),
             origin: Default::default(),
             visio_layers: Vec::new(),
@@ -2763,7 +2786,10 @@ impl DiagramSession {
             set_style(&mut st, "rosoomDimAuto", (!has_text).then_some("1"));
             node.source_style = st.into();
         }
-        node.html_edited |= !matches!(edit, LabelEdit::Same);
+        if !matches!(edit, LabelEdit::Same) {
+            node.html_edited = true;
+            sheet::forget_label_key(node);
+        }
         update_label(
             &mut node.label,
             &mut node.html_label,
@@ -3343,6 +3369,13 @@ impl DiagramSession {
 }
 
 impl DiagramPage {
+    /// The same for as long as this page is in the session: after a new name, a
+    /// new place, undo and redo. A copy of the page has another one. It is not
+    /// written into files.
+    pub fn id(&self) -> u64 {
+        self.id.0
+    }
+
     /// Shapes, connectors and their further labels.
     pub(crate) fn cells(&self) -> usize {
         let labels: usize = self.edges.iter().map(|e| e.labels.len()).sum();

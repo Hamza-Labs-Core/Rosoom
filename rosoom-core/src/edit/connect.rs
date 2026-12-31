@@ -1078,6 +1078,7 @@ impl DiagramPage {
             .map(|(id, _)| id)
             .collect();
         let small = DiagramPage {
+            id: self.id,
             hidden_tags: Default::default(),
             origin: Default::default(),
             visio_layers: Vec::new(),

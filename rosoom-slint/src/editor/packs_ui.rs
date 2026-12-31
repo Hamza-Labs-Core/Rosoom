@@ -5,7 +5,7 @@ use super::*;
 use rosoom_core::{MAX_STENCIL_MASTERS, VisioStencil, edit::LinkFault, packs::PackFault};
 use rosoom_sets::packs::{Installed, Package, Store, Update};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::mpsc::{Receiver, Sender, channel},
     time::{Duration, Instant},
 };
@@ -14,6 +14,8 @@ use std::{
 const PAGE: usize = 8;
 /// The shapes of all packs together that are kept in memory.
 const MAX_LOADED: usize = 4 * MAX_STENCIL_MASTERS;
+/// How many packs are read from the disk at the same time.
+const MAX_LOAD_WORKERS: usize = 4;
 
 type Answer<T> = Result<T, PackFault>;
 
@@ -36,7 +38,8 @@ fn store() -> Option<Store> {
 
 /// What a thread was asked to do, with its answer.
 enum Done {
-    Loaded(String, Answer<Vec<VisioStencil>>),
+    /// With the shapes that its manifest promised.
+    Loaded(String, usize, Answer<Vec<VisioStencil>>),
     Installed(Answer<(Installed, Vec<VisioStencil>)>),
     Checked(String, Answer<Option<Update>>),
 }
@@ -58,6 +61,12 @@ struct Packs {
     list: Vec<Installed>,
     /// The packs that are on the shelf or on their way to it.
     asked: std::collections::HashSet<String>,
+    /// The packs that wait for a thread, with the shapes that they promise.
+    pending: VecDeque<(String, usize)>,
+    /// How many packs are being read.
+    loading: usize,
+    /// The shapes promised by the packs that wait or are being read.
+    in_flight_masters: usize,
     problems: HashMap<String, PackFault>,
     newer: HashMap<String, String>,
     said: Said,
@@ -117,6 +126,93 @@ fn fault_text(fault: PackFault, rtl: bool) -> String {
 type Shared = Rc<RefCell<Packs>>;
 
 impl Packs {
+    fn new(store: Option<Store>, shelf: shape_window::SharedShapes) -> Self {
+        let (send, done) = channel();
+        Self {
+            store,
+            shelf,
+            list: vec![],
+            asked: Default::default(),
+            pending: VecDeque::new(),
+            loading: 0,
+            in_flight_masters: 0,
+            problems: HashMap::new(),
+            newer: HashMap::new(),
+            said: Said::Nothing,
+            page: 0,
+            working: 0,
+            waiting: 0,
+            send,
+            done,
+            poll: Default::default(),
+        }
+    }
+
+    /// Put each pack that is on and not on the shelf yet in the queue. One that
+    /// cannot fit in memory with the others is not even read.
+    fn queue_loads(&mut self) {
+        let mut on_shelf = self.shelf.borrow().masters();
+        on_shelf += self.in_flight_masters;
+        for pack in self.list.iter().filter(|pack| pack.enabled) {
+            let id = &pack.manifest.id;
+            if self.asked.contains(id) || self.problems.contains_key(id) {
+                continue;
+            }
+            let masters = pack.manifest.masters();
+            if on_shelf + masters > MAX_LOADED {
+                let fault = PackFault::TooLarge;
+                tracing::warn!(
+                    reason = fault.reason(),
+                    masters,
+                    loaded = on_shelf,
+                    "did not load a stencil pack"
+                );
+                self.problems.insert(id.clone(), fault);
+                continue;
+            }
+            on_shelf += masters;
+            self.in_flight_masters += masters;
+            self.asked.insert(id.clone());
+            self.pending.push_back((id.clone(), masters));
+        }
+    }
+
+    /// The next pack to read, if a thread is free for it.
+    fn next_load(&mut self) -> Option<(String, usize)> {
+        if self.loading >= MAX_LOAD_WORKERS {
+            return None;
+        }
+        let next = self.pending.pop_front()?;
+        self.loading += 1;
+        Some(next)
+    }
+
+    /// A pack was read, or no thread could be started for it.
+    fn end_load(&mut self, masters: usize) {
+        self.loading = self.loading.saturating_sub(1);
+        self.in_flight_masters = self.in_flight_masters.saturating_sub(masters);
+    }
+
+    /// Take a pack out of the queue and off the shelf. That makes room for packs
+    /// that did not fit.
+    fn put_away(&mut self, id: &str) {
+        self.unqueue(id);
+        self.asked.remove(id);
+        self.shelf.borrow_mut().drop_pack(id);
+        self.problems
+            .retain(|_, fault| *fault != PackFault::TooLarge);
+    }
+
+    fn unqueue(&mut self, id: &str) {
+        let mut freed = 0;
+        self.pending.retain(|(waiting, masters)| {
+            let keep = waiting != id;
+            freed += if keep { 0 } else { *masters };
+            keep
+        });
+        self.in_flight_masters = self.in_flight_masters.saturating_sub(freed);
+    }
+
     /// Show what is there, in the language that the window has now.
     fn show(&mut self, ui: &EditorWindow) {
         let window = ui.global::<StencilPacks>();
@@ -196,7 +292,7 @@ impl Packs {
         let mut shelf = self.shelf.borrow_mut();
         shelf.drop_pack(id);
         let masters: usize = stencils.iter().map(|s| s.masters.len()).sum();
-        if shelf.masters() + masters > MAX_LOADED {
+        if shelf.masters() + self.in_flight_masters + masters > MAX_LOADED {
             return Err(PackFault::TooLarge);
         }
         shelf.load_pack(&pack.manifest, stencils);
@@ -224,7 +320,8 @@ impl Packs {
             );
         };
         match done {
-            Done::Loaded(id, answer) => {
+            Done::Loaded(id, promised, answer) => {
+                self.end_load(promised);
                 // It was turned off or removed meanwhile.
                 if !self.is_on(&id) {
                     self.asked.remove(&id);
@@ -239,6 +336,7 @@ impl Packs {
                 });
                 if let Err(fault) = loaded {
                     failed("load", fault);
+                    self.asked.remove(&id);
                     self.problems.insert(id, fault);
                 }
             }
@@ -259,10 +357,11 @@ impl Packs {
                         self.problems.remove(&id);
                         self.newer.remove(&id);
                         self.said = Said::Installed(masters);
-                        self.shelf.borrow_mut().drop_pack(&id);
+                        self.put_away(&id);
                         if self.is_on(&id) {
                             self.asked.insert(id.clone());
                             if let Err(fault) = self.put_on_shelf(&id, stencils) {
+                                self.asked.remove(&id);
                                 self.problems.insert(id, fault);
                             }
                         }
@@ -355,6 +454,7 @@ fn work(
                 }
             }
             if some {
+                load(&w, &packs);
                 show_all(&w, &packs);
             }
         },
@@ -362,30 +462,33 @@ fn work(
     true
 }
 
-/// Read each pack that is on and not on the shelf yet.
+/// Read each pack that is on and not on the shelf yet, a few at a time. The rest
+/// is read as those are done.
 fn load(ui: &EditorWindow, packs: &Shared) {
-    let (store, wanted) = {
+    let store = {
         let mut p = packs.borrow_mut();
-        let p = &mut *p;
         if p.list.is_empty() {
             p.list_again();
         }
-        let wanted: Vec<String> = p
-            .list
-            .iter()
-            .filter(|pack| pack.enabled && !p.problems.contains_key(&pack.manifest.id))
-            .map(|pack| pack.manifest.id.clone())
-            .filter(|id| p.asked.insert(id.clone()))
-            .collect();
-        (p.store.clone(), wanted)
+        p.queue_loads();
+        p.store.clone()
     };
     let Some(store) = store else { return };
-    for id in wanted {
-        let store = store.clone();
-        work(ui, packs, false, move || {
-            let answer = store.load(&id);
-            Done::Loaded(id, answer)
+    loop {
+        // Not in the loop's head, where the window would stay borrowed.
+        let next = packs.borrow_mut().next_load();
+        let Some((id, masters)) = next else { return };
+        let (store, name) = (store.clone(), id.clone());
+        let started = work(ui, packs, false, move || {
+            let answer = store.load(&name);
+            Done::Loaded(name, masters, answer)
         });
+        if !started {
+            let mut p = packs.borrow_mut();
+            p.end_load(masters);
+            p.asked.remove(&id);
+            p.problems.insert(id, PackFault::Disk);
+        }
     }
 }
 
@@ -480,8 +583,7 @@ fn enable(ui: &EditorWindow, packs: &Shared, id: &str, on: bool) {
                 p.said = Said::Nothing;
                 p.problems.remove(id);
                 if !on {
-                    p.asked.remove(id);
-                    p.shelf.borrow_mut().drop_pack(id);
+                    p.put_away(id);
                 }
                 tracing::info!(on, "turned a stencil pack on or off");
             }
@@ -508,10 +610,9 @@ fn remove(ui: &EditorWindow, packs: &Shared, id: &str) {
         p.list_again();
         p.said = match removed {
             Ok(()) => {
-                p.asked.remove(id);
+                p.put_away(id);
                 p.problems.remove(id);
                 p.newer.remove(id);
-                p.shelf.borrow_mut().drop_pack(id);
                 tracing::info!(packs = p.list.len(), "removed a stencil pack");
                 Said::Removed
             }
@@ -521,6 +622,7 @@ fn remove(ui: &EditorWindow, packs: &Shared, id: &str) {
             }
         };
     }
+    load(ui, packs);
     show_all(ui, packs);
 }
 
@@ -530,22 +632,8 @@ pub(super) fn wire(
     state: &Rc<RefCell<Editor>>,
     installing: &Arc<AtomicBool>,
 ) -> impl Fn(&EditorWindow) + 'static + use<> {
-    let (send, done) = channel();
-    let packs = Rc::new(RefCell::new(Packs {
-        store: store(),
-        shelf: state.borrow().shapes.clone(),
-        list: vec![],
-        asked: Default::default(),
-        problems: HashMap::new(),
-        newer: HashMap::new(),
-        said: Said::Nothing,
-        page: 0,
-        working: 0,
-        waiting: 0,
-        send,
-        done,
-        poll: Default::default(),
-    }));
+    let shelf = state.borrow().shapes.clone();
+    let packs = Rc::new(RefCell::new(Packs::new(store(), shelf)));
     let window = ui.global::<StencilPacks>();
     let hold = || (ui.as_weak(), packs.clone(), installing.clone());
 
