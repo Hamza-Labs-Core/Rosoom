@@ -602,3 +602,89 @@ pub(super) fn wire(
     });
     move |ui| packs.borrow_mut().show(ui)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rosoom_core::packs::{PackEntry, PackManifest, PackPlace};
+
+    fn listed(count: usize, masters: usize) -> Packs {
+        let mut packs = Packs::new(None, Default::default());
+        packs.list = (0..count)
+            .map(|at| Installed {
+                manifest: PackManifest {
+                    id: format!("example.p{at:03}"),
+                    title_en: "Pack".into(),
+                    title_ar: String::new(),
+                    version: "1".into(),
+                    publisher: "Example".into(),
+                    updates: None,
+                    tags: vec![],
+                    entries: vec![PackEntry {
+                        place: PackPlace::File("a.vssx".into()),
+                        sha256: "0".repeat(64),
+                        masters,
+                        title: String::new(),
+                        tags: vec![],
+                    }],
+                },
+                enabled: true,
+            })
+            .collect();
+        packs
+    }
+
+    #[test]
+    fn at_most_four_packs_are_read_at_once_and_all_get_their_turn() {
+        let mut packs = listed(50, 10);
+        packs.queue_loads();
+        // Asking again adds none twice.
+        packs.queue_loads();
+        assert_eq!((packs.pending.len(), packs.in_flight_masters), (50, 500));
+        let mut reading = VecDeque::new();
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            while let Some((id, masters)) = packs.next_load() {
+                assert!(seen.insert(id.clone()), "read twice");
+                reading.push_back((id, masters));
+            }
+            assert!(reading.len() <= MAX_LOAD_WORKERS);
+            assert_eq!(packs.loading, reading.len());
+            let Some((id, masters)) = reading.pop_front() else {
+                break;
+            };
+            // It makes room whether it could be read or not.
+            let answer = match seen.len() % 2 {
+                0 => Ok(vec![]),
+                _ => Err(PackFault::Missing),
+            };
+            packs.finish(Instant::now(), Done::Loaded(id, masters, answer));
+        }
+        assert_eq!(seen.len(), 50);
+        assert_eq!((packs.loading, packs.in_flight_masters), (0, 0));
+    }
+
+    #[test]
+    fn packs_that_cannot_fit_are_refused_before_they_are_read() {
+        let mut packs = listed(6, MAX_STENCIL_MASTERS);
+        packs.queue_loads();
+        assert_eq!(packs.in_flight_masters, MAX_LOADED);
+        assert_eq!(packs.pending.len(), 4);
+        let mut refused: Vec<_> = packs.problems.iter().collect();
+        refused.sort_by_key(|(id, _)| *id);
+        assert_eq!(
+            refused,
+            [
+                (&"example.p004".to_owned(), &PackFault::TooLarge),
+                (&"example.p005".to_owned(), &PackFault::TooLarge)
+            ]
+        );
+        // One that waits is taken away, so another one fits.
+        packs.list.remove(3);
+        packs.put_away("example.p003");
+        packs.queue_loads();
+        assert_eq!(packs.in_flight_masters, MAX_LOADED);
+        assert!(packs.pending.iter().any(|(id, _)| id == "example.p004"));
+        assert_eq!(packs.problems.len(), 1);
+    }
+}

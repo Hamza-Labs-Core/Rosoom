@@ -302,8 +302,22 @@ fn a_crash_in_the_middle_of_an_update_loses_nothing() {
     let package = Package::from_files(&[path], &Pages::default()).unwrap();
     let (installed, _) = store.install(package).unwrap();
     let id = &installed.manifest.id;
-    fs::rename(home.0.join(id), home.0.join(format!(".{id}.old"))).unwrap();
+    let (folder, aside) = (home.0.join(id), home.0.join(format!(".{id}.old")));
+    fs::rename(&folder, &aside).unwrap();
     assert_eq!(store.list(), std::slice::from_ref(&installed));
+
+    // The new pack got there, but it cannot be read.
+    fs::rename(&folder, &aside).unwrap();
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("pack.json"), b"{").unwrap();
+    assert_eq!(store.list(), std::slice::from_ref(&installed));
+    assert_eq!(store.load(id).unwrap()[0].masters.len(), 2);
+
+    // The update was done and only the old pack was left over.
+    fs::create_dir(&aside).unwrap();
+    fs::write(aside.join("pack.json"), b"{").unwrap();
+    assert_eq!(store.list(), [installed]);
+    assert!(!aside.exists());
 }
 
 #[test]
@@ -337,4 +351,46 @@ fn the_app_does_not_connect_to_private_places() {
         assert_eq!(get(address), Some(LinkFault::Private), "{address}");
     }
     assert_eq!(get("http://127.0.0.1:9/"), Some(LinkFault::Address));
+}
+
+#[test]
+fn an_update_that_could_not_be_read_again_keeps_the_old_pack() {
+    const LIMIT: usize = 256 * 1024;
+    let home = Folder::new();
+    let store = Store::new(&home.0);
+    let old = many(3, false);
+    let first = pack("1.0", vec![entry(file("racks.vssx"), 3, &old)]);
+    let web = Pages::default()
+        .with(HOME, first.write())
+        .with("https://packs.example/racks/racks.vssx", old);
+    let (installed, stencils) = store
+        .install(Package::from_web(HOME, &web).unwrap())
+        .unwrap();
+    let files = files_in(&home.0);
+
+    // As it comes, the manifest is just small enough. Rosoom writes it with one
+    // value on each line.
+    let long = "a".repeat(3_600);
+    let mut web = Pages::default();
+    let mut entries = vec![];
+    for at in 0..64 {
+        let address = format!("https://packs.example/{long}/{at}.vssx");
+        let bytes = stencil(&[(&*format!("Box {at}"), "صندوق")], false);
+        let mut entry = entry(PackPlace::Web(address.clone()), 1, &bytes);
+        entry.tags = ('a'..='z').chain('0'..='5').map(String::from).collect();
+        entries.push(entry);
+        web = web.with(&address, bytes);
+    }
+    let wide = String::from_utf8(pack("2.0", entries).write()).unwrap();
+    let compact: String = wide.lines().map(str::trim).collect();
+    assert!(compact.len() <= LIMIT, "{}", compact.len());
+    assert!(wide.len() > LIMIT, "{}", wide.len());
+    let web = web.with(HOME, compact.into_bytes());
+    assert!(store.check_update("example.racks", &web).unwrap().is_some());
+
+    let failed = store.update("example.racks", &web).err();
+    assert_eq!(failed, Some(PackFault::TooLarge));
+    assert_eq!(store.list(), [installed]);
+    assert_eq!(store.load("example.racks").unwrap(), stencils);
+    assert_eq!(files_in(&home.0), files, "nothing is left over");
 }

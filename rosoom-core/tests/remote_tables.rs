@@ -4,13 +4,13 @@
 use rosoom_core::{
     Box2,
     edit::{
-        DataGraphicRule, DataSource, DiagramSession, Fetch, LinkFault, NodeKind, RemoteTable,
-        Reply, RuleCondition, RuleGraphic, SheetLinkConfig, SheetTable, SignIn, TableDiff,
-        TableFormat, check_address, is_public_ip, load_table,
+        CellData, DataChange, DataGraphicRule, DataSource, DiagramSession, Fetch, LabelQuery,
+        LinkFault, NodeKind, RemoteTable, Reply, RuleCondition, RuleGraphic, SheetLinkConfig,
+        SheetTable, SignIn, TableDiff, TableFormat, check_address, is_public_ip, load_table,
     },
     write::write_drawio,
 };
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::HashSet};
 
 const SECRET: &str = "canary-token-7f3a";
 
@@ -526,4 +526,253 @@ fn a_file_has_the_link_but_never_a_key_or_a_sign_in() {
     let evil = file.replace("a.example", "127.0.0.1");
     let evil = DiagramSession::from_drawio(evil.as_bytes()).unwrap();
     assert_eq!(evil.data_source(0), None);
+}
+
+#[test]
+fn the_most_rows_do_not_count_the_titles() {
+    let csv = |rows: usize| format!("host,cpu\n\n{}", "a,1\n".repeat(rows));
+    let tsv = |rows: usize| csv(rows).replace(',', "\t");
+    let json = |rows: usize| format!("[{}]", vec![r#"{"host":"a"}"#; rows].join(","));
+    // A report has one row for each shape, below its titles.
+    let xlsx = |rows: usize| {
+        let shape = |id: usize| {
+            format!(
+                r#"<mxCell id="n{id}" value="a" vertex="1" parent="1"><mxGeometry width="9" height="9" as="geometry"/></mxCell>"#
+            )
+        };
+        let shapes: String = (0..rows).map(shape).collect();
+        let file = format!(
+            r#"<mxfile><diagram id="p" name="P"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{shapes}</root></mxGraphModel></diagram></mxfile>"#
+        );
+        let s = DiagramSession::from_drawio(file.as_bytes()).unwrap();
+        s.export_shape_report_xlsx(None, false).unwrap()
+    };
+    for (rows, fits) in [(4096, true), (4097, false)] {
+        for (format, body) in [
+            (TableFormat::Csv, csv(rows).into_bytes()),
+            (TableFormat::Tsv, tsv(rows).into_bytes()),
+            (TableFormat::Json, json(rows).into_bytes()),
+            (TableFormat::Xlsx, xlsx(rows)),
+        ] {
+            let found = DataSource::File { format }.read(&body);
+            let wanted = if fits {
+                Ok(rows)
+            } else {
+                Err(LinkFault::TooLarge)
+            };
+            assert_eq!(found.map(|table| table.rows.len()), wanted, "{format:?}");
+        }
+    }
+}
+
+#[test]
+fn a_lost_column_is_noticed_after_the_file_was_opened_again() {
+    // The second address is not in the file, but the file says there was a link.
+    for address in ["https://a.example/t.csv", "https://a.example/t?sig=canary"] {
+        let (mut s, mut config) = diagram();
+        let rule = |column: &str| DataGraphicRule {
+            column: column.into(),
+            condition: RuleCondition::NotEmpty,
+            graphic: RuleGraphic::Color {
+                fill: Some([1, 2, 3, 255]),
+                stroke: None,
+                text: None,
+            },
+            label: String::new(),
+        };
+        // These are about the shape itself. No table needs to have them.
+        config.rules.extend(["label", "التسمية", "tier"].map(rule));
+        let id = s.pages()[0].nodes[0].id;
+        let own = CellData {
+            entries: vec![("tier".into(), "gold".into())],
+            ..CellData::default()
+        };
+        let change = DataChange {
+            cell: Some((id, own)),
+            ..DataChange::default()
+        };
+        s.set_data(0, change).unwrap();
+        let source = DataSource::Remote(link(address, TableFormat::Csv));
+        let good = source.read(b"host,cpu\nweb-01,42\ndb-01,90\n").unwrap();
+        s.link_table(0, &source, &good, None, &config, false)
+            .unwrap();
+
+        let file = write_drawio(&s).unwrap();
+        let mut again = DiagramSession::from_drawio(file.as_bytes()).unwrap();
+        let config = again.sheet_config(0);
+        let before = write_drawio(&again).unwrap();
+        let revision = again.revision();
+        let bad = source.read(b"host,load\nweb-01,1\ndb-01,2\n").unwrap();
+        let answer = again.link_table(0, &source, &bad, None, &config, false);
+        assert_eq!(answer, Err(LinkFault::Schema), "{address}");
+        assert_eq!(write_drawio(&again).unwrap(), before);
+        assert_eq!(again.revision(), revision);
+        assert_eq!(value(&again, 0, "load"), None);
+
+        let next = source.read(b"host,cpu\nweb-01,43\ndb-01,90\n").unwrap();
+        again
+            .link_table(0, &source, &next, None, &config, false)
+            .unwrap();
+        assert_eq!(value(&again, 0, "cpu").as_deref(), Some("43"));
+        assert_eq!(value(&again, 0, "tier").as_deref(), Some("gold"));
+    }
+}
+
+#[test]
+fn a_column_that_the_link_asks_for_must_be_there() {
+    let (mut s, mut config) = diagram();
+    config.rules.clear();
+    let source = DataSource::Remote(RemoteTable {
+        columns: vec!["host".into(), "owner".into()],
+        ..link("https://a.example/t.csv", TableFormat::Csv)
+    });
+    let rows = DataSource::File {
+        format: TableFormat::Csv,
+    };
+    let table = rows.read(b"host,cpu\nweb-01,42\n").unwrap();
+    let revision = s.revision();
+    let answer = s.link_table(0, &source, &table, None, &config, false);
+    assert_eq!(answer, Err(LinkFault::Schema));
+    assert_eq!(s.revision(), revision);
+    assert!(!s.has_live_link(0));
+}
+
+#[test]
+fn a_text_rule_does_not_hide_the_label_that_is_the_key() {
+    let (mut s, mut config) = diagram();
+    let text = |template: &str| DataGraphicRule {
+        column: "cpu".into(),
+        condition: RuleCondition::NotEmpty,
+        graphic: RuleGraphic::Text {
+            template: template.into(),
+        },
+        label: String::new(),
+    };
+    // The second one writes over the first.
+    config.rules = vec![text("%cpu%"), text("CPU %cpu%")];
+    let source = DataSource::Remote(link("https://a.example/t.csv", TableFormat::Csv));
+    let mut last = None;
+    for (turn, cpu) in ["42", "43", "44", "45"].into_iter().enumerate() {
+        if turn == 2 {
+            let file = write_drawio(&s).unwrap();
+            s = DiagramSession::from_drawio(file.as_bytes()).unwrap();
+            last = None;
+        }
+        let body = format!("host,cpu\nweb-01,{cpu}\ndb-01,7\nnew-1,99\n");
+        let table = source.read(body.as_bytes()).unwrap();
+        let report = s
+            .link_table(0, &source, &table, last.as_ref(), &config, false)
+            .unwrap();
+        assert_eq!(report.outcome.matched_shapes, 2, "refresh {turn}");
+        assert_eq!(report.outcome.unmatched_rows, 1, "refresh {turn}");
+        assert_eq!(value(&s, 0, "cpu").as_deref(), Some(cpu));
+        assert_eq!(s.pages()[0].nodes[0].label, "CPU %cpu%");
+        last = Some(table);
+    }
+    let last = last.unwrap();
+    let refresh = |s: &mut DiagramSession| {
+        let report = s.link_table(0, &source, &last, Some(&last), &config, false);
+        report.unwrap()
+    };
+    assert!(!refresh(&mut s).changed, "nothing is new");
+
+    // Another label from the person is another key.
+    let id = s.pages()[0].nodes[0].id;
+    s.set_node_label(0, id, "new-1", None).unwrap();
+    refresh(&mut s);
+    assert_eq!(value(&s, 0, "cpu").as_deref(), Some("99"));
+    assert_eq!(value(&s, 1, "cpu").as_deref(), Some("7"));
+    refresh(&mut s);
+    assert_eq!(value(&s, 0, "cpu").as_deref(), Some("99"));
+
+    // Undo of the refreshes and of the new label brings the old key back.
+    while value(&s, 0, "cpu").as_deref() == Some("99") || s.pages()[0].nodes[0].label == "new-1" {
+        assert!(s.undo());
+    }
+    refresh(&mut s);
+    assert_eq!(value(&s, 0, "cpu").as_deref(), Some("45"));
+
+    // Replacing words of the label is an edit as well.
+    let replaced = s
+        .replace_labels("CPU %cpu%", "new-1", LabelQuery::default(), None)
+        .unwrap();
+    assert_eq!(replaced.changed, 2);
+    refresh(&mut s);
+    assert_eq!(value(&s, 0, "cpu").as_deref(), Some("99"));
+    assert_eq!(value(&s, 1, "cpu").as_deref(), Some("99"));
+}
+
+#[test]
+fn of_keys_that_differ_only_in_their_letters_the_first_row_wins() {
+    let config = SheetLinkConfig {
+        shape_key: "label".into(),
+        sheet_key: "host".into(),
+        ..SheetLinkConfig::default()
+    };
+    let source = DataSource::Remote(link("https://a.example/t.csv", TableFormat::Csv));
+    let rows = [
+        ("WEB-É", "1"),
+        ("Web-É", "2"),
+        ("web-É", "3"),
+        ("wEB-é", "4"),
+    ];
+    // A map has another order each time, so once is not enough.
+    for turn in 0..32 {
+        let mut rows = rows;
+        rows.rotate_left(turn % rows.len());
+        let body: String = rows
+            .iter()
+            .map(|(host, cpu)| format!("{host},{cpu}\n"))
+            .collect();
+        let table = source.read(format!("host,cpu\n{body}").as_bytes()).unwrap();
+        let mut s = DiagramSession::new_blank(400., 300.).unwrap();
+        for (at, name) in ["web-é", "Web-É"].into_iter().enumerate() {
+            let place = Box2::new(20. + 150. * at as f32, 20., 100., 50.);
+            s.add_node(0, NodeKind::Rectangle, place, name).unwrap();
+        }
+        s.link_table(0, &source, &table, None, &config, false)
+            .unwrap();
+        assert_eq!(value(&s, 0, "cpu").as_deref(), Some(rows[0].1), "{turn}");
+        // A row with the same letters is better than the first one.
+        assert_eq!(value(&s, 1, "cpu").as_deref(), Some("2"), "{turn}");
+        let exact = rows.iter().position(|(_, cpu)| *cpu == "2").unwrap();
+        let wanted = HashSet::from([0, exact]);
+        assert_eq!(s.matched_rows(0, &table, &config), wanted);
+    }
+}
+
+#[test]
+fn a_page_keeps_its_id_and_a_new_page_gets_its_own() {
+    let (mut s, _) = diagram();
+    let ids = |s: &DiagramSession| -> Vec<u64> { s.pages().iter().map(|p| p.id()).collect() };
+    let first = ids(&s)[0];
+    s.add_page("Second", 400., 300.).unwrap();
+    let second = ids(&s)[1];
+    assert_ne!(first, second);
+    s.rename_page(0, "Servers").unwrap();
+    s.move_page(0, 1).unwrap();
+    assert_eq!(ids(&s), [second, first]);
+    assert_eq!(s.pages()[1].name, "Servers");
+    let copy = s.copy_page(1, "Copy").unwrap();
+    let third = ids(&s)[copy];
+    assert_eq!(ids(&s), [second, first, third]);
+    assert!(third != first && third != second);
+
+    s.delete_page(1).unwrap();
+    assert_eq!(ids(&s), [second, third]);
+    assert!(s.undo());
+    assert_eq!(ids(&s), [second, first, third]);
+    assert!(s.undo() && s.undo());
+    assert_eq!(ids(&s), [first, second]);
+    assert!(s.redo() && s.redo());
+    assert_eq!(ids(&s), [second, first, third]);
+
+    // The number is of this session only: it is not in the file, and does not
+    // make two pages different.
+    let file = write_drawio(&s).unwrap();
+    let one = DiagramSession::from_drawio(file.as_bytes()).unwrap();
+    let other = DiagramSession::from_drawio(file.as_bytes()).unwrap();
+    assert_ne!(ids(&one), ids(&other));
+    assert!(one.pages() == other.pages());
+    assert_eq!(write_drawio(&one).unwrap(), write_drawio(&other).unwrap());
 }

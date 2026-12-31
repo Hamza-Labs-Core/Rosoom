@@ -29,13 +29,15 @@ mod support;
 use support::many;
 
 const TABLE: &str = "https://data.example/hosts.csv";
+const RACKS: &str = "https://data.example/racks.csv";
 const SECRET: &str = "canary-token-7f3a";
 
-/// A web server that is only a list, and the sign-ins it was given.
+/// A web server that is only a list, with the addresses that were asked for and
+/// whether that was with the sign-in.
 #[derive(Default)]
 struct Pages {
     answers: Mutex<HashMap<String, Reply>>,
-    asked: Mutex<Vec<bool>>,
+    asked: Mutex<Vec<(String, bool)>>,
 }
 
 impl Pages {
@@ -54,6 +56,12 @@ impl Pages {
     fn asked(&self) -> usize {
         self.asked.lock().unwrap().len()
     }
+
+    /// How often this address was asked for.
+    fn asked_for(&self, address: &str) -> usize {
+        let asked = self.asked.lock().unwrap();
+        asked.iter().filter(|(known, _)| known == address).count()
+    }
 }
 
 impl Fetch for Pages {
@@ -64,7 +72,10 @@ impl Fetch for Pages {
         most: usize,
     ) -> Result<Reply, LinkFault> {
         let signed = headers.iter().any(|(_, value)| value.contains(SECRET));
-        self.asked.lock().unwrap().push(signed);
+        self.asked
+            .lock()
+            .unwrap()
+            .push((address.to_owned(), signed));
         let answers = self.answers.lock().unwrap();
         let reply = answers.get(address).ok_or(LinkFault::Status(404))?;
         if reply.body.len() > most {
@@ -163,9 +174,15 @@ impl Desk {
     }
 
     fn value(&self, name: &str) -> Option<String> {
+        self.value_on(0, name)
+    }
+
+    /// What the shape web-01 on this page holds.
+    fn value_on(&self, page: usize, name: &str) -> Option<String> {
         let s = DiagramSession::from_drawio(self.save().as_bytes()).unwrap();
-        let id = s.pages()[0].nodes.iter().find(|n| n.label == "web-01")?.id;
-        let entries = s.cell_data(0, id)?.entries;
+        let mut nodes = s.pages()[page].nodes.iter();
+        let id = nodes.find(|n| n.label == "web-01")?.id;
+        let entries = s.cell_data(page, id)?.entries;
         entries
             .into_iter()
             .find(|(key, _)| key == name)
@@ -186,16 +203,47 @@ impl Desk {
 }
 
 fn diagram() -> String {
+    pages(&["Hosts"])
+}
+
+/// The same two shapes on each page.
+fn pages(names: &[&str]) -> String {
     let shape = |id: &str, name: &str, x: u32| {
         format!(
             r#"<mxCell id="{id}" value="{name}" style="rounded=1;html=0;" vertex="1" parent="1"><mxGeometry x="{x}" y="160" width="140" height="60" as="geometry"/></mxCell>"#
         )
     };
-    format!(
-        r#"<mxfile><diagram id="p" name="Hosts"><mxGraphModel pageWidth="900" pageHeight="500"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{}{}</root></mxGraphModel></diagram></mxfile>"#,
-        shape("a", "web-01", 60),
-        shape("b", "db-01", 340)
-    )
+    let shapes = shape("a", "web-01", 60) + &shape("b", "db-01", 340);
+    let page = |name: &&str| {
+        format!(
+            r#"<diagram id="{name}" name="{name}"><mxGraphModel pageWidth="900" pageHeight="500"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{shapes}</root></mxGraphModel></diagram>"#
+        )
+    };
+    let pages: String = names.iter().map(page).collect();
+    format!("<mxfile>{pages}</mxfile>")
+}
+
+/// A diagram whose first page is linked and refreshed every minute.
+fn two_pages() -> Desk {
+    let desk = Desk::new(false);
+    let file = desk.folder.path().join("two.drawio");
+    fs::write(&file, pages(&["Hosts", "Racks"])).unwrap();
+    desk.ui.invoke_open_file(file.to_str().unwrap().into());
+    wait(5);
+    assert_eq!(desk.ui.get_pages().row_count(), 2);
+    desk.link("Add to canvas");
+    desk.links().set_every(1);
+    desk.links().invoke_repeat(1);
+    desk
+}
+
+/// Time goes by, also for a thread that should not have been started.
+fn minutes(count: u64) {
+    for _ in 0..count {
+        wait(60_100);
+        std::thread::sleep(Duration::from_millis(20));
+        wait(60);
+    }
 }
 
 #[test]
@@ -226,7 +274,8 @@ fn a_table_is_shown_linked_refreshed_and_unlinked() {
     assert!(desk.links().get_linked());
     assert!(desk.links().get_status().starts_with("Synced"));
     assert_eq!(desk.value("cpu").as_deref(), Some("42"));
-    assert!(desk.web.asked.lock().unwrap().iter().all(|signed| *signed));
+    let all_signed = desk.web.asked.lock().unwrap().iter().all(|(_, s)| *s);
+    assert!(all_signed);
 
     desk.web
         .put(TABLE, 200, "host,cpu\nweb-01,97\ndb-01,7\nnew-2,1\n");
@@ -346,6 +395,116 @@ fn a_file_can_take_the_place_of_a_link() {
     assert_eq!(desk.value("cpu").as_deref(), Some("11"));
     let saved = desk.save();
     assert!(!saved.contains("data.example") && !saved.contains("hosts.csv"));
+}
+
+#[test]
+fn each_page_has_its_own_link_sign_in_and_time() {
+    let desk = two_pages();
+    // The window is open and follows the page.
+    desk.ui.invoke_switch_page(1);
+    let links = desk.links();
+    assert!(!links.get_linked());
+    assert_eq!(links.get_status(), "Not linked");
+    assert_eq!((&*links.get_address(), &*links.get_sign_in()), ("", ""));
+    assert_eq!((links.get_every(), links.get_rows().row_count()), (0, 0));
+    desk.web.put(RACKS, 200, "host,cpu,rack\nweb-01,1,R7\n");
+    links.set_address(RACKS.into());
+    links.set_key_column("host".into());
+    desk.press("Add to canvas");
+    desk.read();
+    links.set_every(2);
+    links.invoke_repeat(2);
+    assert_eq!(links.get_titles().row_count(), 3);
+    assert_eq!(desk.value_on(1, "rack").as_deref(), Some("R7"));
+    assert_eq!(desk.value_on(0, "rack"), None);
+
+    // Each page shows its own table again.
+    desk.ui.invoke_switch_page(0);
+    assert!(links.get_linked() && links.get_status().starts_with("Synced"));
+    assert_eq!(links.get_address(), TABLE);
+    assert!(links.get_sign_in().contains(SECRET));
+    assert_eq!((links.get_every(), links.get_titles().row_count()), (1, 2));
+    assert_eq!(links.get_rows().row_count(), 3);
+    desk.ui.set_links_open(false);
+
+    // Another name and another page on the screen change nothing.
+    desk.ui.set_page_draft("Servers".into());
+    desk.ui.invoke_command(Command::RenamePage);
+    assert_eq!(desk.ui.get_pages().row_data(0).unwrap(), "Servers");
+    desk.ui.invoke_command(Command::PageDown);
+    assert_eq!(desk.ui.get_pages().row_data(1).unwrap(), "Servers");
+    desk.ui.invoke_switch_page(0);
+    assert_eq!(desk.ui.get_pages().row_data(0).unwrap(), "Racks");
+    desk.web.put(TABLE, 200, "host,cpu\nweb-01,55\ndb-01,7\n");
+    desk.web.put(RACKS, 200, "host,cpu,rack\nweb-01,2,R8\n");
+    let racks = desk.web.asked_for(RACKS);
+    wait(61_000);
+    desk.until("first page", || {
+        desk.value_on(1, "cpu").as_deref() == Some("55")
+    });
+    assert_eq!(desk.web.asked_for(RACKS), racks, "its time has not come");
+    assert_eq!(desk.value_on(0, "cpu").as_deref(), Some("1"));
+    minutes(5);
+    desk.until("second page", || {
+        desk.value_on(0, "rack").as_deref() == Some("R8")
+    });
+    assert_eq!(desk.value_on(0, "cpu").as_deref(), Some("2"));
+    assert_eq!(desk.value_on(1, "cpu").as_deref(), Some("55"));
+    assert!(desk.web.asked_for(RACKS) < desk.web.asked_for(TABLE));
+
+    // The sign-in of one page went only to the address of that page.
+    for (address, signed) in desk.web.asked.lock().unwrap().iter() {
+        assert_eq!(*signed, address == TABLE, "{address}");
+    }
+    desk.ui.invoke_open_links(0);
+    assert_eq!((&*links.get_address(), links.get_every()), (RACKS, 2));
+    assert_eq!(links.get_sign_in(), "");
+    desk.press("Unlink");
+    desk.ui.invoke_switch_page(1);
+    assert_eq!((&*links.get_address(), links.get_every()), (TABLE, 1));
+    assert!(links.get_linked() && links.get_sign_in().contains(SECRET));
+    let racks = desk.web.asked_for(RACKS);
+    let hosts = desk.web.asked_for(TABLE);
+    minutes(6);
+    desk.until("only one", || desk.web.asked_for(TABLE) > hosts);
+    assert_eq!(desk.web.asked_for(RACKS), racks);
+}
+
+#[test]
+fn undo_and_a_deleted_page_end_the_refresh_and_forget_the_sign_in() {
+    let desk = two_pages();
+    let before = desk.web.asked();
+    desk.ui.invoke_command(Command::Undo);
+    assert_eq!(desk.value("cpu"), None);
+    assert!(!desk.links().get_linked());
+    assert_eq!(desk.links().get_sign_in(), "");
+    assert_eq!(desk.links().get_every(), 0);
+    minutes(3);
+    assert_eq!(desk.web.asked(), before);
+    // The link comes back with redo. The sign-in does not.
+    desk.ui.invoke_command(Command::Redo);
+    assert_eq!(desk.links().get_address(), TABLE);
+    assert_eq!(desk.links().get_status(), "Linked · not refreshed yet");
+    assert_eq!(desk.links().get_sign_in(), "");
+    minutes(3);
+    assert_eq!(desk.web.asked(), before);
+
+    desk.links().set_sign_in(SECRET.into());
+    desk.press("Refresh now");
+    desk.read();
+    desk.links().set_every(1);
+    desk.links().invoke_repeat(1);
+    let before = desk.web.asked();
+    wait(61_000);
+    desk.until("repeat", || desk.web.asked() > before);
+    desk.read();
+    desk.ui.invoke_command(Command::DeletePage);
+    assert_eq!(desk.ui.get_pages().row_count(), 1);
+    assert_eq!(desk.links().get_address(), "");
+    assert_eq!(desk.links().get_sign_in(), "");
+    let before = desk.web.asked();
+    minutes(3);
+    assert_eq!(desk.web.asked(), before);
 }
 
 fn pack(file: &str, version: &str, masters: usize, bytes: &[u8]) -> Vec<u8> {
@@ -478,6 +637,57 @@ fn packs_are_updated_and_damaged_ones_refused_in_arabic() {
     assert!(desk.has("إزالة: الخزائن"));
 }
 
+/// Put packs with two shapes each in the store of the window. Their manifests
+/// say that there are `masters`.
+fn stock(desk: &Desk, count: usize, masters: usize) {
+    let store = rosoom_sets::packs::Store::new(desk.folder.path().join("packs"));
+    let folder = desk.folder.path().join("from");
+    fs::create_dir(&folder).unwrap();
+    let racks = many(2, false);
+    fs::write(folder.join("racks.vssx"), &racks).unwrap();
+    let manifest = String::from_utf8(pack("racks.vssx", "1.0", masters, &racks)).unwrap();
+    for at in 0..count {
+        let id = format!("example.racks-{at:02}");
+        let file = folder.join("pack.json");
+        fs::write(&file, manifest.replace("example.racks", &id)).unwrap();
+        let package = rosoom_sets::packs::Package::from_files(&[file], &Pages::default());
+        store.install(package.unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn many_packs_are_all_read_a_few_at_a_time() {
+    let desk = Desk::new(false);
+    stock(&desk, 11, 2);
+    desk.ui.invoke_open_links(1);
+    assert_eq!(desk.packs().get_packs().row_count(), 11);
+    desk.until("load", || desk.packs().get_all() == 22);
+    assert!(
+        desk.packs()
+            .get_packs()
+            .iter()
+            .all(|p| p.problem.is_empty())
+    );
+}
+
+#[test]
+fn a_pack_that_cannot_fit_waits_until_there_is_room() {
+    let desk = Desk::new(false);
+    // Four of these are all that may be in memory.
+    stock(&desk, 5, 4096);
+    desk.ui.invoke_open_links(1);
+    let refused = || -> Vec<bool> {
+        let packs = desk.packs().get_packs();
+        packs.iter().map(|pack| !pack.problem.is_empty()).collect()
+    };
+    assert_eq!(refused(), [false, false, false, false, true]);
+    desk.until("load", || desk.packs().get_all() == 8);
+    assert_eq!(refused(), [false, false, false, false, true]);
+    desk.packs().invoke_remove("example.racks-01".into());
+    desk.until("load the last", || desk.packs().get_all() == 8);
+    assert_eq!(refused(), [false; 4]);
+}
+
 fn everything_in(folder: &Path) -> String {
     let mut text = String::new();
     for item in fs::read_dir(folder).unwrap() {
@@ -492,6 +702,9 @@ fn the_log_tells_what_happened_without_names_or_content() {
     let log = FileLog::new(logs.path(), 1 << 20).unwrap();
     tracing::subscriber::with_default(log, || {
         let desk = Desk::new(false);
+        // Until now other tests may have had their windows, without a log. What
+        // they reached first is off for this thread too, until it is asked again.
+        tracing::callsite::rebuild_interest_cache();
         desk.link("Add to canvas");
         desk.web.put(TABLE, 503, "");
         desk.press("Refresh now");

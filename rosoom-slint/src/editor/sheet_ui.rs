@@ -680,3 +680,19 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_in_the_place_of_a_link_can_have_each_text_format() {
+        for ar in [false, true] {
+            let (name, endings) = sheet_filter(ar, true);
+            assert_eq!(endings, ["xlsx", "csv", "tsv", "json"]);
+            assert!(endings.iter().all(|e| name.contains(&format!(".{e}"))));
+            assert_eq!(sheet_filter(ar, false).1, ["xlsx", "csv"]);
+        }
+        assert_ne!(sheet_filter(false, true).0, sheet_filter(true, true).0);
+    }
+}
