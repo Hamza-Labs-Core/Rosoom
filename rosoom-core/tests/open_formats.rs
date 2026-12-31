@@ -752,12 +752,9 @@ fn a_shape_without_a_path_is_what_its_name_says() {
         ),
         // With the usual values nothing is lost, and nothing is said.
         (
-            r#"<draw:enhanced-geometry draw:type="right-arrow" draw:modifiers="16200 5400" draw:enhanced-path="M 0 $1 L $0 $1 $0 0 21600 10800 Z N"/>"#.into(),
+            r#"<draw:enhanced-geometry draw:type="right-arrow" draw:modifiers="16200 5400"/>"#
+                .into(),
             "shape=singleArrow;",
-        ),
-        (
-            r#"<draw:enhanced-geometry draw:type="round-rectangle" draw:modifiers="3600" draw:enhanced-path="M ?f7 0 X 0 ?f8 Z N"/>"#.into(),
-            "rounded=1;",
         ),
     ] {
         let (session, unshown) = custom(&geometry);
@@ -851,6 +848,60 @@ fn a_usual_path_keeps_the_known_shape() {
     }
 }
 
+/// How an outline is painted is a part of it.
+#[test]
+fn a_usual_path_with_other_paint_is_kept() {
+    let geometry = |paint: &str| {
+        format!(
+            r#"<draw:enhanced-geometry draw:type="diamond" draw:enhanced-path="M 10800 0 L 21600 10800 10800 21600 0 10800 Z {paint} N"/>"#
+        )
+    };
+    for (paint, filled, lined) in [("F", false, true), ("S", true, false)] {
+        let (session, unshown) = custom(&geometry(paint));
+        assert_eq!(unshown, [], "{paint}");
+        let go = node(&session.pages()[0], "Go");
+        let raw = &go.source_style;
+        assert!(raw.contains("shape=stencil("), "{paint}: {}", &**raw);
+        let drawn = rosoom_core::shapes::geometry(raw, go.bounds).unwrap();
+        let layer = &drawn.layers[0];
+        assert_eq!(
+            (layer.fill.is_some(), layer.stroke.is_some()),
+            (filled, lined),
+            "{paint}"
+        );
+    }
+}
+
+/// A shape without a fill or a line is still the shape that it was, although
+/// its path says so as well.
+#[test]
+fn a_shape_without_paint_keeps_its_name() {
+    let look = |id: &str, shape: &str, paint: &str, y: u32| {
+        format!(
+            r#"<mxCell id="{id}" value="{id}" style="{shape}{paint}" vertex="1" parent="1"><mxGeometry x="40" y="{y}" width="160" height="80" as="geometry"/></mxCell>"#
+        )
+    };
+    let hexagon = "shape=hexagon;perimeter=hexagonPerimeter2;";
+    let cells = [
+        look("Lines", hexagon, "fillColor=none;strokeColor=#0369A1;", 40),
+        look("Color", hexagon, "fillColor=#BAE6FD;strokeColor=none;", 140),
+        look("Disk", "shape=cylinder3;size=15;", "fillColor=none;", 240),
+    ]
+    .concat();
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"#
+    );
+    let again = as_others(&DiagramSession::from_drawio(xml.as_bytes()).unwrap());
+    for (label, style) in [
+        ("Lines", "shape=hexagon;"),
+        ("Color", "shape=hexagon;"),
+        ("Disk", "shape=cylinder3;"),
+    ] {
+        let raw = &node(&again.pages()[0], label).source_style;
+        assert!(raw.contains(style), "{label}: {}", &**raw);
+    }
+}
+
 /// `count` equations of a custom shape.
 fn equations(count: usize) -> String {
     (0..count)
@@ -858,16 +909,23 @@ fn equations(count: usize) -> String {
         .collect()
 }
 
+/// Rosoom calculates nothing, so it does not say that nothing is lost.
 #[test]
-fn equations_of_somebody_are_told_for_a_known_name() {
+fn what_is_calculated_is_told_for_a_known_name() {
     for (name, modifiers, path, count) in [
-        // These have no equations of their own.
+        // LibreOffice has no equations for these.
         ("pentagon", "", "M ?f0 0 L 21600 8260 0 8260 Z N", 1),
         ("flowchart-decision", "", "M ?f0 0 L 21600 10800 Z N", 1),
         ("rectangle", "", "M ?f0 0 L 21600 10800 Z N", 1),
         ("star5", "", "M ?f0 0 L 21600 10800 Z N", 0),
-        // These have others, or other values.
-        ("hexagon", "5400", "M ?f0 0 L ?f1 0 Z N", 2),
+        // It has some for these, but they can be others.
+        ("hexagon", "5400", "M ?f0 0 L ?f1 0 Z N", 5),
+        ("flowchart-alternate-process", "", "M ?f0 0 L ?f1 0 Z N", 8),
+        ("right-arrow", "16200 5400", "M ?f0 0 L ?f1 0 Z N", 8),
+        ("right-arrow", "16200 5400", "M 0 $1 L $0 $1 Z N", 0),
+        ("ooxml-hexagon", "25000 115470", "M ?f0 0 L ?f1 0 Z N", 24),
+        ("round-rectangle", "3600", "M ?f7 0 X 0 ?f8 Z N", 0),
+        // These have other values.
         ("hexagon", "5400 7", "M ?f0 0 L ?f1 0 Z N", 5),
         ("flowchart-document", "5400", "M ?f0 0 L ?f1 0 Z N", 0),
         // This path has a step that is not known here.
@@ -877,21 +935,20 @@ fn equations_of_somebody_are_told_for_a_known_name() {
             r#"<draw:enhanced-geometry draw:type="{name}" draw:modifiers="{modifiers}" draw:enhanced-path="{path}">{}</draw:enhanced-geometry>"#,
             equations(count)
         );
-        assert_eq!(custom(&geometry).1, [Part::CustomGeometry], "{geometry}");
+        let (session, unshown) = custom(&geometry);
+        assert_eq!(unshown, [Part::CustomGeometry], "{geometry}");
+        // It is shown as the shape that the name means.
+        let raw = &node(&session.pages()[0], "Go").source_style;
+        assert!(!raw.contains("stencil("), "{geometry}");
     }
-    // LibreOffice writes the usual equations as well.
-    for (name, modifiers, count) in [
-        ("hexagon", "5400", 5),
-        ("flowchart-alternate-process", "", 8),
-        ("right-arrow", "16200 5400", 8),
-        ("ooxml-hexagon", "25000 115470", 24),
-    ] {
-        let geometry = format!(
-            r#"<draw:enhanced-geometry draw:type="{name}" draw:modifiers="{modifiers}" draw:enhanced-path="M ?f0 0 L ?f1 0 Z N">{}</draw:enhanced-geometry>"#,
-            equations(count)
-        );
-        assert_eq!(custom(&geometry).1, [], "{name}");
-    }
+    let geometry = format!(
+        r#"<draw:enhanced-geometry draw:type="hexagon">{}</draw:enhanced-geometry>"#,
+        equations(1)
+    );
+    let (session, unshown) = custom(&geometry);
+    assert_eq!(unshown, [Part::CustomGeometry]);
+    let raw = &node(&session.pages()[0], "Go").source_style;
+    assert!(raw.contains("shape=hexagon;"), "{}", &**raw);
 }
 
 #[test]

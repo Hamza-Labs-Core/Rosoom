@@ -170,9 +170,12 @@ fn a_layer_can_have_any_name() {
 /// The picture of the first page in a page for a browser. It is in the JSON of
 /// an attribute.
 fn web_picture(html: &str) -> String {
-    let start = html.find("<div hidden data-page=").unwrap();
+    // HTML can say "hidden" without a value, and XML cannot.
+    let start = html.find("<div hidden data-page=").unwrap() + "<div hidden ".len();
     let end = start + html[start..].find("</div>").unwrap() + "</div>".len();
-    let page = Document::parse(&html[start..end]).unwrap();
+    let page = &html[start..end];
+    let page = format!("<div {page}");
+    let page = Document::parse(&page).unwrap();
     let json = page.root_element().attribute("data-page").unwrap();
     // Quotes in a string are escaped, so this is no part of one.
     let key = r#""svg":""#;
