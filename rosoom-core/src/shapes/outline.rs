@@ -312,8 +312,8 @@ pub(crate) fn of_style(raw: &str, (w, h): Point, turn: f32) -> Option<Vec<Part>>
     }))
 }
 
-/// Do people see the same lines? Where they start, which way they go and how
-/// they are painted makes no difference.
+/// Do people see the same lines with the same paint? Where they start and which
+/// way they go makes no difference.
 pub(crate) fn same(a: &[Part], b: &[Part]) -> bool {
     // As a part of the size of the shape.
     const NEAR: f32 = 0.01;
@@ -322,7 +322,6 @@ pub(crate) fn same(a: &[Part], b: &[Part]) -> bool {
     if many > 4 * few + 32 {
         return false;
     }
-    let (a, b) = (lines(a), lines(b));
     let on = |p: Point, lines: &[(Point, Point, usize)]| {
         lines.iter().any(|&(from, to, _)| {
             let (u, v) = (to.0 - from.0, to.1 - from.1);
@@ -340,14 +339,21 @@ pub(crate) fn same(a: &[Part], b: &[Part]) -> bool {
             })
         })
     };
-    all_on(&a, &b) && all_on(&b, &a)
+    // A part without a fill and without a line is not seen.
+    [(false, false), (true, false), (false, true)]
+        .into_iter()
+        .all(|paint| {
+            let (a, b) = (lines(a, paint), lines(b, paint));
+            a.is_empty() == b.is_empty() && all_on(&a, &b) && all_on(&b, &a)
+        })
 }
 
-/// The straight lines of an outline, and in how many pieces to look at each.
-fn lines(parts: &[Part]) -> Vec<(Point, Point, usize)> {
+/// The straight lines of the parts without a fill or a line, as `paint` says,
+/// and in how many pieces to look at each.
+fn lines(parts: &[Part], paint: (bool, bool)) -> Vec<(Point, Point, usize)> {
     const CHORDS: usize = 8;
     let mut out = Vec::new();
-    for part in parts {
+    for part in parts.iter().filter(|p| (p.no_fill, p.no_stroke) == paint) {
         let (mut start, mut now) = ((0., 0.), (0., 0.));
         for step in &part.steps {
             match *step {

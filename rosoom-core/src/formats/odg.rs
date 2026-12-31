@@ -1316,10 +1316,8 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                     None if path.is_some() => "non-primitive",
                     None => "rectangle",
                 };
-                let equations = geom.map_or(0, |g| {
-                    let all = g.children().filter(|c| tag(*c) == "equation");
-                    all.count()
-                });
+                let has_equations =
+                    geom.is_some_and(|g| g.children().any(|c| tag(c) == "equation"));
                 let own = own_shape_style(kind);
                 let known = map_custom_shape_type(kind);
                 let parts = path
@@ -1329,11 +1327,25 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                 // the name means.
                 let usual = parts.as_ref().zip(known).is_some_and(|(parts, known)| {
                     let size = leans.map_or((page_box.w, page_box.h), |l| l.lean.size);
-                    let here = outline::of_style(known.0, size, known.1);
-                    let there = usual_path(kind).and_then(|path| outline::enhanced(path, None));
-                    let same =
-                        |other: Option<Vec<_>>| other.is_some_and(|o| outline::same(parts, &o));
-                    same(here) || same(there)
+                    // Where the whole shape has no fill or no line, it makes no
+                    // difference what its path says about that.
+                    let has = |mode: &Option<String>| mode.as_deref() != Some("none");
+                    let paint = [has(&resolved.fill_mode), has(&resolved.stroke_mode)];
+                    let painted = |mut parts: Vec<outline::Part>| {
+                        for part in &mut parts {
+                            part.no_fill &= paint[0];
+                            part.no_stroke &= paint[1];
+                        }
+                        parts
+                    };
+                    let parts = painted(parts.clone());
+                    let same = |other| outline::same(&parts, &painted(other));
+                    outline::of_style(known.0, size, known.1).is_some_and(same)
+                        || [usual_path(kind), older_path(kind)]
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|path| outline::enhanced(path, None))
+                            .any(same)
                 });
                 let outline = parts
                     .filter(|_| !usual)
@@ -1347,12 +1359,10 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                 } else if let Some(outline) = outline {
                     style.push_str(&outline);
                 } else if let Some((mapped_style, extra_rot)) = known {
+                    // Nothing is calculated here, so nobody knows whether this
+                    // is all that the file says.
                     let modifiers = geom.and_then(|g| field(g, "modifiers"));
-                    let calculated = path.is_none_or(|path| path.contains(['?', '$']));
-                    let lost = is_adjusted(kind, modifiers)
-                        || !calculated
-                        || (path.is_some() || equations > 0) && !is_usual_formula(kind, equations);
-                    if lost && !usual {
+                    if !usual && (has_equations || path.is_some() || is_adjusted(kind, modifiers)) {
                         self.note_unshown(Part::CustomGeometry, name);
                     }
                     style.push_str(mapped_style);
@@ -1360,7 +1370,7 @@ impl<'a, 'p> PageBuilder<'a, 'p> {
                     rot_deg = (rot_deg + extra_turn).rem_euclid(360.);
                     upright |= leans.is_some() && extra_turn != 0.;
                 } else {
-                    if equations > 0 || path.is_some() {
+                    if has_equations || path.is_some() {
                         self.note_unshown(Part::CustomGeometry, name);
                     }
                     style.push_str("rounded=0;");
@@ -2194,40 +2204,12 @@ fn usual_path(kind: &str) -> Option<&'static str> {
     })
 }
 
-/// Can this be the usual path of a shape with a name, when it is calculated with
-/// so many equations? LibreOffice always writes the same number of them, and
-/// the shapes that are not here have none.
-fn is_usual_formula(kind: &str, equations: usize) -> bool {
-    let usual = match kind {
-        "ring" | "chevron" => 2,
-        "smiley" => 3,
-        "cross" => 4,
-        "hexagon" | "star4" => 5,
-        "trapezoid" => 7,
-        "flowchart-alternate-process"
-        | "isosceles-triangle"
-        | "can"
-        | "line-callout-1"
-        | "line-callout-2"
-        | "right-arrow"
-        | "left-arrow"
-        | "down-arrow"
-        | "up-arrow" => 8,
-        "octagon" => 9,
-        "left-right-arrow" | "up-down-arrow" => 10,
-        "round-rectangle" | "moon" => 11,
-        "paper" => 12,
-        "cube" => 13,
-        "parallelogram" => 14,
-        "forbidden" => 17,
-        "cloud-callout" => 21,
-        "rectangular-callout" | "round-rectangular-callout" => 42,
-        "sun" => 55,
-        "star8" | "star24" => 101,
-        // All of these are calculated. Only their values can be changed there.
-        _ => return kind.starts_with("ooxml-"),
-    };
-    equations == 0 || equations == usual
+/// The path of LibreOffice 24.2 and older, where that is another one. They
+/// also fill the lid.
+fn older_path(kind: &str) -> Option<&'static str> {
+    (kind == "flowchart-magnetic-disk").then_some(
+        "M 0 3400 Y 10800 0 21600 3400 L 21600 18200 Y 10800 21600 0 18200 Z N M 0 3400 Y 10800 6800 21600 3400 N",
+    )
 }
 
 /// Does somebody have adjusted a shape with a name? Programs write the usual
