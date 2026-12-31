@@ -1184,6 +1184,10 @@ impl DiagramSession {
     pub fn set_data_source(&mut self, page: usize, source: Option<&DataSource>) -> Result<bool> {
         ensure!(!self.locked(), "locked diagram");
         ensure!(page < self.pages.len(), "page");
+        ensure!(
+            source.is_none_or(|source| source.save(&[]).is_some()),
+            "link too long"
+        );
         let mut trial = self.without_history();
         store_source(&mut trial.pages[page], source, &[]);
         let same_link = trial.live_source_id(page) == self.live_source_id(page);
@@ -1210,6 +1214,10 @@ impl DiagramSession {
     ) -> Answer<LinkReport> {
         if self.locked() {
             return Err(LinkFault::Locked);
+        }
+        // Without this the page would lose the link that it has.
+        if source.save(&[]).is_none() {
+            return Err(LinkFault::TooLarge);
         }
         if key_column(table, config).is_none() {
             return Err(LinkFault::KeyColumn);

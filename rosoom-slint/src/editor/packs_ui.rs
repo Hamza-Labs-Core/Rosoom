@@ -5,7 +5,7 @@ use super::*;
 use rosoom_core::{MAX_STENCIL_MASTERS, VisioStencil, edit::LinkFault, packs::PackFault};
 use rosoom_sets::packs::{Installed, Package, Store, Update};
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     sync::mpsc::{Receiver, Sender, channel},
     time::{Duration, Instant},
 };
@@ -79,8 +79,9 @@ struct Packs {
     /// The shapes promised by the packs that wait or are being read.
     in_flight_masters: usize,
     problems: HashMap<String, PackFault>,
-    /// Those with a problem only because the others take all the room.
-    crowded: HashSet<String>,
+    /// Those with a problem only because the others take all the room, with the
+    /// room that each of them needs.
+    crowded: HashMap<String, usize>,
     newer: HashMap<String, String>,
     said: Said,
     page: usize,
@@ -151,7 +152,7 @@ impl Packs {
             loading: 0,
             in_flight_masters: 0,
             problems: HashMap::new(),
-            crowded: HashSet::new(),
+            crowded: HashMap::new(),
             newer: HashMap::new(),
             said: Said::Nothing,
             page: 0,
@@ -171,16 +172,18 @@ impl Packs {
         on_shelf += self.in_flight_masters;
         for pack in self.list.iter().filter(|pack| pack.enabled) {
             let id = &pack.manifest.id;
-            let failed = self.problems.contains_key(id) && !self.crowded.contains(id);
+            let failed = self.problems.contains_key(id) && !self.crowded.contains_key(id);
             if self.asked.contains_key(id) || failed {
                 continue;
             }
-            let masters = pack.manifest.masters();
+            let seen = self.crowded.get(id).copied().unwrap_or_default();
+            let masters = pack.manifest.masters().max(seen);
             if on_shelf + masters > MAX_LOADED {
                 let fault = PackFault::TooLarge;
                 self.problems.insert(id.clone(), fault);
                 // One that is too large by itself never fits.
-                let is_new = masters > MAX_LOADED || self.crowded.insert(id.clone());
+                let is_new =
+                    masters > MAX_LOADED || self.crowded.insert(id.clone(), masters).is_none();
                 if is_new {
                     tracing::warn!(
                         reason = fault.reason(),
@@ -191,7 +194,7 @@ impl Packs {
                 }
                 continue;
             }
-            if self.crowded.remove(id) {
+            if self.crowded.remove(id).is_some() {
                 self.problems.remove(id);
             }
             on_shelf += masters;
@@ -230,7 +233,8 @@ impl Packs {
         self.shelf.borrow_mut().drop_pack(id);
         self.problems
             .retain(|_, fault| *fault != PackFault::TooLarge);
-        self.crowded.clear();
+        // The others keep what is known about their size.
+        self.crowded.remove(id);
     }
 
     fn unqueue(&mut self, id: &str) {
@@ -323,6 +327,10 @@ impl Packs {
         shelf.drop_pack(id);
         let masters: usize = stencils.iter().map(|s| s.masters.len()).sum();
         if shelf.masters() + self.in_flight_masters + masters > MAX_LOADED {
+            // It may have more than its manifest says. Wait until that fits.
+            if masters <= MAX_LOADED {
+                self.crowded.insert(id.to_owned(), masters);
+            }
             return Err(PackFault::TooLarge);
         }
         shelf.load_pack(&pack.manifest, stencils);
@@ -398,7 +406,8 @@ impl Packs {
                             self.asked.insert(id.clone(), self.turns);
                             // Without room for it now, it waits for its turn like
                             // the others.
-                            if self.put_on_shelf(&id, stencils).is_err() {
+                            if let Err(fault) = self.put_on_shelf(&id, stencils) {
+                                failed("load", fault);
                                 self.asked.remove(&id);
                             }
                         }

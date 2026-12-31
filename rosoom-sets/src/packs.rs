@@ -72,6 +72,10 @@ fn stencils(manifest: &PackManifest, files: &[Vec<u8>]) -> Answer<Vec<VisioStenc
         if masters > MAX_STENCIL_MASTERS {
             return Err(PackFault::TooLarge);
         }
+        // The count in the manifest decides whether there is room for the pack.
+        if stencil.masters.len() > entry.masters {
+            return Err(PackFault::Manifest);
+        }
         out.push(stencil);
     }
     Ok(out)
