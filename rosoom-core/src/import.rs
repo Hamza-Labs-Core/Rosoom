@@ -1261,6 +1261,8 @@ pub(crate) fn build_session(mut builders: Vec<PageBuilder>) -> Result<DiagramSes
         }
 
         let mut page = DiagramPage {
+            id: crate::edit::PageId::fresh(),
+            live: Default::default(),
             hidden_tags: Default::default(),
             origin: Default::default(),
             visio_layers: Vec::new(),

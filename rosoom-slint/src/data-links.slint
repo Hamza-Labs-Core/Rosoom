@@ -1,0 +1,1020 @@
+// SPDX-License-Identifier: MPL-2.0
+// Live data links and stencil packs: one dialog with two tabs. The look is from
+// Juice. In a light window the same layout takes its colours from the tokens.
+import { Tokens, Icon, IconShape, Field as TextField, AppIcons, EditIcons, NavIcons, InsertIcons, StateIcons, Tooltip } from "@maktab-kit/kit.slint";
+import { DiagramIcons } from "icons.slint";
+
+/// One row of the preview. `matched`: a shape on the page has its key.
+export struct LinkRow { cells: [string], matched: bool }
+
+/// `state`: 0 not read yet, 1 being read, 2 read, 3 the last read failed.
+export global DataLinks {
+    in-out property <string> address;
+    /// Kept in memory only. It is never written to a file or to the log.
+    in-out property <string> sign-in;
+    in-out property <int> format;
+    in-out property <string> key-column;
+    in-out property <string> shape-key;
+    in-out property <string> records;
+    in-out property <string> columns;
+    /// Off, 1, 5, 15 and 60 minutes.
+    in-out property <int> every;
+    in property <int> state;
+    in property <bool> linked;
+    in property <string> status;
+    /// What went wrong, or what is worth knowing about this link.
+    in property <string> problem;
+    in property <string> note;
+    in property <int> added;
+    in property <int> updated;
+    in property <int> unmatched;
+    in property <[string]> titles;
+    in property <[LinkRow]> rows;
+    /// The page's link and settings, for a dialog that opens.
+    callback load();
+    callback refresh();
+    callback link();
+    callback unlink();
+    callback repeat(int);
+    /// Use a sheet file instead. An empty text asks for one.
+    callback replace(string) -> bool;
+}
+
+export struct PackRow {
+    id: string, title: string, publisher: string, version: string, masters: int,
+    enabled: bool, macros: bool, updates: bool,
+    /// The version that can be installed, once it was looked for.
+    newer: string,
+    /// Why its shapes cannot be used.
+    problem: string,
+}
+export struct MasterTile { key: string, name: string, pack: string, art: image }
+
+export global StencilPacks {
+    in property <[PackRow]> packs;
+    in property <int> all;
+    in property <int> found;
+    in property <[MasterTile]> tiles;
+    in-out property <string> query;
+    in property <int> page;
+    in property <int> pages;
+    in property <bool> busy;
+    in property <string> status;
+    in property <string> problem;
+    /// Read the packs that are on, unless that was done.
+    callback load();
+    callback show(string, int);
+    /// 0 from an address, 1 from files, 2 from a folder. An empty text asks for it.
+    callback install(int, string) -> bool;
+    callback enable(string, bool);
+    /// Look for a newer version, or install the one that was found.
+    callback update(string);
+    callback remove(string);
+    callback insert(string);
+}
+
+// Juice's colours, and their counterparts in a light window.
+global Paint {
+    out property <bool> dark: Tokens.dark;
+    out property <color> top: dark ? #121319 : Tokens.base;
+    out property <color> tabs: dark ? #12121a : Tokens.base;
+    out property <color> panel: dark ? #17181e : Tokens.panel;
+    out property <color> card: dark ? #1b1c24 : Tokens.base;
+    out property <color> well: dark ? #12131a : Tokens.surface;
+    out property <color> preview: dark ? #101118 : Tokens.surface;
+    out property <color> footer: dark ? #0f1014 : Tokens.surface;
+    out property <color> ink: dark ? #e9eaec : Tokens.ink;
+    out property <color> ink-second: dark ? #d6d7db : Tokens.ink-secondary;
+    out property <color> muted: dark ? #8e9199 : Tokens.ink-body;
+    out property <color> on-fill: #0f1015;
+    out property <color> grey: dark ? #292b32 : Tokens.control;
+    out property <color> grey-hover: dark ? #32353e : Tokens.toolbar-hover;
+    out property <color> field: dark ? #2b2e35 : #ffffff;
+    out property <color> field-focus: dark ? #353942 : #ffffff;
+    out property <color> pill: dark ? #262c36 : Tokens.control;
+    out property <color> pill-ink: dark ? #c6cad0 : Tokens.ink-secondary;
+    out property <color> frame: dark ? #25262d : Tokens.border-card;
+    out property <color> line: dark ? #282931 : Tokens.border-control;
+    out property <color> line-hover: dark ? #343742 : Tokens.border-strong;
+    out property <color> green: #00d953;
+    out property <color> green-hover: #1ae666;
+    out property <color> green-ink: dark ? #00dc52 : Tokens.valid-ink;
+    out property <color> green-ground: dark ? #15251d : Tokens.valid-bg;
+    out property <color> cyan: dark ? #00b6d5 : #0e7490;
+    out property <color> blue: dark ? #008dcc : #0369a1;
+    out property <color> orange: #ff732a;
+    out property <color> orange-hover: #ff8547;
+    out property <color> orange-ink: dark ? #ff702b : #c2410c;
+    out property <color> red: #ff4435;
+    out property <color> red-hover: #ff5b4d;
+    out property <color> red-ink: dark ? #ff7a6e : Tokens.err-ink;
+    out property <color> amber: dark ? #ffb000 : Tokens.warn-ink;
+}
+
+enum Fill { grey, green, orange, red, ghost }
+
+component Press inherits Rectangle {
+    in property <string> text;
+    /// The whole name when the text alone does not say enough.
+    in property <string> name: text;
+    in property <Fill> fill;
+    in property <bool> enabled: true;
+    in property <IconShape> icon;
+    in property <length> pad: root.fill == Fill.ghost ? 8px : 11px;
+    callback clicked();
+    property <color> ink: root.fill == Fill.grey ? Paint.ink
+        : root.fill == Fill.ghost ? (hit.has-hover && root.enabled ? Paint.ink : Paint.muted) : Paint.on-fill;
+    height: root.fill == Fill.ghost ? 28px : 32px;
+    width: words.preferred-width + 2 * root.pad + (root.icon.path != "" ? 22px : 0px);
+    opacity: root.enabled ? 1 : 0.45;
+    background: root.fill == Fill.grey ? (hit.has-hover && root.enabled ? Paint.grey-hover : Paint.grey)
+        : root.fill == Fill.green ? (hit.has-hover && root.enabled ? Paint.green-hover : Paint.green)
+        : root.fill == Fill.orange ? (hit.has-hover && root.enabled ? Paint.orange-hover : Paint.orange)
+        : root.fill == Fill.red ? (hit.has-hover && root.enabled ? Paint.red-hover : Paint.red)
+        : hit.has-hover && root.enabled ? Paint.muted.with-alpha(0.08) : transparent;
+    border-width: key.has-focus ? 2px : root.fill == Fill.grey ? 1px : 0px;
+    border-color: key.has-focus ? Tokens.focus : Paint.line;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    if root.icon.path != "": Icon {
+        x: Tokens.rtl ? parent.width - root.pad - 14px : root.pad;
+        y: (parent.height - 14px) / 2; width: 14px; height: 14px;
+        icon: root.icon; color: root.ink;
+    }
+    words := Text {
+        x: !Tokens.rtl && root.icon.path != "" ? root.pad + 22px : root.pad;
+        y: 0px; height: parent.height;
+        text: root.text; color: root.ink; font-size: 11.5px;
+        font-weight: root.fill == Fill.grey || root.fill == Fill.ghost ? 500 : 600;
+        vertical-alignment: center; accessible-role: none;
+    }
+    key := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Named inherits Text {
+    in property <string> hint;
+    height: 14px;
+    font-size: 11.5px; color: Paint.muted; accessible-role: none;
+    horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center;
+    if root.hint != "": Text {
+        x: 0px; width: parent.width; height: parent.height;
+        text: root.hint; font-size: 10px; color: Paint.muted; accessible-role: none;
+        horizontal-alignment: Tokens.rtl ? left : right; vertical-alignment: center;
+    }
+}
+
+/// A line to type in, with its name above it.
+component Line inherits Rectangle {
+    in property <string> name;
+    in property <string> hint;
+    in property <string> example;
+    in property <IconShape> icon;
+    in property <bool> secret;
+    in property <bool> enabled: true;
+    /// An address or a header reads from left to right in every language.
+    in property <bool> code;
+    in-out property <string> value;
+    callback accepted();
+    callback edited();
+    public function take-focus() { input.focus(); }
+    property <length> icon-room: root.icon.path != "" ? 34px : 12px;
+    height: 60px;
+    Named { x: 0px; y: 0px; width: parent.width; text: root.name; hint: root.hint; }
+    box := Rectangle {
+        x: 0px; y: 20px; width: parent.width; height: 40px;
+        background: input.has-focus ? Paint.field-focus : Paint.field;
+        border-width: 1px;
+        border-color: input.has-focus ? Paint.cyan : hover.has-hover ? Paint.line-hover : Paint.line;
+        clip: true;
+        hover := TouchArea { mouse-cursor: text; clicked => { input.focus(); } }
+        input := TextField {
+            x: Tokens.rtl ? root.icon-room : 12px;
+            width: parent.width - 12px - root.icon-room; height: 100%;
+            enabled: root.enabled;
+            text <=> root.value;
+            input-type: root.secret ? InputType.password : InputType.text;
+            color: Paint.ink; font-size: 12px;
+            horizontal-alignment: Tokens.rtl && !root.code ? right : left;
+            accessible-label: root.name;
+            accessible-description: root.hint;
+            accepted => { root.accepted(); }
+            edited => { root.edited(); }
+        }
+        if root.value == "" && root.example != "": Text {
+            x: input.x; width: input.width; height: 100%; accessible-role: none;
+            text: root.example; color: Paint.muted; font-size: 12px; overflow: elide;
+            horizontal-alignment: input.horizontal-alignment; vertical-alignment: center;
+        }
+        if root.icon.path != "": Icon {
+            x: Tokens.rtl ? 10px : parent.width - 24px; y: 13px; width: 14px; height: 14px;
+            icon: root.icon; color: Paint.muted;
+        }
+    }
+}
+
+component Choice inherits Rectangle {
+    in property <string> name;
+    in property <[string]> options;
+    in property <bool> enabled: true;
+    in-out property <int> current;
+    height: 60px;
+    function pick(i: int) { root.current = clamp(i, 0, root.options.length - 1); }
+    accessible-role: combobox;
+    accessible-label: root.name;
+    accessible-value: root.options[root.current];
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { list.show(); } }
+    accessible-action-increment => { if root.enabled { root.pick(root.current + 1); } }
+    accessible-action-decrement => { if root.enabled { root.pick(root.current - 1); } }
+    Named { x: 0px; y: 0px; width: parent.width; text: root.name; }
+    Rectangle {
+        x: 0px; y: 20px; width: parent.width; height: 40px;
+        background: key.has-focus ? Paint.field-focus : Paint.field;
+        border-width: 1px;
+        border-color: key.has-focus ? Paint.cyan : hit.has-hover ? Paint.line-hover : Paint.line;
+        Text {
+            x: Tokens.rtl ? 34px : 12px; width: parent.width - 46px; height: 100%;
+            text: root.options[root.current]; font-size: 12.5px; color: Paint.ink; overflow: elide;
+            horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center; accessible-role: none;
+        }
+        Icon {
+            x: Tokens.rtl ? 10px : parent.width - 24px; y: 13px; width: 14px; height: 14px;
+            icon: NavIcons.expand; color: Paint.muted;
+        }
+        key := FocusScope {
+            enabled: root.enabled;
+            key-pressed(e) => {
+                if e.text == Key.DownArrow { root.pick(root.current + 1); return accept; }
+                if e.text == Key.UpArrow { root.pick(root.current - 1); return accept; }
+                if e.text == Key.Return || e.text == " " { list.show(); return accept; }
+                return reject;
+            }
+        }
+        hit := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { key.focus(); list.show(); } }
+    }
+    list := PopupWindow {
+        x: 0px; y: 61px; width: root.width; height: root.options.length * 32px + 2px;
+        Rectangle {
+            background: Paint.card; border-width: 1px; border-color: Paint.line-hover;
+            for option[i] in root.options: Rectangle {
+                x: 1px; y: 1px + i * 32px; width: parent.width - 2px; height: 32px;
+                background: over.has-hover ? Paint.grey-hover : i == root.current ? Paint.pill : transparent;
+                accessible-role: list-item;
+                accessible-label: option;
+                accessible-action-default => { root.pick(i); }
+                Text {
+                    x: 11px; width: parent.width - 22px; height: 100%; text: option; font-size: 12.5px;
+                    color: i == root.current ? Paint.cyan : Paint.ink; accessible-role: none;
+                    horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center;
+                }
+                over := TouchArea { clicked => { root.pick(i); } }
+            }
+        }
+    }
+}
+
+/// A row of choices of which one holds, as in a set of radio buttons.
+component Steps inherits Rectangle {
+    in property <string> name;
+    in property <[string]> options;
+    in property <[string]> told;
+    in property <int> current;
+    in property <bool> enabled: true;
+    callback picked(int);
+    height: 56px;
+    Named { x: 0px; y: 0px; width: parent.width; text: root.name; }
+    Rectangle {
+        x: 0px; y: 20px; width: parent.width; height: 36px;
+        background: Paint.well; border-width: 1px; border-color: Paint.line;
+        for option[i] in root.options: Rectangle {
+            property <length> cell: (parent.width - 2px) / root.options.length;
+            x: 1px + (Tokens.rtl ? root.options.length - 1 - i : i) * self.cell; y: 1px;
+            width: self.cell; height: 34px;
+            background: i == root.current ? Paint.pill : over.has-hover ? Paint.muted.with-alpha(0.06) : transparent;
+            border-width: turn.has-focus ? 2px : 0px; border-color: Tokens.focus;
+            accessible-role: radio-button;
+            accessible-label: root.name + ": " + root.told[i];
+            accessible-checkable: true;
+            accessible-checked: i == root.current;
+            accessible-enabled: root.enabled;
+            accessible-action-default => { if root.enabled { root.picked(i); } }
+            Text {
+                width: 100%; height: 100%; text: option; font-size: 11.5px; accessible-role: none;
+                font-weight: i == root.current ? 600 : 400;
+                color: i == root.current ? Paint.cyan : over.has-hover ? Paint.ink : Paint.muted;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+            if i > 0: Rectangle { x: Tokens.rtl ? parent.width - 1px : 0px; width: 1px; height: 100%; background: Paint.line; }
+            turn := FocusScope {
+                enabled: root.enabled;
+                key-pressed(e) => {
+                    if e.text == Key.Return || e.text == " " { root.picked(i); return accept; }
+                    return reject;
+                }
+            }
+            over := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.picked(i); } }
+        }
+    }
+}
+
+component Metric inherits Rectangle {
+    in property <string> value;
+    in property <string> name;
+    in property <color> ink: Paint.ink;
+    in property <bool> first;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.name + ": " + root.value;
+    if !root.first: Rectangle { x: Tokens.rtl ? parent.width - 1px : 0px; width: 1px; height: 100%; background: Paint.line; }
+    Text {
+        x: 12px; y: 10px; width: parent.width - 24px; height: 19px; text: root.value; color: root.ink;
+        font-size: 15px; font-weight: 600; horizontal-alignment: Tokens.rtl ? right : left; accessible-role: none;
+    }
+    Text {
+        x: 12px; y: 31px; width: parent.width - 24px; height: 16px; text: root.name; color: Paint.muted; overflow: elide;
+        font-size: 11px; horizontal-alignment: Tokens.rtl ? right : left; accessible-role: none;
+    }
+}
+
+component Heading inherits Rectangle {
+    in property <string> above;
+    in property <string> text;
+    in property <color> ink;
+    height: 46px;
+    Text {
+        x: 0px; y: 0px; width: parent.width; height: 14px; text: root.above; color: root.ink; font-size: 10.5px;
+        letter-spacing: Tokens.rtl ? 0px : 0.84px; horizontal-alignment: Tokens.rtl ? right : left; accessible-role: none;
+    }
+    Text {
+        x: 0px; y: 20px; width: parent.width; height: 26px; text: root.text; color: Paint.ink; overflow: elide;
+        font-size: 20px; font-weight: 500; letter-spacing: Tokens.rtl ? 0px : -0.4px;
+        horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center;
+    }
+}
+
+component DataTab inherits Rectangle {
+    in property <bool> frozen;
+    in property <bool> narrow;
+    property <bool> ar: Tokens.rtl;
+    property <bool> busy: DataLinks.state == 1;
+    property <bool> ready: !root.frozen && !root.busy;
+    property <length> form-width: root.narrow ? root.width - 48px : 440px;
+    property <length> card-width: root.narrow ? root.width - 48px : root.width - 48px - 440px - 32px;
+    property <string> message: DataLinks.problem != "" ? DataLinks.problem
+        : DataLinks.note != "" ? DataLinks.note
+        : root.ar ? "عند فشل التحديث، يبقى آخر جدول سليم على المخطط."
+        : "If a refresh fails, the last good table stays on the diagram.";
+    height: root.narrow ? form.height + card.height + 68px : max(form.height, card.height) + 44px;
+    init => { address.take-focus(); }
+
+    form := Rectangle {
+        x: root.ar && !root.narrow ? parent.width - 24px - self.width : 24px; y: 24px;
+        width: root.form-width; height: 64px + 74px * 4 + 56px;
+        Heading {
+            x: 0px; y: 0px; width: parent.width; ink: Paint.blue;
+            above: root.ar ? "ربط البيانات المباشر" : "LIVE DATA LINK";
+            text: root.ar ? "ربط المخطط بجدول HTTPS بعيد" : "Connect diagram to remote table";
+        }
+        address := Line {
+            x: 0px; y: 64px; width: parent.width; code: true; enabled: root.ready;
+            name: root.ar ? "عنوان الجدول (HTTPS)" : "Table address (HTTPS)";
+            example: "https://"; icon: InsertIcons.link;
+            value <=> DataLinks.address;
+            accepted => { DataLinks.refresh(); }
+        }
+        Line {
+            x: 0px; y: 64px + 74px; width: parent.width; code: true; secret: true; enabled: root.ready;
+            name: root.ar ? "ترويسة تسجيل الدخول" : "Sign-in header";
+            hint: root.ar ? "لهذه الجلسة فقط" : "Session only";
+            icon: AppIcons.lock;
+            value <=> DataLinks.sign-in;
+            accepted => { DataLinks.refresh(); }
+        }
+        Choice {
+            property <length> third: (parent.width - 24px) / 3;
+            x: root.ar ? 2 * (self.third + 12px) : 0px; y: 64px + 74px * 2; width: self.third; enabled: root.ready;
+            name: root.ar ? "التنسيق" : "Format";
+            options: [root.ar ? "تلقائي" : "Automatic", "CSV", "TSV", "XLSX", "JSON", "OData", root.ar ? "قائمة SharePoint" : "SharePoint list"];
+            current <=> DataLinks.format;
+        }
+        Line {
+            property <length> third: (parent.width - 24px) / 3;
+            x: self.third + 12px; y: 64px + 74px * 2; width: self.third; enabled: root.ready;
+            name: root.ar ? "عمود المفتاح" : "Key column";
+            value <=> DataLinks.key-column;
+        }
+        Line {
+            property <length> third: (parent.width - 24px) / 3;
+            x: root.ar ? 0px : 2 * (self.third + 12px); y: 64px + 74px * 2; width: self.third; enabled: root.ready;
+            name: root.ar ? "خاصية الشكل" : "Shape property";
+            value <=> DataLinks.shape-key;
+        }
+        Line {
+            property <length> half: (parent.width - 12px) / 2;
+            x: root.ar ? self.half + 12px : 0px; y: 64px + 74px * 3; width: self.half; code: true; enabled: root.ready;
+            name: root.ar ? "مسار السجلات" : "Record path"; hint: "JSON / OData";
+            example: "value";
+            value <=> DataLinks.records;
+        }
+        Line {
+            property <length> half: (parent.width - 12px) / 2;
+            x: root.ar ? 0px : self.half + 12px; y: 64px + 74px * 3; width: self.half; enabled: root.ready;
+            name: root.ar ? "الأعمدة" : "Columns"; hint: root.ar ? "بينها فواصل" : "Between commas";
+            example: root.ar ? "كل الأعمدة" : "All columns";
+            value <=> DataLinks.columns;
+        }
+        Steps {
+            x: 0px; y: 64px + 74px * 4; width: parent.width; enabled: !root.frozen;
+            name: root.ar ? "تكرار التحديث" : "Repeat refresh";
+            options: root.ar ? ["إيقاف", "١ د", "٥ د", "١٥ د", "٦٠ د"] : ["Off", "1m", "5m", "15m", "60m"];
+            told: root.ar ? ["إيقاف", "كل دقيقة", "كل ٥ دقائق", "كل ١٥ دقيقة", "كل ساعة"]
+                : ["Off", "every minute", "every 5 minutes", "every 15 minutes", "every hour"];
+            current: DataLinks.every;
+            picked(i) => { DataLinks.every = i; DataLinks.repeat(i); }
+        }
+    }
+
+    card := Rectangle {
+        x: root.narrow ? 24px : root.ar ? 24px : 24px + 440px + 32px;
+        y: root.narrow ? 24px + form.height + 24px : 24px;
+        width: root.card-width; height: inside.preferred-height;
+        background: Paint.card; border-width: 1px; border-color: Paint.line;
+        inside := VerticalLayout {
+            padding-left: 20px; padding-right: 20px; padding-top: 18px; padding-bottom: 20px; spacing: 14px;
+            Rectangle {
+                height: 32px;
+                pill := Rectangle {
+                    x: root.ar ? parent.width - self.width : 0px; y: 3px; height: 26px;
+                    width: min(told.preferred-width + 31px, parent.width - now.width - 10px);
+                    background: Paint.pill; border-width: 1px; border-color: Paint.line;
+                    Rectangle {
+                        x: root.ar ? parent.width - 15px : 9px; y: 10px; width: 6px; height: 6px;
+                        background: DataLinks.state == 2 ? Paint.green : DataLinks.state == 3 ? Paint.red
+                            : DataLinks.state == 1 ? Paint.amber : Paint.muted;
+                    }
+                    told := Text {
+                        x: root.ar ? 9px : 22px; width: parent.width - 31px; height: 100%; overflow: elide;
+                        text: DataLinks.status; font-size: 11px; color: Paint.pill-ink; vertical-alignment: center;
+                        horizontal-alignment: root.ar ? right : left;
+                        accessible-role: AccessibleRole.text; accessible-label: self.text; accessible-live-region: AccessibleLiveness.polite;
+                    }
+                }
+                now := Press {
+                    x: root.ar ? 0px : parent.width - self.width; fill: Fill.green; icon: EditIcons.refresh;
+                    enabled: root.ready && DataLinks.address != "";
+                    text: root.ar ? "تحديث الآن" : "Refresh now";
+                    clicked => { DataLinks.refresh(); }
+                }
+            }
+            Rectangle {
+                height: 58px; background: Paint.well; border-width: 1px; border-color: Paint.line;
+                FlexboxLayout {
+                    flex-direction: root.ar ? row-reverse : row;
+                    Metric {
+                        first: true; width: parent.width / 3; height: 58px; ink: DataLinks.added > 0 ? Paint.green-ink : Paint.ink;
+                        value: DataLinks.added > 0 ? "+" + DataLinks.added : "0"; name: root.ar ? "صفوف مضافة" : "rows added";
+                    }
+                    Metric { width: parent.width / 3; height: 58px; value: DataLinks.updated; name: root.ar ? "محدّثة" : "updated"; }
+                    Metric {
+                        width: parent.width / 3; height: 58px; ink: DataLinks.unmatched > 0 ? Paint.amber : Paint.ink;
+                        value: DataLinks.unmatched; name: root.ar ? "غير متطابقة" : "unmatched";
+                    }
+                }
+            }
+            Rectangle {
+                height: max(38px, words.preferred-height + 20px);
+                background: Paint.panel; border-width: 1px;
+                border-color: DataLinks.problem != "" ? Paint.red-ink : Paint.line;
+                Icon {
+                    x: root.ar ? parent.width - 28px : 12px; y: 11px; width: 16px; height: 16px;
+                    icon: DataLinks.problem != "" ? AppIcons.warning : AppIcons.info;
+                    color: DataLinks.problem != "" ? Paint.red-ink : Paint.amber;
+                }
+                words := Text {
+                    x: root.ar ? 12px : 38px; y: 10px; width: parent.width - 50px; wrap: word-wrap;
+                    text: root.message; font-size: 12px; color: DataLinks.problem != "" ? Paint.ink : Paint.muted;
+                    horizontal-alignment: root.ar ? right : left;
+                    accessible-role: AccessibleRole.text; accessible-label: self.text; accessible-live-region: AccessibleLiveness.polite;
+                }
+            }
+            if DataLinks.titles.length > 0: Rectangle {
+                height: 34px + 2px + 35px + DataLinks.rows.length * 40px + 2px;
+                background: Paint.preview; border-width: 1px;
+                border-color: DataLinks.linked ? Paint.green-ink : Paint.line-hover;
+                Rectangle {
+                    x: 1px; y: 1px; width: parent.width - 2px; height: 34px; background: Paint.well;
+                    Text {
+                        x: root.ar ? 78px : 12px; width: parent.width - 90px; height: 100%; font-size: 12px; font-weight: 600; color: Paint.ink-second;
+                        horizontal-alignment: root.ar ? right : left; vertical-alignment: center;
+                        text: root.ar ? "معاينة" : "Preview";
+                    }
+                    if DataLinks.linked: Rectangle {
+                        x: root.ar ? 12px : parent.width - self.width - 12px; y: 8px; width: live.preferred-width + 14px; height: 18px;
+                        background: Paint.green;
+                        live := Text {
+                            width: 100%; height: 100%; text: root.ar ? "مباشر" : "LIVE"; color: Paint.on-fill; font-size: 10px; font-weight: 600;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                    }
+                }
+                Rectangle { x: 1px; y: 35px; width: parent.width - 2px; height: 2px; background: DataLinks.linked ? Paint.green : Paint.line-hover; }
+                for title[i] in DataLinks.titles: Text {
+                    property <length> cell: (parent.width - 2px) / DataLinks.titles.length;
+                    x: 1px + (root.ar ? DataLinks.titles.length - 1 - i : i) * self.cell + 12px; y: 37px;
+                    width: self.cell - 24px; height: 35px; text: title; font-size: 10.5px; color: Paint.muted; overflow: elide;
+                    horizontal-alignment: root.ar ? right : left; vertical-alignment: center;
+                }
+                for row[r] in DataLinks.rows: Rectangle {
+                    x: 1px; y: 72px + r * 40px; width: parent.width - 2px; height: 40px; background: Paint.panel;
+                    Rectangle { y: 0px; height: 1px; background: Paint.line; }
+                    Rectangle {
+                        x: root.ar ? parent.width - 18px : 12px; y: 17px; width: 6px; height: 6px;
+                        background: row.matched ? Paint.green : Paint.amber;
+                        accessible-role: AccessibleRole.text;
+                        accessible-label: row.matched ? (root.ar ? "يطابق شكلًا" : "Matches a shape") : (root.ar ? "لا يطابق أي شكل" : "Matches no shape");
+                    }
+                    for text[i] in row.cells: Text {
+                        property <length> cell: parent.width / DataLinks.titles.length;
+                        property <length> mark: i == 0 ? 15px : 0px;
+                        x: (root.ar ? DataLinks.titles.length - 1 - i : i) * self.cell + 12px + (root.ar ? 0px : self.mark);
+                        width: self.cell - 24px - self.mark; height: 100%; text: text; font-size: 12.5px; color: Paint.ink; overflow: elide;
+                        horizontal-alignment: root.ar ? right : left; vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Badge inherits Rectangle {
+    in property <string> text;
+    in property <bool> good;
+    in property <bool> bad;
+    in property <string> tip;
+    width: words.preferred-width + 14px; height: 20px;
+    background: root.good ? Paint.green-ground : Paint.well;
+    border-width: 1px;
+    border-color: root.good ? Paint.green-ink.with-alpha(0.35) : root.bad ? Paint.red-ink : Paint.line;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.tip != "" ? root.tip : root.text;
+    words := Text {
+        width: 100%; height: 100%; text: root.text; font-size: 10px; accessible-role: none;
+        color: root.good ? Paint.green-ink : root.bad ? Paint.red-ink : Paint.ink-second;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    over := TouchArea { }
+    if root.tip != "": Tooltip { width: 100%; height: 100%; text: root.tip; hovered: over.has-hover; }
+}
+
+component Switch inherits Rectangle {
+    in property <string> name;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    callback turned(bool);
+    width: 30px; height: 18px;
+    background: root.on ? Paint.green-ground : Paint.grey;
+    border-width: key.has-focus ? 2px : 1px;
+    border-color: key.has-focus ? Tokens.focus : root.on ? Paint.green-ink : Paint.line-hover;
+    accessible-role: switch;
+    accessible-label: root.name;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.turned(!root.on); } }
+    Rectangle {
+        x: root.on != Tokens.rtl ? 15px : 3px; y: 3px; width: 12px; height: 12px;
+        background: root.on ? Paint.green-ink : Paint.muted;
+        animate x { duration: Tokens.reduced-motion ? 0ms : 140ms; easing: ease; }
+    }
+    key := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " { root.turned(!root.on); return accept; }
+            return reject;
+        }
+    }
+    TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.turned(!root.on); } }
+}
+
+component PackLine inherits Rectangle {
+    in property <PackRow> pack;
+    in property <bool> enabled;
+    in property <bool> narrow;
+    property <bool> ar: Tokens.rtl;
+    property <bool> asking;
+    height: 52px;
+    background: Paint.card; border-width: 1px;
+    border-color: over.has-hover ? Paint.line-hover : Paint.line;
+    accessible-role: groupbox;
+    accessible-label: root.pack.title;
+    over := TouchArea { }
+    Rectangle {
+        x: root.ar ? parent.width - 20px : 14px; width: 6px; height: 6px;
+        background: root.pack.enabled ? Paint.orange : Paint.muted;
+    }
+    Text {
+        x: root.ar ? root.used : 30px; width: max(20px, parent.width - root.used - 30px); height: parent.height;
+        opacity: root.pack.enabled ? 1 : 0.7;
+        text: root.pack.title; font-size: 13px; font-weight: 500; color: Paint.ink; overflow: elide;
+        horizontal-alignment: root.ar ? right : left; vertical-alignment: center;
+    }
+    // From the end of the row towards its title. What is not shown has no width.
+    pure function place(from-end: length, width: length) -> length {
+        return root.ar ? from-end : root.width - from-end - width;
+    }
+    property <length> drop-at: 14px;
+    property <length> update-at: root.drop-at + drop.width + 12px;
+    property <length> switch-at: root.update-at + (renew.visible ? renew.width + 12px : 0px);
+    property <length> macro-at: root.switch-at + 42px;
+    property <length> digest-at: root.macro-at + (macro.visible ? macro.width + 12px : 0px);
+    property <length> count-at: root.digest-at + digest.width + 12px;
+    property <length> used: root.narrow ? root.count-at : root.count-at + 84px + 12px + 56px + 12px + 130px + 12px;
+    drop := Press {
+        x: root.place(root.drop-at, self.width); y: 12px; height: 28px; fill: Fill.ghost; enabled: root.enabled;
+        text: root.asking ? (root.ar ? "إبقاء" : "Keep") : (root.ar ? "إزالة" : "Remove");
+        name: self.text + ": " + root.pack.title;
+        clicked => { root.asking = !root.asking; }
+    }
+    renew := Press {
+        visible: root.asking || root.pack.updates;
+        x: root.place(root.update-at, self.width); y: 12px; height: 28px; enabled: root.enabled && self.visible;
+        fill: root.asking ? Fill.red : root.pack.newer != "" ? Fill.orange : Fill.ghost;
+        text: root.asking ? (root.ar ? "إزالة الحزمة" : "Remove pack")
+            : root.pack.newer != "" ? (root.ar ? "تحديث إلى " : "Update to ") + root.pack.newer
+            : (root.ar ? "فحص التحديث" : "Check update");
+        name: self.text + ": " + root.pack.title;
+        clicked => {
+            if root.asking { root.asking = false; StencilPacks.remove(root.pack.id); }
+            else { StencilPacks.update(root.pack.id); }
+        }
+    }
+    Switch {
+        x: root.place(root.switch-at, self.width); y: 17px;
+        enabled: root.enabled; on: root.pack.enabled;
+        name: (root.ar ? "استخدام " : "Use ") + root.pack.title;
+        turned(on) => { StencilPacks.enable(root.pack.id, on); }
+    }
+    macro := Badge {
+        visible: root.pack.macros; x: root.place(root.macro-at, self.width); y: 16px;
+        text: root.ar ? "بلا ماكرو" : "Macros removed";
+        tip: root.ar ? "في الملف وحدات ماكرو. لا تُشغّل ولا تُنسخ إلى المخطط." : "The file has macros. They are never run or copied to a diagram.";
+    }
+    digest := Badge {
+        x: root.place(root.digest-at, self.width); y: 16px;
+        good: root.pack.problem == ""; bad: !self.good;
+        text: self.good ? "SHA-256" : root.ar ? "لا يمكن استخدامها" : "Not usable";
+        tip: !self.good ? root.pack.problem : root.ar ? "SHA-256 موثّق" : "SHA-256 checked";
+    }
+    if !root.narrow: Text {
+        x: root.place(root.count-at, self.width); width: 84px; height: 100%; font-size: 11.5px; color: Paint.ink-second; overflow: elide;
+        text: root.ar ? root.pack.masters + " شكل" : root.pack.masters + " masters";
+        horizontal-alignment: root.ar ? right : left; vertical-alignment: center;
+    }
+    if !root.narrow: Text {
+        x: root.place(root.count-at + 96px, self.width); width: 56px; height: 100%; text: root.pack.version; font-size: 11.5px;
+        color: Paint.ink-second; overflow: elide; horizontal-alignment: root.ar ? right : left; vertical-alignment: center;
+        accessible-label: (root.ar ? "الإصدار " : "Version ") + root.pack.version;
+    }
+    if !root.narrow: Text {
+        x: root.place(root.count-at + 164px, self.width); width: 130px; height: 100%; text: root.pack.publisher; font-size: 12px;
+        color: Paint.muted; overflow: elide; horizontal-alignment: root.ar ? right : left; vertical-alignment: center;
+    }
+}
+
+component MasterButton inherits Rectangle {
+    in property <MasterTile> tile;
+    in property <bool> enabled;
+    callback clicked();
+    height: 124px;
+    background: Paint.card; border-width: key.has-focus ? 2px : 1px;
+    border-color: key.has-focus ? Tokens.focus : hit.has-hover ? Paint.orange-ink : Paint.line;
+    accessible-role: button;
+    accessible-label: root.tile.name;
+    accessible-description: root.tile.pack;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    Rectangle {
+        x: Tokens.rtl ? parent.width - 14px - self.width : 14px; y: 14px; width: 60px; height: 44px;
+        background: hit.has-hover ? Paint.panel : Paint.well; border-width: 1px; border-color: Paint.line;
+        Image { x: 3px; y: 2px; width: 54px; height: 40px; source: root.tile.art; image-fit: contain; }
+    }
+    Text {
+        x: 14px; y: 68px; width: parent.width - 28px; height: 18px; text: root.tile.name; font-size: 12.5px; font-weight: 500;
+        color: Paint.ink; overflow: elide; horizontal-alignment: Tokens.rtl ? right : left; accessible-role: none;
+    }
+    Text {
+        x: 14px; y: 90px; width: parent.width - 28px; height: 16px; text: root.tile.pack; font-size: 11px;
+        color: Paint.muted; overflow: elide; horizontal-alignment: Tokens.rtl ? right : left; accessible-role: none;
+    }
+    key := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    hit := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    Tooltip { width: 100%; height: 100%; text: root.tile.name; hovered: hit.has-hover; }
+}
+
+component PageButton inherits Rectangle {
+    in property <string> text;
+    in property <string> name;
+    in property <IconShape> icon;
+    in property <bool> current;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: max(30px, words.preferred-width + 16px); height: 30px; opacity: root.enabled ? 1 : 0.4;
+    background: root.current ? Paint.grey : transparent;
+    border-width: key.has-focus ? 2px : root.current || (hit.has-hover && root.enabled) ? 1px : 0px;
+    border-color: key.has-focus ? Tokens.focus : root.current ? Paint.line-hover : Paint.line;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    words := Text {
+        width: 100%; height: 100%; text: root.text; font-size: 12px; font-weight: root.current ? 600 : 400; accessible-role: none;
+        color: root.current || hit.has-hover ? Paint.ink : Paint.muted; horizontal-alignment: center; vertical-alignment: center;
+    }
+    if root.icon.path != "": Icon { width: 14px; height: 14px; icon: root.icon; directional: true; color: Paint.muted; }
+    key := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    hit := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component StencilTab inherits Rectangle {
+    in property <bool> frozen;
+    in property <bool> narrow;
+    callback inserted();
+    property <bool> ar: Tokens.rtl;
+    property <bool> adding;
+    property <string> pack-address;
+    property <bool> ready: !root.frozen && !StencilPacks.busy;
+    property <int> across: root.narrow ? 2 : 4;
+    property <int> first-page: max(0, min(StencilPacks.page - 2, StencilPacks.pages - 5));
+    height: inside.preferred-height;
+    init => { find.focus(); }
+    inside := VerticalLayout {
+        padding-left: 24px; padding-right: 24px; padding-top: 22px; padding-bottom: 24px; spacing: 18px;
+        Rectangle {
+            height: 40px;
+            Rectangle {
+                x: root.ar ? add.width + 12px : 0px; width: parent.width - add.width - 12px; height: 40px;
+                background: find.has-focus ? Paint.field-focus : Paint.field; border-width: 1px;
+                border-color: find.has-focus ? Paint.cyan : Paint.line;
+                Icon {
+                    x: root.ar ? parent.width - 26px : 11px; y: 12px; width: 15px; height: 15px;
+                    icon: DiagramIcons.find; color: Paint.muted;
+                }
+                find := TextField {
+                    x: root.ar ? 12px : 36px; width: parent.width - 48px; height: 100%; font-size: 13px; color: Paint.ink;
+                    text <=> StencilPacks.query;
+                    accessible-label: root.ar ? "البحث في كل الحزم" : "Search all packs";
+                    edited => { StencilPacks.show(self.text, 0); }
+                }
+                if find.text == "": Text {
+                    x: find.x; width: find.width; height: 100%; text: find.accessible-label; font-size: 13px; color: Paint.muted;
+                    horizontal-alignment: root.ar ? right : left; vertical-alignment: center; accessible-role: none;
+                }
+            }
+            add := Press {
+                x: root.ar ? 0px : parent.width - self.width; height: 40px; pad: 14px; fill: Fill.orange; icon: EditIcons.new;
+                enabled: root.ready; text: root.ar ? "تثبيت حزمة" : "Install pack";
+                clicked => { root.adding = !root.adding; }
+            }
+        }
+        if root.adding: Rectangle {
+            height: 122px; background: Paint.card; border-width: 1px; border-color: Paint.line-hover;
+            from := Line {
+                x: root.ar ? parent.width - self.width - 14px : 14px; y: 12px; width: parent.width - 28px - take.width - 10px;
+                code: true; enabled: root.ready; example: "https://"; icon: InsertIcons.link;
+                name: root.ar ? "عنوان ملف الحزمة (HTTPS)" : "Pack manifest address (HTTPS)";
+                value <=> root.pack-address;
+                accepted => { if StencilPacks.install(0, root.pack-address) { root.adding = false; } }
+                init => { self.take-focus(); }
+            }
+            take := Press {
+                x: root.ar ? 14px : parent.width - self.width - 14px; y: 32px; height: 40px; fill: Fill.grey;
+                enabled: root.ready && root.pack-address != ""; text: root.ar ? "تنزيل" : "Download";
+                clicked => { if StencilPacks.install(0, root.pack-address) { root.adding = false; } }
+            }
+            FlexboxLayout {
+                x: 14px; y: 82px; width: parent.width - 28px; height: 28px; spacing: 8px; flex-direction: root.ar ? row-reverse : row;
+                Press {
+                    fill: Fill.ghost; icon: AppIcons.file; enabled: root.ready; text: root.ar ? "ملفات من هذا الحاسوب…" : "Files on this computer…";
+                    clicked => { if StencilPacks.install(1, "") { root.adding = false; } }
+                }
+                Press {
+                    fill: Fill.ghost; icon: AppIcons.open; enabled: root.ready; text: root.ar ? "مجلد على هذا الحاسوب…" : "Folder on this computer…";
+                    clicked => { if StencilPacks.install(2, "") { root.adding = false; } }
+                }
+            }
+        }
+        if StencilPacks.problem != "" || StencilPacks.status != "" || StencilPacks.busy: Text {
+            text: StencilPacks.busy ? (root.ar ? "جارٍ العمل…" : "Working…") : StencilPacks.problem != "" ? StencilPacks.problem : StencilPacks.status;
+            color: !StencilPacks.busy && StencilPacks.problem != "" ? Paint.red-ink : Paint.ink-second;
+            font-size: 12px; wrap: word-wrap; horizontal-alignment: root.ar ? right : left;
+            accessible-role: AccessibleRole.text; accessible-label: self.text; accessible-live-region: AccessibleLiveness.polite;
+        }
+        if StencilPacks.packs.length > 0: VerticalLayout {
+            spacing: 8px;
+            for pack in StencilPacks.packs: PackLine { pack: pack; enabled: root.ready; narrow: root.narrow; }
+        }
+        if StencilPacks.packs.length == 0: Text {
+            text: root.ar ? "لا توجد حزم بعد. ثبّت حزمة من عنوان أو ملفات أو مجلد." : "No packs yet. Install one from an address, files or a folder.";
+            font-size: 12px; color: Paint.muted; wrap: word-wrap; horizontal-alignment: root.ar ? right : left;
+        }
+        Rectangle {
+            height: 31px;
+            Rectangle { y: 0px; height: 1px; background: Paint.frame; }
+            Text {
+                y: 5px; width: parent.width; height: 26px; font-size: 12px; color: Paint.muted; vertical-alignment: center;
+                horizontal-alignment: root.ar ? right : left;
+                text: root.ar ? "عرض " + StencilPacks.found + " من " + StencilPacks.all + " شكل"
+                    : "Showing " + StencilPacks.found + " of " + StencilPacks.all + " masters";
+                accessible-role: AccessibleRole.text; accessible-label: self.text; accessible-live-region: AccessibleLiveness.polite;
+            }
+        }
+        if StencilPacks.tiles.length > 0: grid := Rectangle {
+            property <length> tile-width: (self.width - (root.across - 1) * 14px) / root.across;
+            height: ceil(StencilPacks.tiles.length / root.across) * 138px - 14px;
+            for tile[i] in StencilPacks.tiles: MasterButton {
+                property <int> column: mod(i, root.across);
+                x: (root.ar ? root.across - 1 - self.column : self.column) * (grid.tile-width + 14px);
+                y: floor(i / root.across) * 138px; width: grid.tile-width;
+                tile: tile; enabled: root.ready;
+                clicked => { StencilPacks.insert(tile.key); root.inserted(); }
+            }
+        }
+        if StencilPacks.pages > 1: Rectangle {
+            height: 30px;
+            FlexboxLayout {
+                alignment: center; spacing: 6px; flex-direction: root.ar ? row-reverse : row;
+                PageButton {
+                    icon: NavIcons.previous; name: root.ar ? "الصفحة السابقة من الأشكال" : "Previous page of shapes"; enabled: StencilPacks.page > 0;
+                    clicked => { StencilPacks.show(StencilPacks.query, StencilPacks.page - 1); }
+                }
+                for i in min(5, StencilPacks.pages): PageButton {
+                    property <int> at: root.first-page + i;
+                    text: self.at + 1; name: (root.ar ? "صفحة الأشكال " : "Page of shapes ") + (self.at + 1);
+                    current: self.at == StencilPacks.page;
+                    clicked => { StencilPacks.show(StencilPacks.query, self.at); }
+                }
+                PageButton {
+                    icon: NavIcons.next; name: root.ar ? "الصفحة التالية من الأشكال" : "Next page of shapes"; enabled: StencilPacks.page + 1 < StencilPacks.pages;
+                    clicked => { StencilPacks.show(StencilPacks.query, StencilPacks.page + 1); }
+                }
+            }
+        }
+    }
+}
+
+component TabHead inherits Rectangle {
+    in property <string> text;
+    in property <string> count;
+    in property <IconShape> icon;
+    in property <color> ink;
+    in property <bool> on;
+    in property <int> at;
+    callback clicked();
+    property <color> now: root.on ? root.ink : hit.has-hover ? Paint.ink : Paint.muted;
+    width: words.preferred-width + 26px + (root.count != "" ? chip.width + 8px : 0px); height: 43px;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.on;
+    accessible-item-selectable: true;
+    accessible-item-index: root.at;
+    accessible-action-default => { root.clicked(); }
+    Icon { x: Tokens.rtl ? parent.width - 16px : 2px; y: 14px; width: 14px; height: 14px; icon: root.icon; color: root.now; }
+    words := Text {
+        x: Tokens.rtl ? parent.width - 24px - self.width : 24px; width: self.preferred-width; height: 100%;
+        text: root.text; font-size: 13px; font-weight: 500; color: root.now; vertical-alignment: center; accessible-role: none;
+    }
+    chip := Rectangle {
+        visible: root.count != ""; x: Tokens.rtl ? 0px : parent.width - self.width; y: 12px; width: number.preferred-width + 14px; height: 19px;
+        background: Paint.card; border-width: 1px; border-color: Paint.line;
+        number := Text { width: 100%; height: 100%; text: root.count; font-size: 10.5px; color: Paint.muted; horizontal-alignment: center; vertical-alignment: center; accessible-role: none; }
+    }
+    if root.on: Rectangle { y: parent.height - 2px; height: 2px; background: root.ink; }
+    key := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    if key.has-focus: Rectangle { border-width: 2px; border-color: Tokens.focus; }
+    hit := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+/// `tab`: 0 is the live data link and 1 the stencil packs.
+export component DataLinksDialog inherits Rectangle {
+    in property <bool> frozen;
+    in-out property <int> tab;
+    callback close-dialog();
+    property <bool> ar: Tokens.rtl;
+    property <bool> narrow: panel.width < 960px;
+    background: Tokens.scrim;
+    TouchArea { }
+    panel := Rectangle {
+        width: min(1120px, parent.width - 24px);
+        height: min(parent.height - 24px, 53px + 44px + body.content-height + (root.tab == 0 ? 61px : 0px) + 2px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Paint.panel; border-width: 1px; border-color: Paint.frame; clip: true;
+        accessible-role: groupbox;
+        accessible-label: title.text;
+        Rectangle {
+            x: 1px; y: 1px; width: parent.width - 2px; height: 52px; background: Paint.top;
+            Rectangle {
+                x: root.ar ? parent.width - 48px : 20px; y: 12px; width: 28px; height: 28px; background: #00d952;
+                Text { width: 100%; height: 100%; text: "RO"; color: Paint.on-fill; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; accessible-role: none; }
+            }
+            title := Text {
+                x: root.ar ? shut.width + 32px : 60px; width: parent.width - shut.width - 92px; height: 100%; overflow: elide;
+                text: root.ar ? "ربط البيانات ومكتبة القوالب" : "Data links and stencil packs";
+                font-size: 13.5px; font-weight: 500; color: Paint.ink;
+                horizontal-alignment: root.ar ? right : left; vertical-alignment: center;
+            }
+            shut := Press {
+                x: root.ar ? 20px : parent.width - self.width - 20px; y: 10px; text: root.ar ? "إغلاق" : "Close";
+                clicked => { root.close-dialog(); }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Paint.frame; }
+        }
+        Rectangle {
+            x: 1px; y: 53px; width: parent.width - 2px; height: 44px; background: Paint.tabs;
+            accessible-role: tab-list;
+            Rectangle { y: parent.height - 1px; height: 1px; background: Paint.frame; }
+            data := TabHead {
+                x: root.ar ? parent.width - 20px - self.width : 20px; y: 0px; at: 0; on: root.tab == 0; ink: Paint.cyan;
+                icon: InsertIcons.link; text: root.ar ? "ربط البيانات" : "Data link";
+                clicked => { root.tab = 0; DataLinks.load(); }
+            }
+            TabHead {
+                x: root.ar ? data.x - 28px - self.width : data.x + data.width + 28px; y: 0px; at: 1; on: root.tab == 1; ink: Paint.orange-ink;
+                icon: InsertIcons.shape; text: root.ar ? "حزم القوالب" : "Stencil packs"; count: StencilPacks.all > 0 ? StencilPacks.all : "";
+                clicked => { root.tab = 1; StencilPacks.load(); }
+            }
+        }
+        body := Flickable {
+            x: 1px; y: 97px; width: parent.width - 2px; height: parent.height - 98px - (root.tab == 0 ? 61px : 0px);
+            mouse-drag-pan-enabled: false;
+            content-width: self.width; content-height: holder.height;
+            holder := Rectangle {
+                x: 0px; y: 0px; width: parent.width; height: root.tab == 0 ? data-height : stencil-height;
+                property <length> data-height: 480px;
+                property <length> stencil-height: 480px;
+                if root.tab == 0: DataTab {
+                    x: 0px; y: 0px; width: parent.width; frozen: root.frozen; narrow: root.narrow;
+                    changed height => { holder.data-height = self.height; }
+                    init => { holder.data-height = self.height; }
+                }
+                if root.tab == 1: StencilTab {
+                    x: 0px; y: 0px; width: parent.width; frozen: root.frozen; narrow: root.narrow;
+                    changed height => { holder.stencil-height = self.height; }
+                    init => { holder.stencil-height = self.height; }
+                    inserted => { root.close-dialog(); }
+                }
+            }
+        }
+        if root.tab == 0: Rectangle {
+            x: 1px; y: parent.height - 62px; width: parent.width - 2px; height: 61px; background: Paint.footer;
+            Rectangle { y: 0px; height: 1px; background: Paint.frame; }
+            FlexboxLayout {
+                padding-left: 24px; padding-right: 24px; padding-top: 14px; spacing: 10px; flex-direction: root.ar ? row-reverse : row;
+                Press {
+                    fill: Fill.grey; enabled: DataLinks.linked && !root.frozen; text: root.ar ? "فك الربط" : "Unlink";
+                    clicked => { DataLinks.unlink(); }
+                }
+                Press {
+                    fill: Fill.red; enabled: !root.frozen; text: root.ar ? "استبدال المصدر" : "Replace source";
+                    name: root.ar ? "استبدال المصدر بملف جدول" : "Replace source with a sheet file";
+                    clicked => { DataLinks.replace(""); }
+                }
+            }
+            Press {
+                x: root.ar ? 24px : parent.width - self.width - 24px; y: 14px;
+                fill: Fill.green; enabled: !root.frozen && DataLinks.state != 1 && DataLinks.address != "";
+                text: root.ar ? "إضافة إلى اللوحة" : "Add to canvas";
+                clicked => { DataLinks.link(); }
+            }
+        }
+    }
+}

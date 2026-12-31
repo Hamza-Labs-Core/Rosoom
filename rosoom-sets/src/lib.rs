@@ -356,5 +356,7 @@ impl SetPage {
         Ok(())
     }
 }
+pub mod net;
+pub mod packs;
 #[cfg(test)]
 mod preview;

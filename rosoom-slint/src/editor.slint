@@ -15,7 +15,8 @@ import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatc
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
 import { SpellCard, Spelling, SpellingState } from "spelling.slint";
-export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit, Part, FileNames, RecoveredAnswer, PrintState, PrintRow, PrintRowKind, Spelling, SpellingState }
+import { DataLinksDialog, DataLinks, LinkRow, StencilPacks, PackRow, MasterTile } from "data-links.slint";
+export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit, Part, FileNames, RecoveredAnswer, PrintState, PrintRow, PrintRowKind, Spelling, SpellingState, DataLinks, LinkRow, StencilPacks, PackRow, MasterTile }
 // The Settings and help windows of the Kit, and what fills them.
 export { CaretKeys, MaktabSettings, PageView, PageSample, MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
 
@@ -1522,6 +1523,7 @@ component SheetDataDialog inherits Rectangle {
     callback refresh-sheet() -> bool;
     callback rule-action(int, int) -> bool;
     callback export-report(string, bool) -> bool;
+    callback live-link();
     callback close-dialog();
 
     background: Tokens.scrim;
@@ -1546,10 +1548,16 @@ component SheetDataDialog inherits Rectangle {
             Rectangle {
                 height: 28px;
                 title := Text {
-                    x: root.rtl ? 34px : 0px; width: parent.width - 34px; height: 100%;
+                    x: root.rtl ? 68px : 0px; width: parent.width - 68px; height: 100%;
                     font-size: 15px; font-weight: 600; color: Tokens.ink;
                     vertical-alignment: center; horizontal-alignment: root.rtl ? right : left;
                     text: root.rtl ? "بيانات من جدول والتقارير" : "Data from a sheet and reports";
+                }
+                IconButton {
+                    x: root.rtl ? 34px : parent.width - 62px; size: 28px;
+                    icon: InsertIcons.link; text: root.rtl ? "ربط البيانات المباشر" : "Live data link";
+                    enabled: !root.frozen;
+                    clicked => { root.live-link(); }
                 }
                 IconButton {
                     x: root.rtl ? 0px : parent.width - 28px; size: 28px;
@@ -2744,6 +2752,20 @@ export component EditorWindow inherits Window {
         root.sheet-error = "";
         root.focus-editor();
     }
+    // Live data links and stencil packs.
+    in-out property <bool> links-open;
+    in-out property <int> links-tab;
+    public function open-links(tab: int) {
+        if root.view-only || root.update-installing { return; }
+        root.sheet-open = false;
+        root.links-tab = tab;
+        if tab == 0 { DataLinks.load(); } else { StencilPacks.load(); }
+        root.links-open = true;
+    }
+    function close-links() {
+        root.links-open = false;
+        root.focus-editor();
+    }
     // Flowchart and BPMN diagram rule checker (#124).
     in-out property <bool> rules-open;
     in-out property <bool> rules-current-only;
@@ -2758,7 +2780,7 @@ export component EditorWindow inherits Window {
         root.focus-editor();
     }
     /// A question or a text is open over the drawing.
-    out property <bool> asking: root.tags-open || root.naming-page || recovered.open || root.link-prompt != "" || root.unlocking || root.style-open || root.data-open || root.sheet-open || root.rules-open || root.comments-open || root.find-open;
+    out property <bool> asking: root.tags-open || root.naming-page || recovered.open || root.link-prompt != "" || root.unlocking || root.style-open || root.data-open || root.sheet-open || root.links-open || root.rules-open || root.comments-open || root.find-open;
     /// The session ends: have a copy of the unsaved work when this returns, after no longer
     /// than this. False when something is missing in it.
     callback keep-now(duration) -> bool;
@@ -2852,7 +2874,7 @@ export component EditorWindow inherits Window {
     public function open-dropped(path:string) { root.ask-open(path,false); }
     /// Nothing is in front of the drawing that a dropped file would change.
     public pure function takes-files() -> bool {
-        return !root.importing && !root.naming-page && !root.recent-open && !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && !recovered.open && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.tags-open && !root.data-open && !root.sheet-open && !root.rules-open && !root.steps-open && !root.comments-open && !root.find-open && root.save-warning == "";
+        return !root.importing && !root.naming-page && !root.recent-open && !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && !recovered.open && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.tags-open && !root.data-open && !root.sheet-open && !root.links-open && !root.rules-open && !root.steps-open && !root.comments-open && !root.find-open && root.save-warning == "";
     }
     // Pictures to insert, by their files.
     in property <bool> importing;
@@ -2904,7 +2926,7 @@ export component EditorWindow inherits Window {
         root.renaming = -1; root.more-tools = false; root.file-menu = false; root.heads-open = 0; root.fonts-open = false;
         root.templates-open = false; root.template-pending = -1; root.design-open = false;
         root.dialog-open = false; root.dialog-path = "";
-        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false; root.style-open = false; root.style-problem = ""; root.tags-open = false; root.data-open = false; root.data-problem = ""; root.sheet-open = false; root.sheet-error = ""; root.rules-open = false; root.steps-open = false; root.step-status = ""; root.comments-open = false; root.find-open = false; root.replace-mode = false; root.outline-open = false; root.find-query = ""; root.replacement = ""; root.naming-page = false; root.writing = 0; root.then-do = 0; root.compare-open = false;
+        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false; root.style-open = false; root.style-problem = ""; root.tags-open = false; root.data-open = false; root.data-problem = ""; root.sheet-open = false; root.sheet-error = ""; root.links-open = false; root.rules-open = false; root.steps-open = false; root.step-status = ""; root.comments-open = false; root.find-open = false; root.replace-mode = false; root.outline-open = false; root.find-query = ""; root.replacement = ""; root.naming-page = false; root.writing = 0; root.then-do = 0; root.compare-open = false;
         actions-menu.close(); root.duplicate-drag = false;
         root.paste-x = root.doc-width / 2; root.paste-y = root.doc-height / 2;
         root.fit();
@@ -2957,6 +2979,7 @@ export component EditorWindow inherits Window {
         root.data-problem = "";
         root.sheet-open = false;
         root.sheet-error = "";
+        root.links-open = false;
         root.rules-open = false;
         if root.steps-open { root.step-action(4, 0); }
         root.comments-open = false;
@@ -3683,7 +3706,7 @@ export component EditorWindow inherits Window {
         root.books-open=false;
         root.library-open=shapes;
         root.cloud-open=true;
-        if shapes {root.search-shapes(root.shape-query);} else {root.search-cloud(root.cloud-query);}
+        if shapes {StencilPacks.load(); root.search-shapes(root.shape-query);} else {root.search-cloud(root.cloud-query);}
     }
     private property <bool> has-cloud-focus;
     in-out property <string> cloud-query;
@@ -4024,6 +4047,8 @@ export component EditorWindow inherits Window {
         { id: 203, ar: "إدراج من نص أو جدول… CSV", en: "Insert from Text or Table… CSV", keys: "" },
         { id: 206, ar: "بيانات من جدول والتقارير", en: "Data from a sheet and reports", keys: "Ctrl+Shift+M" },
         { id: 207, ar: "تحديث بيانات الجدول المرتبط", en: "Refresh linked sheet data", keys: "" },
+        { id: 210, ar: "ربط البيانات المباشر", en: "Live data link", keys: "" },
+        { id: 211, ar: "حزم القوالب", en: "Stencil packs", keys: "" },
         { id: 209, ar: "تحريك تدفق الموصل", en: "Connector flow animation", keys: "" },
         { id: 204, ar: "عرض الخطوات تباعًا", en: "Step-by-step playback", keys: "F5" },
         { id: 205, ar: "ترقيم الخطوات حسب اتجاه القراءة", en: "Number steps in reading order", keys: "" },
@@ -4202,6 +4227,8 @@ export component EditorWindow inherits Window {
         else if id == 206 { if !root.view-only { root.open-sheet(); } }
         else if id == 207 { if !root.view-only { root.sheet-refresh(); } }
         else if id == 208 { if !root.view-only { root.open-rules(); } }
+        else if id == 210 { root.open-links(0); }
+        else if id == 211 { root.open-links(1); }
         else if id == 108 && !root.view-only {
             root.finish-composing();
             if root.settle-fields() { root.open-source(); }
@@ -4425,6 +4452,10 @@ export component EditorWindow inherits Window {
                         if root.sheet-rule-action(2, 0) { root.close-sheet(); }
                         return accept;
                     }
+                    return reject;
+                }
+                if root.links-open {
+                    if e.text == Key.Escape { root.close-links(); return accept; }
                     return reject;
                 }
                 if root.rules-open {
@@ -7470,7 +7501,14 @@ export component EditorWindow inherits Window {
                 refresh-sheet => { return root.sheet-refresh(); }
                 rule-action(op, arg) => { return root.sheet-rule-action(op, arg); }
                 export-report(p, x) => { return root.sheet-export-report(p, x); }
+                live-link => { root.close-sheet(); root.open-links(0); }
                 close-dialog => { root.close-sheet(); }
+            }
+            if root.links-open: DataLinksDialog {
+                width: 100%; height: 100%;
+                frozen: root.update-installing || root.view-only;
+                tab <=> root.links-tab;
+                close-dialog => { root.close-links(); }
             }
             if root.rules-open: RuleCheckerDialog {
                 rtl: root.rtl;

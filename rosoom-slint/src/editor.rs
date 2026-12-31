@@ -39,6 +39,8 @@ mod connect;
 #[path = "dark.rs"]
 mod dark;
 mod data;
+mod data_links;
+pub use data_links::fetch_tables_with;
 mod export;
 mod find;
 mod fonts;
@@ -52,6 +54,8 @@ mod live;
 mod look;
 mod mind;
 mod org;
+mod packs_ui;
+pub use packs_ui::keep_stencil_packs_in;
 mod paper;
 mod picture;
 #[path = "print.rs"]
@@ -619,6 +623,8 @@ struct Editor {
     flow_tick: u32,
     /// Last user-picked `.csv`/`.xlsx` sheet path in this session for explicit refresh.
     last_sheet_path: Option<PathBuf>,
+    /// The live table of this diagram, with a sign-in that is never saved.
+    data_link: data_links::DataLink,
     /// Bilingual notice listing unsupported vendor widgets from a third-party import.
     import_notice: Option<[String; 2]>,
     /// Non-destructive multi-page comparison state (Story #122).
@@ -779,6 +785,7 @@ impl Editor {
             landed: None,
             flow_tick: 0,
             last_sheet_path: None,
+            data_link: Default::default(),
             at: None,
             shift: false,
             lines: None,
@@ -1270,6 +1277,7 @@ impl Editor {
             self.follow_soon(ui);
         }
         self.drop_needless_copy();
+        self.reconcile_links(ui);
         Ok(())
     }
 
@@ -2629,6 +2637,7 @@ fn replace_document(
     }
     next.copies = std::mem::take(&mut editor.copies);
     *editor = next;
+    data_links::forget(ui);
     editor.copies.other_document(None);
     ui.set_can_replace(false);
     ui.set_file_locked(false);
@@ -2744,10 +2753,6 @@ fn show_file(
             .unwrap_or_else(|| "Visio Stencil".into());
         let stencil = rosoom_core::read_visio_stencil(&stem, &bytes)?;
         ensure!(!stencil.masters.is_empty(), "empty Visio stencil");
-        let mut sessions = Vec::with_capacity(stencil.masters.len());
-        for master in &stencil.masters {
-            sessions.push(rosoom_render::edit_visio(std::iter::once(&master.page))?);
-        }
         let switched_from_view = editor.view.is_some();
         if switched_from_view {
             replace_document(
@@ -2763,7 +2768,7 @@ fn show_file(
         let has_macros = stencil.has_macros;
         let title = stencil.name.clone();
         let stencil_unshown = stencil.unshown.clone();
-        editor.shapes.borrow_mut().load_stencil(stencil, sessions);
+        editor.shapes.borrow_mut().load_stencil(stencil);
         if !stencil_unshown.is_empty() {
             let parts: Vec<_> = stencil_unshown.iter().collect();
             let lines = [false, true].map(|rtl| unshown::line(&parts, rtl));
@@ -3506,6 +3511,7 @@ fn editor_internal(
         let handle = update_handle.clone();
         let weak = ui.as_weak();
         let state_lang = state.clone();
+        let tell_packs = packs_ui::wire(&ui, &state, &installing);
         ui.on_refresh_language(move || {
             if let Some(h) = handle.as_ref() {
                 h.refresh_language();
@@ -3522,7 +3528,11 @@ fn editor_internal(
                         let _ = s.refresh_steps(&w, false);
                     }
                     s.populate_compare_ui(&w);
+                    if s.view.is_none() {
+                        s.tell_link(&w);
+                    }
                 }
+                tell_packs(&w);
                 w.invoke_refresh_view();
             }
         });
@@ -4236,6 +4246,7 @@ fn editor_internal(
     org::wire(&ui, &state, &installing);
     steps_ui::wire(&ui, &state, &installing);
     sheet_ui::wire(&ui, &state, &installing);
+    data_links::wire(&ui, &state, &installing);
     rules_ui::wire(&ui, &state, &installing);
     picture::wire(&ui, &state, &installing);
     unsaved::wire(&ui, &state);
@@ -4987,6 +4998,7 @@ mod tests {
             landed: None,
             flow_tick: 0,
             last_sheet_path: None,
+            data_link: Default::default(),
             at: None,
             shift: false,
             lines: None,
@@ -5045,6 +5057,7 @@ mod tests {
             landed: None,
             flow_tick: 0,
             last_sheet_path: None,
+            data_link: Default::default(),
             at: None,
             shift: false,
             lines: None,
@@ -5243,6 +5256,7 @@ mod tests {
             landed: None,
             flow_tick: 0,
             last_sheet_path: None,
+            data_link: Default::default(),
             at: None,
             shift: false,
             lines: None,

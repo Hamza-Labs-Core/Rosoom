@@ -270,7 +270,10 @@ impl DiagramSession {
                     n.html_label.as_deref(),
                     n.locked || p.layers[n.layer].locked,
                 )?;
-                n.html_edited |= !matches!(edit, LabelEdit::Same);
+                if !matches!(edit, LabelEdit::Same) {
+                    n.html_edited = true;
+                    sheet::forget_label_key(n);
+                }
                 update_label(
                     &mut n.label,
                     &mut n.html_label,
@@ -534,6 +537,7 @@ impl DiagramSession {
                 self.checkpoint_node(page, at);
                 let node = &mut self.pages[page].nodes[at];
                 node.html_edited = true;
+                sheet::forget_label_key(node);
                 update_label(
                     &mut node.label,
                     &mut node.html_label,

@@ -256,7 +256,7 @@ fn gather_config(ui: &EditorWindow) -> Result<SheetLinkConfig> {
     })
 }
 
-fn read_sheet_bytes(path: &Path) -> Result<(Vec<u8>, bool)> {
+pub(super) fn read_sheet_bytes(path: &Path) -> Result<(Vec<u8>, bool)> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)?
         .take(MAX_SHEET_READ)
@@ -267,18 +267,32 @@ fn read_sheet_bytes(path: &Path) -> Result<(Vec<u8>, bool)> {
     Ok((bytes, xlsx))
 }
 
-fn pick_sheet_file(w: &EditorWindow, current: Option<&Path>) -> Option<PathBuf> {
-    let ar = w.get_rtl();
+/// Which formats can be picked, and what the dialog calls them. The place of a live
+/// link can also be taken by the text formats that a web address gives.
+fn sheet_filter(ar: bool, for_link: bool) -> (&'static str, &'static [&'static str]) {
+    match (ar, for_link) {
+        (false, false) => ("Spreadsheet (.xlsx / .csv)", &["xlsx", "csv"]),
+        (true, false) => ("جدول بيانات (.xlsx / .csv)", &["xlsx", "csv"]),
+        (false, true) => (
+            "Table (.xlsx / .csv / .tsv / .json)",
+            &["xlsx", "csv", "tsv", "json"],
+        ),
+        (true, true) => (
+            "جدول (.xlsx / .csv / .tsv / .json)",
+            &["xlsx", "csv", "tsv", "json"],
+        ),
+    }
+}
+
+pub(super) fn pick_sheet_file(
+    w: &EditorWindow,
+    current: Option<&Path>,
+    for_link: bool,
+) -> Option<PathBuf> {
+    let (name, endings) = sheet_filter(w.get_rtl(), for_link);
     let mut dialog = rfd::FileDialog::new()
         .set_parent(&w.window().window_handle())
-        .add_filter(
-            if ar {
-                "جدول بيانات (.xlsx / .csv)"
-            } else {
-                "Spreadsheet (.xlsx / .csv)"
-            },
-            &["xlsx", "csv"],
-        );
+        .add_filter(name, endings);
     if let Some(dir) = current.and_then(Path::parent) {
         dialog = dialog.set_directory(dir);
     }
@@ -304,7 +318,7 @@ fn pick_report_file(w: &EditorWindow, current: Option<&Path>, xlsx: bool) -> Opt
 }
 
 impl Editor {
-    fn diagram_sheet_rtl(&self, ui: &EditorWindow) -> bool {
+    pub(super) fn diagram_sheet_rtl(&self, ui: &EditorWindow) -> bool {
         ui.get_rtl() || ui.get_diagram_rtl() || self.active().is_rtl_flow()
     }
 
@@ -572,7 +586,7 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
                     .clone()
                     .or_else(|| editor.borrow().current_file.clone());
                 w.set_picking(true);
-                let picked = pick_sheet_file(&w, current.as_deref());
+                let picked = pick_sheet_file(&w, current.as_deref(), false);
                 w.set_picking(false);
                 if w.get_confirm_close() || is_frozen(&frozen, &w) {
                     return false;
@@ -609,7 +623,7 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
                 None => {
                     let current = editor.borrow().current_file.clone();
                     w.set_picking(true);
-                    let picked = pick_sheet_file(&w, current.as_deref());
+                    let picked = pick_sheet_file(&w, current.as_deref(), false);
                     w.set_picking(false);
                     if w.get_confirm_close() || is_frozen(&frozen, &w) {
                         return false;
@@ -678,5 +692,21 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
             }
             ok
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_in_the_place_of_a_link_can_have_each_text_format() {
+        for ar in [false, true] {
+            let (name, endings) = sheet_filter(ar, true);
+            assert_eq!(endings, ["xlsx", "csv", "tsv", "json"]);
+            assert!(endings.iter().all(|e| name.contains(&format!(".{e}"))));
+            assert_eq!(sheet_filter(ar, false).1, ["xlsx", "csv"]);
+        }
+        assert_ne!(sheet_filter(false, true).0, sheet_filter(true, true).0);
     }
 }

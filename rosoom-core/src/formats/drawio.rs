@@ -2894,6 +2894,8 @@ fn editable_groups(
         let mut keys: HashMap<usize, String> = HashMap::new();
         let key_offset = |cell: Node| cell.range().start - m.range().start;
         let mut page = DiagramPage {
+            id: crate::edit::PageId::fresh(),
+            live: Default::default(),
             hidden_tags: Default::default(),
             origin: Default::default(),
             visio_layers: Vec::new(),

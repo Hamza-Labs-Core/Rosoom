@@ -24,7 +24,9 @@ mod metadata;
 pub(crate) mod stencil;
 mod writer;
 pub use metadata::{VisioLayer, VisioPage, VisioShape};
-pub use stencil::{VisioMaster, VisioStencil, read_visio_stencil, visio_has_macros};
+pub use stencil::{
+    MAX_STENCIL_MASTERS, VisioMaster, VisioStencil, read_visio_stencil, visio_has_macros,
+};
 mod outline;
 mod shade;
 mod sheet;
