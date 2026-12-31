@@ -252,12 +252,20 @@ fn clear_results(ui: &EditorWindow) {
 }
 
 impl Editor {
-    fn page_id(&self) -> u64 {
-        self.active().id()
+    /// The page on the screen. A drawing that is only viewed has none that can be
+    /// linked: its pages are not those of the session.
+    fn page_id(&self) -> Option<u64> {
+        if self.view.is_some() {
+            return None;
+        }
+        self.session.pages().get(self.page).map(DiagramPage::id)
     }
 
     /// Where a page is now. Pages can be moved while a table is read.
     fn find_page(&self, id: u64) -> Option<usize> {
+        if self.view.is_some() {
+            return None;
+        }
         self.session.pages().iter().position(|page| page.id() == id)
     }
 
@@ -283,6 +291,9 @@ impl Editor {
         if self.data_link.pages.is_empty() {
             return;
         }
+        let Some(current) = self.page_id() else {
+            return;
+        };
         let mut stale = false;
         let ids: Vec<u64> = self.data_link.pages.keys().copied().collect();
         for id in ids {
@@ -320,7 +331,7 @@ impl Editor {
         }
         let shown = self.data_link.shown;
         if ui.get_links_open() {
-            if stale || shown.is_some_and(|id| id != self.page_id()) {
+            if stale || shown.is_some_and(|id| id != current) {
                 self.data_link.shown = None;
                 self.load_link(ui);
             }
@@ -344,7 +355,7 @@ impl Editor {
 
     /// Fill the window with the link of this page.
     fn load_link(&mut self, ui: &EditorWindow) {
-        let id = self.page_id();
+        let Some(id) = self.page_id() else { return };
         if self.data_link.shown != Some(id) {
             forget(ui);
             let live = self.session.has_live_link(self.page);
@@ -389,7 +400,7 @@ impl Editor {
 
     /// Say how the link is, in the language that the window has now.
     pub(super) fn tell_link(&self, ui: &EditorWindow) {
-        let id = self.page_id();
+        let Some(id) = self.page_id() else { return };
         if self.data_link.shown != Some(id) {
             return;
         }
@@ -454,7 +465,7 @@ impl Editor {
     }
 
     fn fail_link(&mut self, ui: &EditorWindow, fault: LinkFault) {
-        let id = self.page_id();
+        let Some(id) = self.page_id() else { return };
         self.page_link(id).told = Told::Failed(fault);
         self.tell_link(ui);
     }
@@ -634,7 +645,7 @@ impl Editor {
     }
 
     fn unlink_table(&mut self, ui: &EditorWindow) {
-        let id = self.page_id();
+        let Some(id) = self.page_id() else { return };
         let mut candidate = self.session.clone();
         match candidate.set_data_source(self.page, None) {
             Ok(changed) => {
@@ -660,7 +671,7 @@ impl Editor {
 
     /// Stop refreshing this page, and forget its last table and its sign-in.
     fn drop_link(&mut self, ui: &EditorWindow, told: Told) {
-        let id = self.page_id();
+        let Some(id) = self.page_id() else { return };
         *self.page_link(id) = PageLink {
             told,
             ..PageLink::default()
@@ -674,6 +685,7 @@ impl Editor {
 
     /// Use a sheet file in the place of the link.
     fn replace_with_file(&mut self, ui: &EditorWindow, path: &Path) -> Result<(), LinkFault> {
+        let id = self.page_id().ok_or(LinkFault::Diagram)?;
         let started = Instant::now();
         let bytes = sheet_ui::read_sheet_bytes(path)
             .map_err(|_| LinkFault::Format)?
@@ -694,7 +706,6 @@ impl Editor {
             before: None,
             config: &config,
         };
-        let id = self.page_id();
         let link = self.data_link.pages.remove(&id);
         let report = match self.put_rows(ui, put, true) {
             Ok(report) => report,
@@ -837,7 +848,7 @@ fn repeat(ui: &EditorWindow, state: &Shared, frozen: &Arc<AtomicBool>) {
     let every = usize::try_from(ui.global::<DataLinks>().get_every()).unwrap_or_default();
     {
         let mut s = state.borrow_mut();
-        let id = s.page_id();
+        let Some(id) = s.page_id() else { return };
         let link = s.page_link(id);
         link.every_secs = EVERY.get(every).copied().unwrap_or_default() * 60;
         link.plan();
@@ -898,7 +909,7 @@ fn read_due(ui: &EditorWindow, state: &Shared, frozen: &Arc<AtomicBool>) {
 fn ask(ui: &EditorWindow, state: &Shared, frozen: &Arc<AtomicBool>, then: Then) {
     let id = {
         let mut s = state.borrow_mut();
-        let id = s.page_id();
+        let Some(id) = s.page_id() else { return };
         if s.page_link(id).work.is_some() {
             return;
         }

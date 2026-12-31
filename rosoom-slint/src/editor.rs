@@ -3528,7 +3528,9 @@ fn editor_internal(
                         let _ = s.refresh_steps(&w, false);
                     }
                     s.populate_compare_ui(&w);
-                    s.tell_link(&w);
+                    if s.view.is_none() {
+                        s.tell_link(&w);
+                    }
                 }
                 tell_packs(&w);
                 w.invoke_refresh_view();
