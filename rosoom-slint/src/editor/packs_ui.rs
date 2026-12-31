@@ -692,6 +692,10 @@ pub(super) fn wire(
 }
 
 #[cfg(test)]
+#[path = "../../../rosoom-core/tests/support/stencil.rs"]
+mod made;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use rosoom_core::packs::{PackEntry, PackManifest, PackPlace};
@@ -732,13 +736,13 @@ mod tests {
         let mut reading = VecDeque::new();
         let mut seen = std::collections::HashSet::new();
         loop {
-            while let Some((id, masters)) = packs.next_load() {
-                assert!(seen.insert(id.clone()), "read twice");
-                reading.push_back((id, masters));
+            while let Some(load) = packs.next_load() {
+                assert!(seen.insert(load.id.clone()), "read twice");
+                reading.push_back(load);
             }
             assert!(reading.len() <= MAX_LOAD_WORKERS);
             assert_eq!(packs.loading, reading.len());
-            let Some((id, masters)) = reading.pop_front() else {
+            let Some(load) = reading.pop_front() else {
                 break;
             };
             // It makes room whether it could be read or not.
@@ -746,7 +750,7 @@ mod tests {
                 0 => Ok(vec![]),
                 _ => Err(PackFault::Missing),
             };
-            packs.finish(Instant::now(), Done::Loaded(id, masters, answer));
+            packs.finish(Instant::now(), Done::Loaded(load, answer));
         }
         assert_eq!(seen.len(), 50);
         assert_eq!((packs.loading, packs.in_flight_masters), (0, 0));
@@ -772,7 +776,99 @@ mod tests {
         packs.put_away("example.p003");
         packs.queue_loads();
         assert_eq!(packs.in_flight_masters, MAX_LOADED);
-        assert!(packs.pending.iter().any(|(id, _)| id == "example.p004"));
+        assert!(packs.pending.iter().any(|load| load.id == "example.p004"));
         assert_eq!(packs.problems.len(), 1);
+    }
+
+    fn waiting(packs: &Packs) -> Vec<&str> {
+        packs.pending.iter().map(|load| &*load.id).collect()
+    }
+
+    #[test]
+    fn a_pack_that_could_not_be_read_gives_its_room_to_the_next() {
+        let mut packs = listed(5, MAX_STENCIL_MASTERS);
+        packs.queue_loads();
+        let first = packs.next_load().unwrap();
+        assert_eq!(first.id, "example.p000");
+        packs.queue_loads();
+        assert_eq!(packs.problems["example.p004"], PackFault::TooLarge);
+        let answer = Err(PackFault::Digest);
+        packs.finish(Instant::now(), Done::Loaded(first, answer));
+        packs.queue_loads();
+        assert_eq!(
+            waiting(&packs),
+            [
+                "example.p001",
+                "example.p002",
+                "example.p003",
+                "example.p004"
+            ]
+        );
+        assert_eq!(packs.in_flight_masters, MAX_LOADED);
+        // The damaged one is not tried again and again.
+        assert_eq!(packs.problems.len(), 1);
+        assert_eq!(packs.problems["example.p000"], PackFault::Digest);
+    }
+
+    #[test]
+    fn a_pack_that_never_fits_stays_refused() {
+        let mut packs = listed(1, MAX_LOADED + 1);
+        for _ in 0..3 {
+            packs.queue_loads();
+            assert!(packs.pending.is_empty());
+            assert_eq!(packs.problems["example.p000"], PackFault::TooLarge);
+        }
+        assert!(packs.crowded.is_empty());
+    }
+
+    fn boxes(count: usize) -> Vec<VisioStencil> {
+        let bytes = made::many(count, false);
+        vec![rosoom_core::read_visio_stencil("a", &bytes).unwrap()]
+    }
+
+    #[test]
+    fn what_was_read_before_an_update_is_not_used_after_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let from = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let install = |count: usize| {
+            let file = from.path().join("racks.vssx");
+            std::fs::write(&file, made::many(count, false)).unwrap();
+            let fetch = data_links::fetcher(Duration::from_secs(1));
+            store.install(Package::from_files(&[file], &*fetch).unwrap())
+        };
+        let id = install(2).unwrap().0.manifest.id;
+        let mut packs = Packs::new(Some(store.clone()), Default::default());
+        packs.list_again();
+        packs.queue_loads();
+        let old = packs.next_load().unwrap();
+        assert_eq!((&old.id, packs.in_flight_masters), (&id, 2));
+
+        packs.finish(Instant::now(), Done::Installed(install(5)));
+        assert_eq!(packs.shelf.borrow().masters(), 5);
+        // Neither the shapes nor a fault of the old files count any more.
+        let late = Done::Loaded(old.clone(), Ok(boxes(2)));
+        packs.finish(Instant::now(), late);
+        assert_eq!(packs.shelf.borrow().masters(), 5);
+        assert_eq!((packs.loading, packs.in_flight_masters), (0, 0));
+        packs.loading = 1;
+        packs.finish(Instant::now(), Done::Loaded(old, Err(PackFault::Missing)));
+        assert!(packs.problems.is_empty());
+        packs.queue_loads();
+        assert!(packs.pending.is_empty(), "it is on the shelf");
+
+        // Off and on again while it is read: only the second read counts.
+        packs.put_away(&id);
+        packs.queue_loads();
+        let old = packs.next_load().unwrap();
+        packs.put_away(&id);
+        packs.queue_loads();
+        let new = packs.next_load().unwrap();
+        packs.finish(Instant::now(), Done::Loaded(old, Ok(boxes(2))));
+        assert_eq!(packs.shelf.borrow().masters(), 0);
+        assert_eq!((packs.loading, packs.in_flight_masters), (1, 5));
+        packs.finish(Instant::now(), Done::Loaded(new, Ok(boxes(5))));
+        assert_eq!(packs.shelf.borrow().masters(), 5);
+        assert_eq!((packs.loading, packs.in_flight_masters), (0, 0));
     }
 }

@@ -719,7 +719,8 @@ fn of_keys_that_differ_only_in_their_letters_the_first_row_wins() {
     // A map has another order each time, so once is not enough.
     for turn in 0..32 {
         let mut rows = rows;
-        rows.rotate_left(turn % rows.len());
+        let by = turn % rows.len();
+        rows.rotate_left(by);
         let body: String = rows
             .iter()
             .map(|(host, cpu)| format!("{host},{cpu}\n"))
@@ -739,6 +740,65 @@ fn of_keys_that_differ_only_in_their_letters_the_first_row_wins() {
         let wanted = HashSet::from([0, exact]);
         assert_eq!(s.matched_rows(0, &table, &config), wanted);
     }
+}
+
+#[test]
+fn links_whose_addresses_are_not_saved_are_told_apart() {
+    let (mut s, config) = diagram();
+    let tables = ["sig=canary-a", "sig=canary-b"]
+        .map(|query| link(&format!("https://a.example/t?{query}"), TableFormat::Csv));
+    let [a, b] = &tables;
+    // The same rows, so that nothing on the page tells which link it is.
+    let rows = DataSource::File {
+        format: TableFormat::Csv,
+    };
+    let rows = rows.read(b"host,cpu\nweb-01,42\n").unwrap();
+    let put = |s: &mut DiagramSession, table: &RemoteTable| {
+        let source = DataSource::Remote(table.clone());
+        let report = s.link_table(0, &source, &rows, None, &config, false);
+        report.unwrap().changed
+    };
+    assert_eq!(s.live_source_id(0), None);
+    assert!(put(&mut s, a));
+    let first = s.live_source_id(0);
+    assert!(first.is_some() && s.is_linked_to(0, a) && !s.is_linked_to(0, b));
+    assert!(!put(&mut s, a), "a refresh with nothing new");
+    assert_eq!(s.live_source_id(0), first);
+
+    assert!(put(&mut s, b), "another link is an undo step");
+    let second = s.live_source_id(0);
+    assert!(second.is_some() && second != first);
+    assert!(s.is_linked_to(0, b) && !s.is_linked_to(0, a));
+    assert!(s.undo());
+    assert_eq!(s.live_source_id(0), first);
+    assert!(s.is_linked_to(0, a) && !s.is_linked_to(0, b));
+    assert!(s.redo());
+    assert_eq!(s.live_source_id(0), second);
+    assert!(!format!("{:?}", s.pages()[0]).contains("canary"));
+
+    // A file, and no link at all, have no number.
+    assert!(s.set_data_source(0, None).unwrap());
+    assert_eq!(s.live_source_id(0), None);
+    assert!(!s.is_linked_to(0, b));
+    assert!(s.undo() && s.is_linked_to(0, b));
+
+    // After the file was opened again nobody knows which address it was. One
+    // that is saved is known, also after a refresh was undone.
+    let file = write_drawio(&s).unwrap();
+    let mut again = DiagramSession::from_drawio(file.as_bytes()).unwrap();
+    assert!(again.has_live_link(0));
+    assert!(!again.is_linked_to(0, a) && !again.is_linked_to(0, b));
+    let open = link("https://a.example/t.csv", TableFormat::Csv);
+    assert!(put(&mut again, &open));
+    let file = write_drawio(&again).unwrap();
+    let mut again = DiagramSession::from_drawio(file.as_bytes()).unwrap();
+    assert!(again.is_linked_to(0, &open));
+    let source = DataSource::Remote(open.clone());
+    let next = source.read(b"host,cpu\nweb-01,43\n").unwrap();
+    again
+        .link_table(0, &source, &next, None, &config, false)
+        .unwrap();
+    assert!(again.undo() && again.is_linked_to(0, &open));
 }
 
 #[test]

@@ -38,6 +38,8 @@ const SECRET: &str = "canary-token-7f3a";
 struct Pages {
     answers: Mutex<HashMap<String, Reply>>,
     asked: Mutex<Vec<(String, bool)>>,
+    /// While a test holds this, answers do not come.
+    gate: Mutex<()>,
 }
 
 impl Pages {
@@ -76,6 +78,7 @@ impl Fetch for Pages {
             .lock()
             .unwrap()
             .push((address.to_owned(), signed));
+        drop(self.gate.lock().unwrap());
         let answers = self.answers.lock().unwrap();
         let reply = answers.get(address).ok_or(LinkFault::Status(404))?;
         if reply.body.len() > most {
@@ -507,6 +510,50 @@ fn undo_and_a_deleted_page_end_the_refresh_and_forget_the_sign_in() {
     assert_eq!(desk.web.asked(), before);
 }
 
+#[test]
+fn undo_to_a_link_that_is_not_saved_ends_the_refresh_of_the_next_one() {
+    // The second time an answer is on its way when the person goes back.
+    for reading in [false, true] {
+        let desk = Desk::new(false);
+        let links = desk.links();
+        let private = format!("{TABLE}?sig=canary");
+        desk.web.put(&private, 200, "host,cpu\nweb-01,42\n");
+        desk.web.put(RACKS, 200, "host,cpu\nweb-01,7\n");
+        desk.ui.invoke_open_links(0);
+        links.set_address(private.as_str().into());
+        links.set_key_column("host".into());
+        desk.press("Add to canvas");
+        desk.read();
+        assert_eq!(desk.value("cpu").as_deref(), Some("42"));
+        links.set_address(RACKS.into());
+        links.set_sign_in(SECRET.into());
+        desk.press("Add to canvas");
+        desk.read();
+        links.set_every(1);
+        links.invoke_repeat(1);
+        assert_eq!(desk.value("cpu").as_deref(), Some("7"));
+
+        let before = desk.web.asked_for(RACKS);
+        let gate = desk.web.gate.lock().unwrap();
+        if reading {
+            wait(61_000);
+            desk.until("the next read", || desk.web.asked_for(RACKS) > before);
+        }
+        desk.ui.invoke_command(Command::Undo);
+        drop(gate);
+        assert_eq!((&*links.get_address(), &*links.get_sign_in()), ("", ""));
+        assert_eq!(links.get_every(), 0);
+        assert_eq!(links.get_rows().row_count(), 0);
+        assert_eq!(links.get_status(), "Linked · not refreshed yet");
+        assert!(links.get_linked());
+        let before = desk.web.asked();
+        minutes(3);
+        assert_eq!(desk.web.asked(), before);
+        assert_eq!(desk.value("cpu").as_deref(), Some("42"));
+        assert!(!desk.save().contains("racks.csv"));
+    }
+}
+
 fn pack(file: &str, version: &str, masters: usize, bytes: &[u8]) -> Vec<u8> {
     PackManifest {
         id: "example.racks".into(),
@@ -673,19 +720,26 @@ fn many_packs_are_all_read_a_few_at_a_time() {
 #[test]
 fn a_pack_that_cannot_fit_waits_until_there_is_room() {
     let desk = Desk::new(false);
+    let store = desk.folder.path().join("packs");
     // Four of these are all that may be in memory.
     stock(&desk, 5, 4096);
+    // The first one is damaged, so it gives its room to the last one.
+    for item in fs::read_dir(store.join("example.racks-00")).unwrap() {
+        let path = item.unwrap().path();
+        if !path.ends_with("pack.json") {
+            fs::write(path, b"damaged").unwrap();
+        }
+    }
     desk.ui.invoke_open_links(1);
     let refused = || -> Vec<bool> {
         let packs = desk.packs().get_packs();
         packs.iter().map(|pack| !pack.problem.is_empty()).collect()
     };
     assert_eq!(refused(), [false, false, false, false, true]);
-    desk.until("load", || desk.packs().get_all() == 8);
-    assert_eq!(refused(), [false, false, false, false, true]);
-    desk.packs().invoke_remove("example.racks-01".into());
-    desk.until("load the last", || desk.packs().get_all() == 8);
-    assert_eq!(refused(), [false; 4]);
+    desk.until("load", || desk.packs().get_all() == 8 && refused()[0]);
+    assert_eq!(refused(), [true, false, false, false, false]);
+    let first = desk.packs().get_packs().row_data(0).unwrap();
+    assert!(first.problem.contains("SHA-256"));
 }
 
 fn everything_in(folder: &Path) -> String {
