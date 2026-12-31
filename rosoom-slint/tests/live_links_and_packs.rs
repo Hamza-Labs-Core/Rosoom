@@ -474,6 +474,53 @@ fn each_page_has_its_own_link_sign_in_and_time() {
 }
 
 #[test]
+fn a_view_only_drawing_has_no_links_on_any_page() {
+    let desk = two_pages();
+    // The editor does not take a layer with a name as long as this.
+    let first = r#"<mxCell id="1" parent="0"/>"#;
+    let name = "long name ".repeat(30);
+    let layers = format!(r#"{first}<mxCell id="long" value="{name}" parent="0"/>"#);
+    let viewed = pages(&["Hosts", "Racks"]).replace(first, &layers);
+    let file = desk.folder.path().join("viewed.drawio");
+    fs::write(&file, viewed).unwrap();
+    desk.ui.invoke_open_file(file.to_str().unwrap().into());
+    wait(5);
+    assert!(desk.ui.get_view_only());
+    assert_eq!(desk.ui.get_pages().row_count(), 2);
+    let asked = desk.web.asked();
+
+    for page in [1, 0, 1] {
+        desk.ui.invoke_switch_page(page);
+        wait(5);
+        assert_eq!(desk.ui.get_page(), page);
+        desk.ui.invoke_refresh_language();
+        desk.ui.invoke_toggle_language();
+        wait(5);
+
+        let links = desk.links();
+        links.set_address(TABLE.into());
+        links.set_key_column("host".into());
+        links.set_every(1);
+        links.invoke_load();
+        links.invoke_refresh();
+        links.invoke_link();
+        links.invoke_repeat(1);
+        links.invoke_unlink();
+        assert!(!links.invoke_replace("hosts.csv".into()));
+        desk.packs().invoke_load();
+        assert!(!links.get_linked());
+        assert_eq!(
+            (links.get_titles().row_count(), desk.ui.get_page()),
+            (0, page)
+        );
+    }
+    minutes(3);
+    assert_eq!(desk.web.asked(), asked, "nothing is read for it");
+    assert!(desk.ui.get_view_only());
+    assert_eq!(desk.ui.get_error(), "");
+}
+
+#[test]
 fn undo_and_a_deleted_page_end_the_refresh_and_forget_the_sign_in() {
     let desk = two_pages();
     let before = desk.web.asked();
