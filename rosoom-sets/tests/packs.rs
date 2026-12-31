@@ -394,3 +394,39 @@ fn an_update_that_could_not_be_read_again_keeps_the_old_pack() {
     assert_eq!(store.load("example.racks").unwrap(), stencils);
     assert_eq!(files_in(&home.0), files, "nothing is left over");
 }
+
+#[test]
+fn a_file_with_more_stencils_than_its_manifest_says_is_refused() {
+    let home = Folder::new();
+    let store = Store::new(&home.0);
+    let (racks, power) = (many(2, false), many(3, false));
+    let install = |counts: [usize; 2]| {
+        let entries = vec![
+            entry(file("racks.vssx"), counts[0], &racks),
+            entry(file("power.vssx"), counts[1], &power),
+        ];
+        let web = Pages::default()
+            .with(HOME, pack("1.0", entries).write())
+            .with("https://packs.example/racks/racks.vssx", racks.clone())
+            .with("https://packs.example/racks/power.vssx", power.clone());
+        store.install(Package::from_web(HOME, &web)?)
+    };
+    // Each file counts by itself, also when the sum is right.
+    for counts in [[1, 3], [2, 1], [1, 4]] {
+        let refused = install(counts).err();
+        assert_eq!(refused, Some(PackFault::Manifest), "{counts:?}");
+        assert!(store.list().is_empty());
+        assert!(files_in(&home.0).is_empty());
+    }
+    let (installed, stencils) = install([2, 3]).unwrap();
+    assert_eq!(store.load("example.racks").unwrap(), stencils);
+
+    // The manifest was changed after the pack was installed.
+    let mut changed = installed.manifest;
+    changed.entries[1].masters = 1;
+    let path = home.0.join("example.racks").join("pack.json");
+    assert!(path.exists());
+    fs::write(&path, changed.write()).unwrap();
+    let refused = store.load("example.racks").err();
+    assert_eq!(refused, Some(PackFault::Manifest));
+}

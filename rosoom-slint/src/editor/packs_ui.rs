@@ -864,6 +864,59 @@ mod tests {
     }
 
     #[test]
+    fn a_pack_with_more_than_it_said_waits_for_enough_room() {
+        let mut packs = listed(5, MAX_STENCIL_MASTERS);
+        packs.list[0].manifest.entries[0].masters = 1;
+        packs.list[4].manifest.entries[0].masters = MAX_STENCIL_MASTERS - 1;
+        packs.queue_loads();
+        assert_eq!(packs.in_flight_masters, MAX_LOADED);
+        let first = packs.next_load().unwrap();
+        let second = packs.next_load().unwrap();
+        packs.finish(Instant::now(), Done::Loaded(first, Ok(boxes(3))));
+        assert_eq!(packs.shelf.borrow().masters(), 0);
+
+        // There is room for the one that it said, but not for the three it has.
+        let others = ["example.p002", "example.p003", "example.p004"];
+        for _ in 0..2 {
+            packs.queue_loads();
+            assert_eq!(waiting(&packs), others);
+            assert_eq!(packs.problems["example.p000"], PackFault::TooLarge);
+        }
+
+        // Taking away one that is not loaded changes nothing for it.
+        packs.put_away("example.p999");
+        packs.queue_loads();
+        assert_eq!(waiting(&packs), others);
+
+        let answer = Err(PackFault::Missing);
+        packs.finish(Instant::now(), Done::Loaded(second, answer));
+        packs.queue_loads();
+        assert_eq!(waiting(&packs)[3], "example.p000");
+        assert!(!packs.problems.contains_key("example.p000"));
+        let load = packs.pending.pop_back().unwrap();
+        assert_eq!(load.masters, 3);
+        packs.loading += 1;
+        packs.finish(Instant::now(), Done::Loaded(load, Ok(boxes(3))));
+        assert_eq!(packs.shelf.borrow().masters(), 3);
+        assert_eq!(packs.in_flight_masters, MAX_LOADED - 4096 - 1);
+        assert!(packs.crowded.is_empty());
+        packs.queue_loads();
+        assert_eq!(waiting(&packs), others);
+    }
+
+    #[test]
+    fn a_pack_that_the_store_finds_too_large_is_not_tried_again() {
+        let mut packs = listed(1, 1);
+        packs.queue_loads();
+        let load = packs.next_load().unwrap();
+        let answer = Err(PackFault::TooLarge);
+        packs.finish(Instant::now(), Done::Loaded(load, answer));
+        packs.queue_loads();
+        assert!(packs.pending.is_empty() && packs.crowded.is_empty());
+        assert_eq!(packs.problems["example.p000"], PackFault::TooLarge);
+    }
+
+    #[test]
     fn what_was_read_before_an_update_is_not_used_after_it() {
         let folder = tempfile::tempdir().unwrap();
         let from = tempfile::tempdir().unwrap();

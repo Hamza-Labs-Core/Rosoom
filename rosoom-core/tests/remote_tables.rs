@@ -836,3 +836,47 @@ fn a_page_keeps_its_id_and_a_new_page_gets_its_own() {
     assert!(one.pages() == other.pages());
     assert_eq!(write_drawio(&one).unwrap(), write_drawio(&other).unwrap());
 }
+
+#[test]
+fn a_link_that_is_too_long_to_save_changes_nothing() {
+    let (mut s, config) = diagram();
+    let good = DataSource::Remote(link("https://a.example/t.csv", TableFormat::Csv));
+    let first = good.read(b"host,cpu\nweb-01,42\n").unwrap();
+    s.link_table(0, &good, &first, None, &config, false)
+        .unwrap();
+    let file = write_drawio(&s).unwrap();
+    let (revision, id) = (s.revision(), s.live_source_id(0));
+
+    let long = "a".repeat(16 * 1024);
+    let address = "https://b.example/t.json";
+    let records = RemoteTable {
+        records: long.clone(),
+        ..link(address, TableFormat::Json)
+    };
+    let columns = RemoteTable {
+        columns: vec!["host".into(), long.clone()],
+        ..link(address, TableFormat::Json)
+    };
+    let next = good.read(b"host,cpu\nweb-01,95\n").unwrap();
+    for table in [records, columns] {
+        let source = DataSource::Remote(table);
+        let answer = s.link_table(0, &source, &next, None, &config, false);
+        assert_eq!(answer.err(), Some(LinkFault::TooLarge));
+        assert!(s.set_data_source(0, Some(&source)).is_err());
+        assert_eq!(s.revision(), revision);
+        assert_eq!(s.live_source_id(0), id);
+        assert_eq!(s.data_source(0), Some(good.clone()));
+        assert_eq!(value(&s, 0, "cpu").as_deref(), Some("42"));
+        assert_eq!(write_drawio(&s).unwrap(), file);
+    }
+
+    // Of an address that is not saved, the file only says that there was a link.
+    let hidden = DataSource::Remote(RemoteTable {
+        records: long,
+        ..link("https://b.example/t.json?key=canary", TableFormat::Json)
+    });
+    s.link_table(0, &hidden, &next, None, &config, false)
+        .unwrap();
+    assert!(s.has_live_link(0));
+    assert_eq!(value(&s, 0, "cpu").as_deref(), Some("95"));
+}
