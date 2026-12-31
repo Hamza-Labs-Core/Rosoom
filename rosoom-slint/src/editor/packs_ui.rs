@@ -1,0 +1,604 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The window of stencil packs. Files are read, checked and downloaded on a
+//! thread of its own. The log gets counts, sizes, times and fixed words only.
+use super::*;
+use rosoom_core::{MAX_STENCIL_MASTERS, VisioStencil, edit::LinkFault, packs::PackFault};
+use rosoom_sets::packs::{Installed, Package, Store, Update};
+use std::{
+    collections::HashMap,
+    sync::mpsc::{Receiver, Sender, channel},
+    time::{Duration, Instant},
+};
+
+/// The shapes on one page of the window.
+const PAGE: usize = 8;
+/// The shapes of all packs together that are kept in memory.
+const MAX_LOADED: usize = 4 * MAX_STENCIL_MASTERS;
+
+type Answer<T> = Result<T, PackFault>;
+
+thread_local! {
+    static FOLDER: RefCell<Option<Option<PathBuf>>> = const { RefCell::new(None) };
+}
+
+/// Keep stencil packs in this folder, or nowhere, for the windows that this
+/// thread opens.
+pub fn keep_stencil_packs_in(folder: Option<PathBuf>) {
+    FOLDER.with_borrow_mut(|kept| *kept = Some(folder));
+}
+
+fn store() -> Option<Store> {
+    FOLDER
+        .with_borrow(Clone::clone)
+        .unwrap_or_else(|| kept().map(|folder| folder.join("packs")))
+        .map(Store::new)
+}
+
+/// What a thread was asked to do, with its answer.
+enum Done {
+    Loaded(String, Answer<Vec<VisioStencil>>),
+    Installed(Answer<(Installed, Vec<VisioStencil>)>),
+    Checked(String, Answer<Option<Update>>),
+}
+
+#[derive(Clone, Copy, Default)]
+enum Said {
+    #[default]
+    Nothing,
+    Installed(usize),
+    UpToDate,
+    Newer,
+    Removed,
+    Failed(PackFault),
+}
+
+struct Packs {
+    store: Option<Store>,
+    shelf: shape_window::SharedShapes,
+    list: Vec<Installed>,
+    /// The packs that are on the shelf or on their way to it.
+    asked: std::collections::HashSet<String>,
+    problems: HashMap<String, PackFault>,
+    newer: HashMap<String, String>,
+    said: Said,
+    page: usize,
+    /// How many threads are at work, and how many of them hold up the window.
+    working: usize,
+    waiting: usize,
+    send: Sender<(Instant, Done)>,
+    done: Receiver<(Instant, Done)>,
+    poll: slint::Timer,
+}
+
+fn fault_text(fault: PackFault, rtl: bool) -> String {
+    let (en, ar) = match fault {
+        PackFault::Manifest => (
+            "This is not a stencil pack that Rosoom can use.",
+            "هذه ليست حزمة قوالب يمكن لرسوم استخدامها.",
+        ),
+        PackFault::TooLarge | PackFault::Link(LinkFault::TooLarge) => (
+            "The pack is too large. A pack can have 64 files and 4,096 shapes.",
+            "الحزمة كبيرة جدًا. يمكن أن تحتوي الحزمة ٦٤ ملفًا و٤٠٩٦ شكلًا.",
+        ),
+        PackFault::Digest => (
+            "A file does not match its SHA-256, so it was not used. Install the pack again.",
+            "لا يطابق أحد الملفات بصمة SHA-256، لذلك لم يُستخدم. ثبّت الحزمة من جديد.",
+        ),
+        PackFault::Missing => ("A stencil file is missing.", "أحد ملفات القوالب غير موجود."),
+        PackFault::Stencil => (
+            "A stencil file could not be read, or it has no shapes.",
+            "تعذّرت قراءة أحد ملفات القوالب، أو أنه بلا أشكال.",
+        ),
+        PackFault::Older => (
+            "A newer version of this pack is installed.",
+            "إصدار أحدث من هذه الحزمة مثبّت بالفعل.",
+        ),
+        PackFault::SameVersion => (
+            "The files changed but the version did not. Ask the publisher for a new version.",
+            "تغيّرت الملفات ولم يتغيّر رقم الإصدار. اطلب من الناشر إصدارًا جديدًا.",
+        ),
+        PackFault::Publisher => (
+            "This pack is from another publisher than the installed one. Remove that one first.",
+            "ناشر هذه الحزمة ليس ناشر الحزمة المثبّتة. أزل تلك أولًا.",
+        ),
+        PackFault::NoUpdates => (
+            "This pack has no address for updates.",
+            "ليس لهذه الحزمة عنوان للتحديثات.",
+        ),
+        PackFault::Link(fault) => return data_links::fault_text(fault, rtl),
+        PackFault::Disk => (
+            "The pack could not be saved on this computer.",
+            "تعذّر حفظ الحزمة على هذا الحاسوب.",
+        ),
+    };
+    if rtl { ar } else { en }.to_owned()
+}
+
+type Shared = Rc<RefCell<Packs>>;
+
+impl Packs {
+    /// Show what is there, in the language that the window has now.
+    fn show(&mut self, ui: &EditorWindow) {
+        let window = ui.global::<StencilPacks>();
+        let rtl = ui.get_rtl();
+        let mut shelf = self.shelf.borrow_mut();
+        window.set_packs(model(self.list.iter().map(|pack| {
+            let id = &pack.manifest.id;
+            let problem = self.problems.get(id);
+            PackRow {
+                id: id.into(),
+                title: pack.manifest.title(rtl).into(),
+                publisher: match (pack.manifest.is_local(), rtl) {
+                    (false, _) => pack.manifest.publisher.as_str().into(),
+                    (true, false) => "This computer".into(),
+                    (true, true) => "هذا الحاسوب".into(),
+                },
+                version: pack.manifest.version.as_str().into(),
+                masters: pack.manifest.masters() as i32,
+                enabled: pack.enabled,
+                macros: shelf.pack_has_macros(id),
+                updates: pack.manifest.updates.is_some(),
+                newer: self.newer.get(id).map(Into::into).unwrap_or_default(),
+                problem: problem
+                    .map(|f| fault_text(*f, rtl))
+                    .unwrap_or_default()
+                    .into(),
+            }
+        })));
+        let found = shelf.find(&window.get_query());
+        let pages = found.len().div_ceil(PAGE);
+        self.page = self.page.min(pages.saturating_sub(1));
+        window.set_all(shelf.masters() as i32);
+        window.set_found(found.len() as i32);
+        window.set_page(self.page as i32);
+        window.set_pages(pages as i32);
+        let dark = ui.get_dark();
+        let tiles: Vec<MasterTile> = found
+            .iter()
+            .skip(self.page * PAGE)
+            .take(PAGE)
+            .map(|&(stencil, master)| shelf.tile(stencil, master, dark, rtl))
+            .collect();
+        window.set_tiles(model(tiles.into_iter()));
+        window.set_busy(self.waiting > 0);
+        let status = match (self.said, rtl) {
+            (Said::Nothing | Said::Failed(_), _) => String::new(),
+            (Said::Installed(n), false) => format!("Installed the pack ({n} shapes)."),
+            (Said::Installed(n), true) => format!("ثُبّتت الحزمة ({n} شكل)."),
+            (Said::UpToDate, false) => "This pack is up to date.".into(),
+            (Said::UpToDate, true) => "هذه الحزمة محدّثة.".into(),
+            (Said::Newer, false) => "A newer version is available.".into(),
+            (Said::Newer, true) => "يتوفر إصدار أحدث.".into(),
+            (Said::Removed, false) => "Removed the pack.".into(),
+            (Said::Removed, true) => "أُزيلت الحزمة.".into(),
+        };
+        window.set_status(status.into());
+        let problem = match self.said {
+            Said::Failed(fault) => fault_text(fault, rtl),
+            _ => String::new(),
+        };
+        window.set_problem(problem.into());
+    }
+
+    fn list_again(&mut self) {
+        self.list = self.store.as_ref().map(Store::list).unwrap_or_default();
+    }
+
+    fn is_on(&self, id: &str) -> bool {
+        let pack = self.list.iter().find(|pack| pack.manifest.id == id);
+        pack.is_some_and(|pack| pack.enabled)
+    }
+
+    fn put_on_shelf(&mut self, id: &str, stencils: Vec<VisioStencil>) -> Answer<()> {
+        let Some(pack) = self.list.iter().find(|pack| pack.manifest.id == id) else {
+            return Ok(());
+        };
+        let mut shelf = self.shelf.borrow_mut();
+        shelf.drop_pack(id);
+        let masters: usize = stencils.iter().map(|s| s.masters.len()).sum();
+        if shelf.masters() + masters > MAX_LOADED {
+            return Err(PackFault::TooLarge);
+        }
+        shelf.load_pack(&pack.manifest, stencils);
+        Ok(())
+    }
+
+    fn finish(&mut self, started: Instant, done: Done) {
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        self.working = self.working.saturating_sub(1);
+        let about = |stencils: &[VisioStencil]| {
+            let masters: usize = stencils.iter().map(|s| s.masters.len()).sum();
+            (masters, stencils.iter().any(|s| s.has_macros))
+        };
+        let failed = |what: &'static str, fault: PackFault| {
+            let status = match fault {
+                PackFault::Link(LinkFault::Status(status)) => status,
+                _ => 0,
+            };
+            tracing::warn!(
+                reason = fault.reason(),
+                source = what,
+                status,
+                elapsed_ms,
+                "stencil pack operation failed"
+            );
+        };
+        match done {
+            Done::Loaded(id, answer) => {
+                // It was turned off or removed meanwhile.
+                if !self.is_on(&id) {
+                    self.asked.remove(&id);
+                    return;
+                }
+                let loaded = answer.and_then(|stencils| {
+                    let (masters, macros) = about(&stencils);
+                    let files = stencils.len();
+                    self.put_on_shelf(&id, stencils)?;
+                    tracing::info!(files, masters, macros, elapsed_ms, "loaded a stencil pack");
+                    Ok(())
+                });
+                if let Err(fault) = loaded {
+                    failed("load", fault);
+                    self.problems.insert(id, fault);
+                }
+            }
+            Done::Installed(answer) => {
+                self.waiting = self.waiting.saturating_sub(1);
+                match answer {
+                    Ok((pack, stencils)) => {
+                        let id = pack.manifest.id;
+                        let (masters, macros) = about(&stencils);
+                        tracing::info!(
+                            files = stencils.len(),
+                            masters,
+                            macros,
+                            elapsed_ms,
+                            "installed a stencil pack"
+                        );
+                        self.list_again();
+                        self.problems.remove(&id);
+                        self.newer.remove(&id);
+                        self.said = Said::Installed(masters);
+                        self.shelf.borrow_mut().drop_pack(&id);
+                        if self.is_on(&id) {
+                            self.asked.insert(id.clone());
+                            if let Err(fault) = self.put_on_shelf(&id, stencils) {
+                                self.problems.insert(id, fault);
+                            }
+                        }
+                    }
+                    Err(fault) => {
+                        failed("install", fault);
+                        self.said = Said::Failed(fault);
+                    }
+                }
+            }
+            Done::Checked(id, answer) => {
+                self.waiting = self.waiting.saturating_sub(1);
+                match answer {
+                    Ok(update) => {
+                        tracing::info!(
+                            newer = update.is_some(),
+                            elapsed_ms,
+                            "looked for a newer stencil pack"
+                        );
+                        self.said = match update {
+                            Some(update) => {
+                                self.newer.insert(id, update.manifest.version);
+                                Said::Newer
+                            }
+                            None => Said::UpToDate,
+                        };
+                    }
+                    Err(fault) => {
+                        failed("update", fault);
+                        self.said = Said::Failed(fault);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Show the packs anew, and the shapes of the library if it is open.
+fn show_all(ui: &EditorWindow, packs: &Shared) {
+    packs.borrow_mut().show(ui);
+    if ui.get_library_open() && !ui.get_books_open() {
+        ui.invoke_search_shapes(ui.get_shape_query());
+    }
+}
+
+/// Do `job` on a thread. The window waits for it if someone asked for it there.
+fn work(
+    ui: &EditorWindow,
+    packs: &Shared,
+    asked: bool,
+    job: impl FnOnce() -> Done + Send + 'static,
+) -> bool {
+    let started = Instant::now();
+    let mut p = packs.borrow_mut();
+    let send = p.send.clone();
+    let worker = std::thread::Builder::new()
+        .name("stencil-pack".into())
+        .spawn(move || {
+            let _ = send.send((started, job()));
+        });
+    if worker.is_err() {
+        p.said = Said::Failed(PackFault::Disk);
+        return false;
+    }
+    p.working += 1;
+    if asked {
+        p.waiting += 1;
+        p.said = Said::Nothing;
+    }
+    let weak = ui.as_weak();
+    let shared = Rc::downgrade(packs);
+    p.poll.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(50),
+        move || {
+            let (Some(w), Some(packs)) = (weak.upgrade(), shared.upgrade()) else {
+                return;
+            };
+            let mut some = false;
+            {
+                let Ok(mut p) = packs.try_borrow_mut() else {
+                    return;
+                };
+                while let Ok((started, done)) = p.done.try_recv() {
+                    p.finish(started, done);
+                    some = true;
+                }
+                if p.working == 0 {
+                    p.poll.stop();
+                }
+            }
+            if some {
+                show_all(&w, &packs);
+            }
+        },
+    );
+    true
+}
+
+/// Read each pack that is on and not on the shelf yet.
+fn load(ui: &EditorWindow, packs: &Shared) {
+    let (store, wanted) = {
+        let mut p = packs.borrow_mut();
+        let p = &mut *p;
+        if p.list.is_empty() {
+            p.list_again();
+        }
+        let wanted: Vec<String> = p
+            .list
+            .iter()
+            .filter(|pack| pack.enabled && !p.problems.contains_key(&pack.manifest.id))
+            .map(|pack| pack.manifest.id.clone())
+            .filter(|id| p.asked.insert(id.clone()))
+            .collect();
+        (p.store.clone(), wanted)
+    };
+    let Some(store) = store else { return };
+    for id in wanted {
+        let store = store.clone();
+        work(ui, packs, false, move || {
+            let answer = store.load(&id);
+            Done::Loaded(id, answer)
+        });
+    }
+}
+
+fn pick(ui: &EditorWindow, folder: bool) -> Vec<PathBuf> {
+    let dialog = rfd::FileDialog::new().set_parent(&ui.window().window_handle());
+    ui.set_picking(true);
+    let picked = if folder {
+        dialog.pick_folder().into_iter().collect()
+    } else {
+        let name = if ui.get_rtl() {
+            "حزمة قوالب أو ملفات Visio"
+        } else {
+            "Stencil pack or Visio stencils"
+        };
+        dialog
+            .add_filter(name, &["json", "vssx", "vssm"])
+            .pick_files()
+            .unwrap_or_default()
+    };
+    ui.set_picking(false);
+    picked
+}
+
+/// `kind` is 0 for an address, 1 for files, one on each line, and 2 for a folder.
+fn install(ui: &EditorWindow, packs: &Shared, kind: i32, given: &str) -> bool {
+    let store = {
+        let p = packs.borrow();
+        if p.waiting > 0 {
+            return false;
+        }
+        p.store.clone()
+    };
+    let Some(store) = store else {
+        packs.borrow_mut().said = Said::Failed(PackFault::Disk);
+        show_all(ui, packs);
+        return false;
+    };
+    let given = given.trim();
+    let paths: Vec<PathBuf> = match (kind, given) {
+        (0, _) => vec![],
+        (_, "") => pick(ui, kind == 2),
+        _ => given.lines().map(PathBuf::from).collect(),
+    };
+    if kind != 0 && paths.is_empty() {
+        return false;
+    }
+    let address = given.to_owned();
+    let fetch = data_links::fetcher(Duration::from_secs(90));
+    let started = work(ui, packs, true, move || {
+        let package = match kind {
+            0 => Package::from_web(&address, &*fetch),
+            2 => Package::from_folder(&paths[0], &*fetch),
+            _ => Package::from_files(&paths, &*fetch),
+        };
+        Done::Installed(package.and_then(|package| store.install(package)))
+    });
+    show_all(ui, packs);
+    started
+}
+
+fn update(ui: &EditorWindow, packs: &Shared, id: String) {
+    let (store, newer) = {
+        let p = packs.borrow();
+        if p.waiting > 0 {
+            return;
+        }
+        (p.store.clone(), p.newer.contains_key(&id))
+    };
+    let Some(store) = store else { return };
+    let fetch = data_links::fetcher(Duration::from_secs(90));
+    work(ui, packs, true, move || {
+        if newer {
+            Done::Installed(store.update(&id, &*fetch))
+        } else {
+            let answer = store.check_update(&id, &*fetch);
+            Done::Checked(id, answer)
+        }
+    });
+    show_all(ui, packs);
+}
+
+fn enable(ui: &EditorWindow, packs: &Shared, id: &str, on: bool) {
+    {
+        let mut p = packs.borrow_mut();
+        let set = match &p.store {
+            Some(store) => store.set_enabled(id, on),
+            None => Err(PackFault::Disk),
+        };
+        p.list_again();
+        match set {
+            Ok(()) => {
+                p.said = Said::Nothing;
+                p.problems.remove(id);
+                if !on {
+                    p.asked.remove(id);
+                    p.shelf.borrow_mut().drop_pack(id);
+                }
+                tracing::info!(on, "turned a stencil pack on or off");
+            }
+            Err(fault) => {
+                tracing::warn!(
+                    reason = fault.reason(),
+                    "could not turn a stencil pack on or off"
+                );
+                p.said = Said::Failed(fault);
+            }
+        }
+    }
+    load(ui, packs);
+    show_all(ui, packs);
+}
+
+fn remove(ui: &EditorWindow, packs: &Shared, id: &str) {
+    {
+        let mut p = packs.borrow_mut();
+        let removed = match &p.store {
+            Some(store) => store.remove(id),
+            None => Err(PackFault::Disk),
+        };
+        p.list_again();
+        p.said = match removed {
+            Ok(()) => {
+                p.asked.remove(id);
+                p.problems.remove(id);
+                p.newer.remove(id);
+                p.shelf.borrow_mut().drop_pack(id);
+                tracing::info!(packs = p.list.len(), "removed a stencil pack");
+                Said::Removed
+            }
+            Err(fault) => {
+                tracing::warn!(reason = fault.reason(), "could not remove a stencil pack");
+                Said::Failed(fault)
+            }
+        };
+    }
+    show_all(ui, packs);
+}
+
+/// The answer shows the packs again, after the language changed.
+pub(super) fn wire(
+    ui: &EditorWindow,
+    state: &Rc<RefCell<Editor>>,
+    installing: &Arc<AtomicBool>,
+) -> impl Fn(&EditorWindow) + 'static + use<> {
+    let (send, done) = channel();
+    let packs = Rc::new(RefCell::new(Packs {
+        store: store(),
+        shelf: state.borrow().shapes.clone(),
+        list: vec![],
+        asked: Default::default(),
+        problems: HashMap::new(),
+        newer: HashMap::new(),
+        said: Said::Nothing,
+        page: 0,
+        working: 0,
+        waiting: 0,
+        send,
+        done,
+        poll: Default::default(),
+    }));
+    let window = ui.global::<StencilPacks>();
+    let hold = || (ui.as_weak(), packs.clone(), installing.clone());
+
+    let (weak, shared, _) = hold();
+    window.on_load(move || {
+        if let Some(w) = weak.upgrade() {
+            load(&w, &shared);
+            shared.borrow_mut().show(&w);
+        }
+    });
+    let (weak, shared, _) = hold();
+    window.on_show(move |_, page| {
+        if let Some(w) = weak.upgrade() {
+            let mut p = shared.borrow_mut();
+            p.page = usize::try_from(page).unwrap_or_default();
+            p.show(&w);
+        }
+    });
+    let (weak, shared, frozen) = hold();
+    window.on_install(move |kind, given| {
+        weak.upgrade().is_some_and(|w| {
+            !is_frozen(&frozen, &w) && !w.get_picking() && install(&w, &shared, kind, &given)
+        })
+    });
+    let (weak, shared, frozen) = hold();
+    window.on_enable(move |id, on| {
+        if let Some(w) = weak.upgrade()
+            && !is_frozen(&frozen, &w)
+        {
+            enable(&w, &shared, &id, on);
+        }
+    });
+    let (weak, shared, frozen) = hold();
+    window.on_update(move |id| {
+        if let Some(w) = weak.upgrade()
+            && !is_frozen(&frozen, &w)
+        {
+            update(&w, &shared, id.into());
+        }
+    });
+    let (weak, shared, frozen) = hold();
+    window.on_remove(move |id| {
+        if let Some(w) = weak.upgrade()
+            && !is_frozen(&frozen, &w)
+        {
+            remove(&w, &shared, &id);
+        }
+    });
+    let weak = ui.as_weak();
+    window.on_insert(move |key| {
+        if let Some(w) = weak.upgrade() {
+            w.invoke_place_shape(key, false, 0., 0.);
+        }
+    });
+    move |ui| packs.borrow_mut().show(ui)
+}

@@ -3,8 +3,8 @@
 //! (text, fill/stroke colour, RTL-aware data bars, status badges), on-page legend,
 //! and `.xlsx` / `.csv` shape data reports (#118).
 //!
-//! No file paths are persisted in documents, and zero automatic or background
-//! network or filesystem reads ever occur.
+//! No file paths are persisted in documents, and nothing here reads a file or the
+//! network on its own. Tables at a web address are in [`super::remote`].
 use super::*;
 use crate::write::escape_xml_attr;
 use calamine::{Data, Reader, Xlsx};
@@ -15,10 +15,10 @@ use std::{
 };
 
 pub(crate) const GRAPHICS_KEY: &str = "rosoomDataGraphicsV1";
-const MAX_SHEET_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_SHEET_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DECOMPRESSED_BYTES: u128 = 64 * 1024 * 1024;
-const MAX_ROWS: usize = 4096;
-const MAX_COLS: usize = 64;
+pub(super) const MAX_ROWS: usize = 4096;
+pub(super) const MAX_COLS: usize = 64;
 
 /// Parsed tabular data from a local `.xlsx` or `.csv` file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,6 +125,13 @@ pub struct SheetLinkConfig {
     pub rules: Vec<DataGraphicRule>,
 }
 
+impl SheetTable {
+    /// The place of the column that `config` matches shapes by.
+    pub fn key_column(&self, config: &SheetLinkConfig) -> Option<usize> {
+        key_column(self, config)
+    }
+}
+
 impl SheetLinkConfig {
     pub fn is_empty(&self) -> bool {
         self.shape_key.trim().is_empty()
@@ -187,7 +194,7 @@ pub fn normalize_property_name(header: &str) -> Option<String> {
     }
     if matches!(
         out.as_str(),
-        "xmlns" | "id" | "label" | "placeholders" | GRAPHICS_KEY
+        "xmlns" | "id" | "label" | "placeholders" | GRAPHICS_KEY | remote::LINK_KEY
     ) {
         out.insert(0, '_');
     }
@@ -197,7 +204,7 @@ pub fn normalize_property_name(header: &str) -> Option<String> {
     Some(out)
 }
 
-fn clean_cell_value(raw: &str) -> String {
+pub(super) fn clean_cell_value(raw: &str) -> String {
     let mut out: String = raw
         .chars()
         .filter(|&c| {
@@ -212,65 +219,82 @@ fn clean_cell_value(raw: &str) -> String {
 
 /// Parse a local `.xlsx` or UTF-8 `.csv` byte slice into a validated [`SheetTable`].
 pub fn parse_sheet_table(bytes: &[u8], xlsx: bool) -> Result<SheetTable> {
-    ensure!(bytes.len() <= MAX_SHEET_BYTES, "sheet file too large");
-    let mut raw_rows: Vec<Vec<String>> = Vec::new();
-    if xlsx {
-        let archive = zip::ZipArchive::new(Cursor::new(bytes))?;
-        ensure!(
-            archive
-                .decompressed_size()
-                .is_some_and(|size| size <= MAX_DECOMPRESSED_BYTES),
-            "workbook too large"
-        );
-        let mut book = Xlsx::new(Cursor::new(bytes))?;
-        let name = book.sheet_names().into_iter().next().context("no sheet")?;
-        let mut cells = book.worksheet_cells_reader(&name)?;
-        let mut row_map: BTreeMap<u32, Vec<String>> = BTreeMap::new();
-        let mut total_bytes = 0usize;
-        while let Some(cell) = cells.next_cell()? {
-            let (r, c) = cell.get_position();
-            let v = Data::from(cell.get_value().clone());
-            ensure!(!matches!(v, Data::Error(_)), "sheet cell error");
-            let text = clean_cell_value(&v.to_string());
-            if text.is_empty() {
-                continue;
-            }
-            ensure!(c < MAX_COLS as u32, "too many columns");
-            total_bytes += text.len();
-            ensure!(total_bytes <= MAX_SHEET_BYTES, "sheet text budget");
-            ensure!(
-                row_map.len() < MAX_ROWS || row_map.contains_key(&r),
-                "too many rows"
-            );
-            let row = row_map.entry(r).or_default();
-            if row.len() <= c as usize {
-                row.resize(c as usize + 1, String::new());
-            }
-            row[c as usize] = text;
-        }
-        raw_rows.extend(row_map.into_values());
+    table_from_rows(if xlsx {
+        workbook_rows(bytes)?
     } else {
-        let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-        let mut reader = csv::ReaderBuilder::new()
-            .has_headers(false)
-            .flexible(true)
-            .trim(csv::Trim::All)
-            .from_reader(body);
-        let mut total_bytes = 0usize;
-        for record in reader.records() {
-            let record = record?;
-            ensure!(
-                record.len() <= MAX_COLS && raw_rows.len() < MAX_ROWS,
-                "sheet too large"
-            );
-            let cleaned: Vec<String> = record.iter().map(clean_cell_value).collect();
-            if cleaned.iter().any(|v| !v.is_empty()) {
-                total_bytes += cleaned.iter().map(String::len).sum::<usize>();
-                ensure!(total_bytes <= MAX_SHEET_BYTES, "sheet text budget");
-                raw_rows.push(cleaned);
-            }
+        delimited_rows(bytes, b',')?
+    })
+}
+
+/// The rows of the first sheet of a workbook that have text.
+pub(super) fn workbook_rows(bytes: &[u8]) -> Result<Vec<Vec<String>>> {
+    ensure!(bytes.len() <= MAX_SHEET_BYTES, "sheet file too large");
+    let archive = zip::ZipArchive::new(Cursor::new(bytes))?;
+    ensure!(
+        archive
+            .decompressed_size()
+            .is_some_and(|size| size <= MAX_DECOMPRESSED_BYTES),
+        "workbook too large"
+    );
+    let mut book = Xlsx::new(Cursor::new(bytes))?;
+    let name = book.sheet_names().into_iter().next().context("no sheet")?;
+    let mut cells = book.worksheet_cells_reader(&name)?;
+    let mut row_map: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    let mut total_bytes = 0usize;
+    while let Some(cell) = cells.next_cell()? {
+        let (r, c) = cell.get_position();
+        let v = Data::from(cell.get_value().clone());
+        ensure!(!matches!(v, Data::Error(_)), "sheet cell error");
+        let text = clean_cell_value(&v.to_string());
+        if text.is_empty() {
+            continue;
+        }
+        ensure!(c < MAX_COLS as u32, "too many columns");
+        total_bytes += text.len();
+        ensure!(total_bytes <= MAX_SHEET_BYTES, "sheet text budget");
+        ensure!(
+            row_map.len() < MAX_ROWS || row_map.contains_key(&r),
+            "too many rows"
+        );
+        let row = row_map.entry(r).or_default();
+        if row.len() <= c as usize {
+            row.resize(c as usize + 1, String::new());
+        }
+        row[c as usize] = text;
+    }
+    Ok(row_map.into_values().collect())
+}
+
+/// The rows of UTF-8 text with one separator, such as `.csv` or `.tsv`.
+pub(super) fn delimited_rows(bytes: &[u8], separator: u8) -> Result<Vec<Vec<String>>> {
+    ensure!(bytes.len() <= MAX_SHEET_BYTES, "sheet file too large");
+    let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let mut reader = csv::ReaderBuilder::new()
+        .has_headers(false)
+        .flexible(true)
+        .delimiter(separator)
+        .trim(csv::Trim::All)
+        .from_reader(body);
+    let mut raw_rows: Vec<Vec<String>> = Vec::new();
+    let mut total_bytes = 0usize;
+    for record in reader.records() {
+        let record = record?;
+        ensure!(
+            record.len() <= MAX_COLS && raw_rows.len() < MAX_ROWS,
+            "sheet too large"
+        );
+        let cleaned: Vec<String> = record.iter().map(clean_cell_value).collect();
+        if cleaned.iter().any(|v| !v.is_empty()) {
+            total_bytes += cleaned.iter().map(String::len).sum::<usize>();
+            ensure!(total_bytes <= MAX_SHEET_BYTES, "sheet text budget");
+            raw_rows.push(cleaned);
         }
     }
+    Ok(raw_rows)
+}
+
+/// Make a table from rows whose first one has the column names.
+pub(super) fn table_from_rows(mut raw_rows: Vec<Vec<String>>) -> Result<SheetTable> {
     ensure!(!raw_rows.is_empty(), "empty sheet");
     let header_row = raw_rows.remove(0);
     let mut headers = Vec::new();
@@ -541,6 +565,75 @@ fn node_property<'a>(node: &'a DiagramNode, key: &str) -> Option<&'a str> {
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case(trimmed))
         .map(|(_, v)| v.as_str())
+}
+
+/// The column of `table` that `config` matches shapes by.
+pub(super) fn key_column(table: &SheetTable, config: &SheetLinkConfig) -> Option<usize> {
+    let wanted = if !config.sheet_key.trim().is_empty() {
+        config.sheet_key.trim()
+    } else {
+        config.shape_key.trim()
+    };
+    if wanted.is_empty() {
+        return Some(0);
+    }
+    let norm = normalize_property_name(wanted);
+    table
+        .headers
+        .iter()
+        .zip(&table.attributes)
+        .position(|(h, a)| {
+            h.eq_ignore_ascii_case(wanted)
+                || a.eq_ignore_ascii_case(wanted)
+                || norm.as_deref() == Some(a.as_str())
+        })
+}
+
+/// The first row of each key, and how many rows have a key.
+fn rows_by_key(table: &SheetTable, key_col: usize) -> (HashMap<&str, usize>, usize) {
+    let mut rows = HashMap::new();
+    let mut keyed = 0;
+    for (at, row) in table.rows.iter().enumerate() {
+        let key = row.get(key_col).map(|key| key.trim()).unwrap_or_default();
+        if !key.is_empty() {
+            keyed += 1;
+            rows.entry(key).or_insert(at);
+        }
+    }
+    (rows, keyed)
+}
+
+/// The shapes that can be changed and whose `shape_key` is the key of a row: the
+/// place of each shape, and its row.
+fn shape_rows(
+    page: &DiagramPage,
+    rows: &HashMap<&str, usize>,
+    shape_key: &str,
+) -> Vec<(usize, usize)> {
+    let hidden = page.hidden();
+    let folded: HashMap<String, usize> = rows
+        .iter()
+        .map(|(key, row)| (key.to_ascii_lowercase(), *row))
+        .collect();
+    page.nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| {
+            !hidden.contains(&node.id)
+                && !node.group
+                && !node.locked
+                && page.layers[node.layer].editable()
+                && !steps::is_graphic_ornament(node)
+                && !steps::is_legend_node(node)
+        })
+        .filter_map(|(at, node)| {
+            let key = node_property(node, shape_key)?.trim();
+            let row = rows
+                .get(key)
+                .or_else(|| folded.get(&key.to_ascii_lowercase()))?;
+            Some((at, *row))
+        })
+        .collect()
 }
 
 fn is_internal_data_key(key: &str) -> bool {
@@ -942,79 +1035,34 @@ impl DiagramSession {
         ensure!(!self.locked(), "locked diagram");
         ensure!(page < self.pages.len(), "page");
         let table = parse_sheet_table(bytes, xlsx)?;
-        let wanted_sheet_key = if !config.sheet_key.trim().is_empty() {
-            config.sheet_key.trim()
-        } else {
-            config.shape_key.trim()
-        };
-        let key_col = if wanted_sheet_key.is_empty() {
-            0
-        } else {
-            let norm = normalize_property_name(wanted_sheet_key);
-            table
-                .headers
-                .iter()
-                .zip(&table.attributes)
-                .position(|(h, a)| {
-                    h == wanted_sheet_key
-                        || h.eq_ignore_ascii_case(wanted_sheet_key)
-                        || a == wanted_sheet_key
-                        || a.eq_ignore_ascii_case(wanted_sheet_key)
-                        || norm.as_deref() == Some(a.as_str())
-                })
-                .context("missing key column in sheet")?
-        };
-        let shape_key = if config.shape_key.trim().is_empty() {
-            table.attributes[key_col].clone()
-        } else {
-            config.shape_key.trim().to_owned()
-        };
+        self.link_rows(page, &table, None, config, rtl)
+            .map(|(outcome, _)| outcome)
+    }
 
-        let mut row_by_key: HashMap<String, usize> = HashMap::new();
-        let mut keyed_rows = 0usize;
-        for (r_idx, row) in table.rows.iter().enumerate() {
-            let k = row.get(key_col).map(|s| s.trim()).unwrap_or_default();
-            if !k.is_empty() {
-                keyed_rows += 1;
-                row_by_key.entry(k.to_owned()).or_insert(r_idx);
-            }
-        }
+    /// Put rows on the shapes of `page`. The second part of the answer is whether
+    /// the page changed.
+    pub(super) fn link_rows(
+        &mut self,
+        page: usize,
+        table: &SheetTable,
+        source: Option<&DataSource>,
+        config: &SheetLinkConfig,
+        rtl: bool,
+    ) -> Result<(SheetLinkOutcome, bool)> {
+        ensure!(page < self.pages.len(), "page");
+        let key_col = key_column(table, config).context("missing key column in sheet")?;
+        let shape_key = match config.shape_key.trim() {
+            "" => table.attributes[key_col].clone(),
+            key => key.to_owned(),
+        };
+        let (row_by_key, keyed_rows) = rows_by_key(table, key_col);
 
         let mut trial = self.without_history();
-        let hidden = trial.pages[page].hidden();
-        let mut matched_shapes = 0usize;
-        let mut matched_rows: HashSet<usize> = HashSet::new();
-
-        let page_ref = &mut trial.pages[page];
-        let layers = &page_ref.layers;
-        for node in &mut page_ref.nodes {
-            if hidden.contains(&node.id)
-                || node.group
-                || node.locked
-                || !layers[node.layer].editable()
-                || steps::is_graphic_ornament(node)
-                || steps::is_legend_node(node)
-            {
-                continue;
-            }
-            let Some(val) = node_property(node, &shape_key) else {
-                continue;
-            };
-            let trimmed_val = val.trim();
-            if trimmed_val.is_empty() {
-                continue;
-            }
-            let row_idx = row_by_key.get(trimmed_val).copied().or_else(|| {
-                row_by_key
-                    .iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(trimmed_val))
-                    .map(|(_, &i)| i)
-            });
-            let Some(r_idx) = row_idx else {
-                continue;
-            };
-            matched_shapes += 1;
-            matched_rows.insert(r_idx);
+        let matches = shape_rows(&trial.pages[page], &row_by_key, &shape_key);
+        let matched_shapes = matches.len();
+        let matched_rows: HashSet<usize> = matches.iter().map(|(_, row)| *row).collect();
+        for (at, r_idx) in matches {
+            let node = &mut trial.pages[page].nodes[at];
             let row = &table.rows[r_idx];
             let mut d = node.data.as_deref().cloned().unwrap_or_default();
             for (attr, cell_val) in table.attributes.iter().zip(row) {
@@ -1031,22 +1079,52 @@ impl DiagramSession {
         if effective_cfg.shape_key.trim().is_empty() {
             effective_cfg.shape_key = shape_key;
         }
+        if source.is_some() {
+            remote::store_source(&mut trial.pages[page], source);
+        }
+        // Bars and badges are made again each time. A refresh that brings nothing
+        // new must not add an undo step for that.
+        let quiet = source.is_some()
+            && trial.pages[page] == self.pages[page]
+            && self.sheet_config(page) == effective_cfg;
         let rules_applied = apply_graphics_in_place(&mut trial, page, &effective_cfg, rtl)?;
         ensure!(
             session_text_bytes(&trial.pages) <= MAX_SESSION_TEXT_BYTES,
             "text budget"
         );
         crate::write::write_drawio(&trial)?;
-        if trial.pages[page] != self.pages[page] {
+        let changed = !quiet && trial.pages[page] != self.pages[page];
+        if changed {
             self.checkpoint();
             self.pages[page] = trial.pages.remove(page);
             self.next_id = trial.next_id;
         }
-        Ok(SheetLinkOutcome {
+        let outcome = SheetLinkOutcome {
             matched_shapes,
             unmatched_rows: keyed_rows.saturating_sub(matched_rows.len()),
             rules_applied,
-        })
+        };
+        Ok((outcome, changed))
+    }
+
+    /// The rows of `table` that a shape on `page` has the key of.
+    pub fn matched_rows(
+        &self,
+        page: usize,
+        table: &SheetTable,
+        config: &SheetLinkConfig,
+    ) -> HashSet<usize> {
+        let (Some(page), Some(key_col)) = (self.pages.get(page), key_column(table, config)) else {
+            return HashSet::new();
+        };
+        let shape_key = match config.shape_key.trim() {
+            "" => table.attributes[key_col].as_str(),
+            key => key,
+        };
+        shape_rows(page, &rows_by_key(table, key_col).0, shape_key)
+            .into_iter()
+            .map(|(_, row)| row)
+            .collect()
     }
 
     fn collect_shape_report_rows(

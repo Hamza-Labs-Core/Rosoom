@@ -12,12 +12,13 @@ pub mod update;
 pub mod words;
 use anyhow::Result;
 pub use editor::{
-    ColourSample, ColourTools, Command, CommentMark, CommentRow, CompareRow, DataRow, DiffBoxView,
-    DragFrom, DragItem, EditorWindow, Field, FoundRow, Gesture, HelpWindow, Idea, KitText,
-    MaktabHelp, MaktabSettings, Nav, PaletteItem, PrintState, RecoveredAnswer, RuleCheckRow,
-    SettingsWindow, SheetRuleRow, Spelling, SpellingState, Tokens, TooltipState, UpdatePhase,
-    editor, editor_with_updater, finish_painting, formats, keep_last_copy, keep_unsaved_work_in,
-    print, share_styles,
+    ColourSample, ColourTools, Command, CommentMark, CommentRow, CompareRow, DataLinks, DataRow,
+    DiffBoxView, DragFrom, DragItem, EditorWindow, Field, FoundRow, Gesture, HelpWindow, Idea,
+    KitText, LinkRow, MaktabHelp, MaktabSettings, MasterTile, Nav, PackRow, PaletteItem,
+    PrintState, RecoveredAnswer, RuleCheckRow, SettingsWindow, SheetRuleRow, Spelling,
+    SpellingState, StencilPacks, Tokens, TooltipState, UpdatePhase, editor, editor_with_updater,
+    fetch_tables_with, finish_painting, formats, keep_last_copy, keep_stencil_packs_in,
+    keep_unsaved_work_in, print, share_styles,
 };
 use rosoom_core::{Page, Transform};
 use rosoom_render::{LocalText, viewport_report};

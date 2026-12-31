@@ -21,6 +21,7 @@ pub mod math;
 mod network;
 #[cfg(not(target_arch = "wasm32"))]
 mod new_name;
+pub mod packs;
 pub mod panel;
 pub mod photo;
 pub mod picture;
@@ -39,8 +40,8 @@ use anyhow::{Result, bail, ensure};
 use betteroffice_drawingml::{self as dml, GeometryPathCommand as C};
 pub use dml::PresetPathFill;
 pub use formats::visio::{
-    VisioLayer, VisioMaster, VisioPage, VisioShape, VisioStencil, read_visio_stencil,
-    visio_has_macros,
+    MAX_STENCIL_MASTERS, VisioLayer, VisioMaster, VisioPage, VisioShape, VisioStencil,
+    read_visio_stencil, visio_has_macros,
 };
 pub use formats::{office::parse_drawingml, parse, parse_as, svg::max_scale};
 pub use placeholders::{Now, Shown};

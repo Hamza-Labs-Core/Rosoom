@@ -194,9 +194,29 @@ Press <kbd>Ctrl+Shift+M</kbd>, or run **Data from a sheet and reports** from <kb
 - **Status icon** places a check, warning, error or info badge on the corner of the shape.
 3. Choose **Choose sheet and link…** and pick a `.csv` or `.xlsx` file. Rosoom writes every matched column onto the shape as standard draw.io object data (and Visio shape properties when saved as `.vsdx`), applies your rules and updates the legend with match counts.
 
-Rosoom never stores your local spreadsheet path in the diagram file and never fetches files in the background. When the spreadsheet changes on disk, nothing changes in your diagram until you explicitly choose **Refresh from sheet** (or run **Refresh linked sheet data** from <kbd>Ctrl+K</kbd>).
+Rosoom never stores your local spreadsheet path in the diagram file and never reads the file in the background. When the spreadsheet changes on disk, nothing changes in your diagram until you explicitly choose **Refresh from sheet** (or run **Refresh linked sheet data** from <kbd>Ctrl+K</kbd>).
 
 Choose **Export CSV…** or **Export XLSX…** to save a Shape Data Report of the shapes on the page and all their properties, with UTF-8 or Excel columns in English or Arabic.
+
+## Live data from a web address
+
+A live data link fills shapes from a table at an `https://` address, such as a published sheet, an OData feed or a SharePoint list, and can read it again while the diagram is open.
+
+1. Press <kbd>Ctrl+K</kbd> and run **Live data link**, or choose it in the window of sheet data.
+2. Enter the address. If the server asks for a sign-in, write it in **Sign-in header** as `Name: value` or as a token alone.
+3. Leave **Format** on **Automatic**, or choose CSV, TSV, XLSX, JSON, OData or SharePoint list.
+4. Enter the **Key column** of the table and the **Shape property** that has the same values, such as `label`.
+5. Optional: enter a **Record path** such as `data.items` when the rows are deep inside a JSON answer, and name the **Columns** that you need.
+6. Choose **Refresh now** to see the first rows and which of them match a shape. Nothing changes in the diagram yet.
+7. Choose **Add to canvas** to write the values on the shapes. Data graphic rules of the page are used as well.
+
+After that, **Refresh now** reads the table again. The window counts the rows that were added or updated and those that match no shape. Each refresh that changes something is one step for <kbd>Ctrl+Z</kbd>.
+
+To refresh without asking, choose a time beside **Repeat refresh**. It is off at first and works only while the diagram is open.
+
+When a refresh fails, the last good table stays on the shapes and the window says why. **Unlink** removes the link and keeps the values. **Replace source** lets you choose a sheet file on this computer in the place of the address.
+
+The sign-in header is kept in memory for this session only. It is never written to a diagram, and it is sent only to the server that you entered. An address that may contain a key is not saved either, so enter it again after you open the diagram. Addresses on this computer or on a private network are refused. A table can have 4,096 rows, 64 columns and 8 MB.
 
 ## Check a diagram against rules
 

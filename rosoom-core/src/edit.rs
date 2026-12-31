@@ -5631,6 +5631,7 @@ mod paper;
 pub use paper::{Paper, PlanUnit, Unit};
 mod layers;
 mod photo;
+mod remote;
 mod route;
 mod rules;
 mod selection;
@@ -5666,6 +5667,10 @@ pub use mind::Mind;
 pub use next::Next;
 pub(crate) use orth::{JETTY, Tip, bends as drawio_bends, jetty};
 pub use outline::outline_curve;
+pub use remote::{
+    DataSource, Fetch, LinkFault, LinkReport, Loaded, RemoteTable, Reply, SignIn, TableDiff,
+    TableFormat, check_address, fetch_file, is_public_ip, join_address, load_table,
+};
 use route::Scene;
 pub(crate) use route::{CURVE_MARK, is_route, right_angled, route_mark};
 pub use route::{Grip, RouteKind, forget_routes};

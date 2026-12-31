@@ -9,6 +9,9 @@ use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
+/// The most entries in one library, so that a whole stencil fits in it.
+const MAX_ENTRIES: usize = crate::MAX_STENCIL_MASTERS;
+
 #[derive(Clone)]
 pub struct Books(Vec<(String, Vec<Value>)>);
 impl Default for Books {
@@ -18,7 +21,7 @@ impl Default for Books {
 }
 
 fn validate(items: &[Value]) -> Result<()> {
-    ensure!(items.len() <= 2048, "too many entries");
+    ensure!(items.len() <= MAX_ENTRIES, "too many entries");
     for item in items {
         ensure!(
             item["xml"].as_str().is_some_and(|s| !s.is_empty())
@@ -118,7 +121,7 @@ impl Books {
     }
     pub fn add(&mut self, i: usize, title: &str, xml: String) -> Result<()> {
         let items = &mut self.0[i].1;
-        ensure!(items.len() < 2048, "library full");
+        ensure!(items.len() < MAX_ENTRIES, "library full");
         let doc = DiagramSession::from_drawio(xml.as_bytes())?;
         let page = &doc.pages()[0];
         let (w, h) = page

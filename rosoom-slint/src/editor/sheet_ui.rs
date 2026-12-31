@@ -256,7 +256,7 @@ fn gather_config(ui: &EditorWindow) -> Result<SheetLinkConfig> {
     })
 }
 
-fn read_sheet_bytes(path: &Path) -> Result<(Vec<u8>, bool)> {
+pub(super) fn read_sheet_bytes(path: &Path) -> Result<(Vec<u8>, bool)> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)?
         .take(MAX_SHEET_READ)
@@ -267,7 +267,7 @@ fn read_sheet_bytes(path: &Path) -> Result<(Vec<u8>, bool)> {
     Ok((bytes, xlsx))
 }
 
-fn pick_sheet_file(w: &EditorWindow, current: Option<&Path>) -> Option<PathBuf> {
+pub(super) fn pick_sheet_file(w: &EditorWindow, current: Option<&Path>) -> Option<PathBuf> {
     let ar = w.get_rtl();
     let mut dialog = rfd::FileDialog::new()
         .set_parent(&w.window().window_handle())
@@ -304,7 +304,7 @@ fn pick_report_file(w: &EditorWindow, current: Option<&Path>, xlsx: bool) -> Opt
 }
 
 impl Editor {
-    fn diagram_sheet_rtl(&self, ui: &EditorWindow) -> bool {
+    pub(super) fn diagram_sheet_rtl(&self, ui: &EditorWindow) -> bool {
         ui.get_rtl() || ui.get_diagram_rtl() || self.active().is_rtl_flow()
     }
 

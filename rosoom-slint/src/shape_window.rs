@@ -3,6 +3,7 @@ use super::*;
 use rosoom_core::{
     VisioStencil,
     edit::{new_pool_size, new_table_size},
+    packs::{MasterIndex, PackManifest},
     panel::{Row, search},
     shapes::{Entry, LIBRARY},
 };
@@ -10,10 +11,49 @@ use std::collections::HashMap;
 
 pub(super) type SharedShapes = Rc<RefCell<Shelf>>;
 
+/// How many shapes of one stencil the library shows. A search or the window of
+/// stencil packs finds the others.
+const SHOWN: usize = 96;
+/// The same for all stencils together.
+const SHOWN_OF_ALL: usize = 3 * SHOWN;
+/// How many pictures and drawings of one stencil are kept.
+const KEPT: usize = 512;
+
 struct LoadedStencil {
     stencil: VisioStencil,
-    sessions: Vec<DiagramSession>,
+    /// The pack that it came with. A stencil that was opened has none.
+    pack: Option<PackManifest>,
+    /// The masters that were placed, ready to be placed again.
+    sessions: HashMap<usize, DiagramSession>,
     previews: HashMap<(usize, bool), Image>,
+}
+
+impl LoadedStencil {
+    fn new(stencil: VisioStencil, pack: Option<PackManifest>) -> Self {
+        Self {
+            stencil,
+            pack,
+            sessions: HashMap::new(),
+            previews: HashMap::new(),
+        }
+    }
+
+    fn is_of(&self, id: &str) -> bool {
+        self.pack.as_ref().is_some_and(|pack| pack.id == id)
+    }
+
+    /// One master as a diagram. Only the drawing is there, never its macros.
+    fn session(&mut self, master: usize) -> Result<&DiagramSession> {
+        if !self.sessions.contains_key(&master) {
+            let page = &self.stencil.masters.get(master).context("no master")?.page;
+            let session = rosoom_render::edit_visio(std::iter::once(page))?;
+            if self.sessions.len() >= KEPT {
+                self.sessions.clear();
+            }
+            self.sessions.insert(master, session);
+        }
+        self.sessions.get(&master).context("no master")
+    }
 }
 
 fn parse_stencil_key(key: &str) -> Option<(usize, usize)> {
@@ -78,19 +118,82 @@ pub(super) struct Shelf {
     recent: Vec<&'static Entry>,
     previews: HashMap<(&'static str, bool, bool), Image>,
     stencils: Vec<LoadedStencil>,
+    /// The words of all stencils, made for the first search after a change.
+    index: Option<MasterIndex>,
 }
 
 impl Shelf {
-    pub(super) fn load_stencil(&mut self, stencil: VisioStencil, sessions: Vec<DiagramSession>) {
-        let entry = LoadedStencil {
-            stencil,
-            sessions,
-            previews: HashMap::new(),
+    pub(super) fn load_pack(&mut self, pack: &PackManifest, stencils: Vec<VisioStencil>) {
+        self.index = None;
+        self.stencils.extend(
+            stencils
+                .into_iter()
+                .map(|stencil| LoadedStencil::new(stencil, Some(pack.clone()))),
+        );
+    }
+
+    pub(super) fn drop_pack(&mut self, id: &str) {
+        self.index = None;
+        self.stencils.retain(|loaded| !loaded.is_of(id));
+    }
+
+    pub(super) fn pack_has_macros(&self, id: &str) -> bool {
+        self.stencils
+            .iter()
+            .any(|loaded| loaded.is_of(id) && loaded.stencil.has_macros)
+    }
+
+    /// How many masters all stencils have.
+    pub(super) fn masters(&self) -> usize {
+        self.stencils.iter().map(|s| s.stencil.masters.len()).sum()
+    }
+
+    /// Stencils and masters with all words of `query`.
+    pub(super) fn find(&mut self, query: &str) -> Vec<(usize, usize)> {
+        let stencils = &self.stencils;
+        self.index
+            .get_or_insert_with(|| {
+                let mut index = MasterIndex::default();
+                for (at, loaded) in stencils.iter().enumerate() {
+                    let mut words = vec![];
+                    if let Some(pack) = &loaded.pack {
+                        words.extend([&*pack.title_en, &*pack.title_ar]);
+                        words.extend(pack.tags.iter().map(String::as_str));
+                        let entry = |name: &str| pack.entries.iter().find(|e| e.name() == name);
+                        let tags = entry(&loaded.stencil.name).map(|entry| &entry.tags);
+                        words.extend(tags.into_iter().flatten().map(String::as_str));
+                    }
+                    index.add(at, &words, &loaded.stencil);
+                }
+                index
+            })
+            .search(query)
+    }
+
+    /// One shape for the window of stencil packs. A picture that cannot be drawn
+    /// stays empty.
+    pub(super) fn tile(&mut self, si: usize, mi: usize, dark: bool, rtl: bool) -> MasterTile {
+        let art = self.stencil_preview(si, mi, dark).unwrap_or_default();
+        let loaded = &self.stencils[si];
+        let pack = match &loaded.pack {
+            Some(pack) => pack.title(rtl),
+            None => &loaded.stencil.name,
         };
+        MasterTile {
+            key: format!("stencil:{si}:{mi}").into(),
+            name: loaded.stencil.masters[mi].name.as_str().into(),
+            pack: pack.into(),
+            art,
+        }
+    }
+
+    pub(super) fn load_stencil(&mut self, stencil: VisioStencil) {
+        self.index = None;
+        let entry = LoadedStencil::new(stencil, None);
         if let Some(existing) = self
             .stencils
             .iter_mut()
-            .find(|s| s.stencil.name == entry.stencil.name)
+            .find(|s| s.pack.is_none() && s.stencil.name == entry.stencil.name)
         {
             *existing = entry;
         } else {
@@ -140,6 +243,9 @@ impl Shelf {
             128,
             96,
         ));
+        if loaded.previews.len() >= KEPT {
+            loaded.previews.clear();
+        }
         loaded.previews.insert((mi, dark), image.clone());
         Ok(image)
     }
@@ -185,17 +291,27 @@ impl Shelf {
 
         // 1. Loaded custom Visio stencils (.vssx / .vssm), most recent first, when not replacing an outline.
         if !replacing && !self.stencils.is_empty() {
-            let indices: Vec<(usize, String, Vec<usize>)> = self
-                .stencils
-                .iter()
-                .enumerate()
-                .rev()
-                .filter_map(|(si, loaded)| {
-                    let matched = loaded.stencil.matches(query);
-                    (!matched.is_empty()).then(|| (si, loaded.stencil.name.clone(), matched))
-                })
-                .collect();
-            for (si, group_title, matched) in indices {
+            let mut found = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+            for (si, mi) in self.find(query) {
+                found.entry(si).or_default().push(mi);
+            }
+            let mut room = SHOWN_OF_ALL;
+            for (si, mut matched) in found.into_iter().rev() {
+                if room == 0 {
+                    break;
+                }
+                let shown = matched.len().min(SHOWN).min(room);
+                room -= shown;
+                let mut group_title = self.stencils[si].stencil.name.clone();
+                if matched.len() > shown {
+                    let all = matched.len();
+                    group_title = if rtl {
+                        format!("\u{2068}{group_title}\u{2069} ({shown} من {all})")
+                    } else {
+                        format!("\u{2068}{group_title}\u{2069} ({shown} of {all})")
+                    };
+                    matched.truncate(shown);
+                }
                 if col != 0 {
                     y += 86;
                     col = 0;
@@ -208,7 +324,8 @@ impl Shelf {
                 });
                 y += 34;
                 for mi in matched {
-                    let art = self.stencil_preview(si, mi, dark)?;
+                    // One bad picture must not hide the whole library.
+                    let art = self.stencil_preview(si, mi, dark).unwrap_or_default();
                     let label = self.stencils[si].stencil.masters[mi].name.clone();
                     tiles.push(ShapeTile {
                         key: format!("stencil:{si}:{mi}").into(),
@@ -326,11 +443,11 @@ impl Editor {
         let Some((si, mi)) = parse_stencil_key(key) else {
             return false;
         };
-        let shelf = self.shapes.borrow();
+        let mut shelf = self.shapes.borrow_mut();
         shelf
             .stencils
-            .get(si)
-            .and_then(|s| s.sessions.get(mi))
+            .get_mut(si)
+            .and_then(|loaded| loaded.session(mi).ok())
             .and_then(|doc| doc.pages().first())
             .is_some_and(|p| p.nodes.is_empty() && !p.edges.is_empty())
     }
@@ -355,9 +472,9 @@ impl Editor {
     ) -> Result<()> {
         if let Some((si, mi)) = parse_stencil_key(key) {
             let source_page = {
-                let shelf = self.shapes.borrow();
-                let loaded = shelf.stencils.get(si).context("unknown stencil")?;
-                let doc = loaded.sessions.get(mi).context("unknown stencil master")?;
+                let mut shelf = self.shapes.borrow_mut();
+                let loaded = shelf.stencils.get_mut(si).context("unknown stencil")?;
+                let doc = loaded.session(mi)?;
                 doc.pages()
                     .first()
                     .cloned()

@@ -8,7 +8,42 @@ use crate::write::escape_xml_attr;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Maximum masters retained from a single stencil package.
-const MAX_STENCIL_MASTERS: usize = 512;
+pub const MAX_STENCIL_MASTERS: usize = 4096;
+
+/// What all masters of a package may take together. Each master is a small
+/// drawing of its own and also stays within the limits of one drawing.
+const STENCIL_SHAPES: usize = 4 * SHAPES;
+const STENCIL_WORK: usize = 4 * WORK;
+const STENCIL_COST: usize = 4 * COST;
+const STENCIL_POINTS: usize = 4 * outline::POINTS;
+const STENCIL_BOXES: usize = 4 * BOXES;
+
+/// What the masters before this one took.
+#[derive(Default)]
+struct Spent {
+    shapes: usize,
+    work: usize,
+    cost: usize,
+    points: usize,
+    boxes: usize,
+}
+
+impl Spent {
+    /// Give the next master the room of a whole drawing. False when the package
+    /// has none left.
+    fn next(&mut self, state: &mut State) -> bool {
+        self.shapes += std::mem::take(&mut state.shapes);
+        self.work += std::mem::take(&mut state.work);
+        self.cost += std::mem::take(&mut state.cost);
+        self.points += std::mem::take(&mut state.points);
+        self.boxes += std::mem::take(&mut state.boxes);
+        self.shapes < STENCIL_SHAPES
+            && self.work < STENCIL_WORK
+            && self.cost < STENCIL_COST
+            && self.points < STENCIL_POINTS
+            && self.boxes < STENCIL_BOXES
+    }
+}
 
 /// One reusable shape or connector master inside a [`VisioStencil`].
 #[derive(Clone, Debug, PartialEq)]
@@ -149,6 +184,7 @@ pub fn read_visio_stencil(name: &str, bytes: &[u8]) -> Result<VisioStencil> {
     let photo = |part: &str| files.read(part, PICTURE_BYTES).ok();
     let mut state = State::default();
     let mut out_masters = Vec::new();
+    let mut spent = Spent::default();
 
     if has_macros {
         state.unshown.push(Unshown {
@@ -166,7 +202,7 @@ pub fn read_visio_stencil(name: &str, bytes: &[u8]) -> Result<VisioStencil> {
         if matches!(field(master_node, "Hidden"), Some("1" | "true" | "TRUE")) {
             continue;
         }
-        if out_masters.len() >= MAX_STENCIL_MASTERS {
+        if out_masters.len() >= MAX_STENCIL_MASTERS || !spent.next(&mut state) {
             state.name(Part::Rest, "");
             break;
         }
