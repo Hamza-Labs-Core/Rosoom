@@ -1079,6 +1079,7 @@ impl DiagramPage {
             .collect();
         let small = DiagramPage {
             id: self.id,
+            live: Default::default(),
             hidden_tags: Default::default(),
             origin: Default::default(),
             visio_layers: Vec::new(),

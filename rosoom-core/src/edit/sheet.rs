@@ -1132,7 +1132,9 @@ impl DiagramSession {
             "text budget"
         );
         crate::write::write_drawio(&trial)?;
-        let changed = !quiet && trial.pages[page] != self.pages[page];
+        // Links to two addresses that are not saved look the same in the page.
+        let other_link = trial.live_source_id(page) != self.live_source_id(page);
+        let changed = other_link || (!quiet && trial.pages[page] != self.pages[page]);
         if changed {
             self.checkpoint();
             self.pages[page] = trial.pages.remove(page);

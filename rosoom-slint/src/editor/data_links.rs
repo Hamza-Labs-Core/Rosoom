@@ -96,6 +96,8 @@ enum Told {
 struct PageLink {
     /// The table that the page is linked to since it was read here.
     table: Option<RemoteTable>,
+    /// Which link of the page that is, as undo can bring back another one.
+    source: Option<u64>,
     sign_in: Option<SignIn>,
     /// The last good read, what it did, and with which keys and rules.
     last: Option<(SheetTable, LinkReport, SheetLinkConfig)>,
@@ -263,19 +265,15 @@ impl Editor {
         self.data_link.pages.entry(id).or_default()
     }
 
-    /// Whether the page `at` this place has the link to `table`. Undo can take it
-    /// away. An address that is not in the file is known here only.
-    fn is_linked(&self, at: usize, table: &RemoteTable) -> bool {
-        self.session.has_live_link(at)
-            && match self.session.data_source(at) {
-                Some(DataSource::Remote(saved)) => saved == *table,
-                _ => self
-                    .session
-                    .pages()
-                    .get(at)
-                    .and_then(|page| self.data_link.pages.get(&page.id()))
-                    .is_some_and(|link| link.table.as_ref() == Some(table)),
-            }
+    /// Whether undo or another source took the link away from the page `at` this
+    /// place that `link` was made for.
+    fn is_lost(&self, at: usize, link: &PageLink) -> bool {
+        let Some(table) = &link.table else {
+            return false;
+        };
+        let now = self.session.live_source_id(at);
+        let another = now.zip(link.source).is_some_and(|(now, then)| now != then);
+        another || !self.session.is_linked_to(at, table)
     }
 
     /// Forget the links of pages that are gone, and those that undo or another
@@ -294,23 +292,25 @@ impl Editor {
             };
             let live = self.session.has_live_link(at);
             let link = &self.data_link.pages[&id];
-            let table = link.table.as_ref();
-            let lost = table.is_some_and(|table| !self.is_linked(at, table));
+            let lost = self.is_lost(at, link);
+            // What is read for the lost link is of no use any more.
+            let work = link.work.as_ref();
+            let reading = work.is_some_and(|w| !lost || link.table.as_ref() != Some(&w.table));
             let told = match (link.told, live) {
-                _ if link.work.is_some() => link.told,
+                _ if reading => link.told,
                 (_, true) if lost => Told::Saved,
                 (_, false) if lost => Told::Unlinked,
-                (Told::Nothing | Told::File | Told::Unlinked, true) if table.is_none() => {
+                (Told::Nothing | Told::File | Told::Unlinked, true) if link.table.is_none() => {
                     Told::Saved
                 }
                 (Told::Saved, false) => Told::Nothing,
                 _ => continue,
             };
-            if link.work.is_some() && !lost {
+            if reading && !lost {
                 continue;
             }
             let link = self.page_link(id);
-            let work = link.work.take();
+            let work = link.work.take().filter(|_| reading);
             *link = PageLink {
                 told,
                 work,
@@ -399,7 +399,7 @@ impl Editor {
         let rtl = ui.get_rtl();
         let table = asked(ui).ok().map(|(table, _)| table);
         let linked = match &table {
-            Some(table) => self.is_linked(self.page, table),
+            Some(table) => self.session.is_linked_to(self.page, table),
             None => self.session.has_live_link(self.page),
         };
         fields.set_linked(linked);
@@ -536,7 +536,7 @@ impl Editor {
         };
         let elapsed_ms = work.started.elapsed().as_millis() as u64;
         let repeated = work.then == Then::Again;
-        let linked = self.is_linked(page, &work.table);
+        let linked = self.session.is_linked_to(page, &work.table);
         // It is not looked at while its page changes.
         let mut link = self.data_link.pages.remove(&id).unwrap_or_default();
         let done = answer.and_then(|loaded| {
@@ -592,6 +592,7 @@ impl Editor {
                 link.told = Told::Read(Local::now());
                 if keep {
                     link.table = Some(work.table);
+                    link.source = self.session.live_source_id(page);
                     link.sign_in = work.sign_in;
                     link.last = Some((last, report, work.config));
                     if link.next_due.is_none() {

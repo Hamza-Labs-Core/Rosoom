@@ -924,6 +924,7 @@ impl PartialEq for PageId {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramPage {
     pub(crate) id: PageId,
+    pub(crate) live: LiveSource,
     pub(crate) hidden_tags: std::collections::BTreeSet<String>,
     pub(crate) origin: crate::preserve::Origin,
     pub background: Option<String>,
@@ -1029,6 +1030,7 @@ impl DiagramSession {
         Ok(Self {
             pages: vec![DiagramPage {
                 id: PageId::fresh(),
+                live: Default::default(),
                 hidden_tags: Default::default(),
                 origin: Default::default(),
                 visio_layers: Vec::new(),
@@ -1250,6 +1252,7 @@ impl DiagramSession {
             }
             DiagramPage {
                 id: p.id,
+                live: Default::default(),
                 hidden_tags: Default::default(),
                 origin: Default::default(),
                 visio_layers: Vec::new(),
@@ -1453,6 +1456,7 @@ impl DiagramSession {
         let idx = self.pages.len();
         self.pages.push(DiagramPage {
             id: PageId::fresh(),
+            live: Default::default(),
             hidden_tags: Default::default(),
             origin: Default::default(),
             visio_layers: Vec::new(),
@@ -5700,6 +5704,7 @@ pub use mind::Mind;
 pub use next::Next;
 pub(crate) use orth::{JETTY, Tip, bends as drawio_bends, jetty};
 pub use outline::outline_curve;
+pub(crate) use remote::LiveSource;
 pub use remote::{
     DataSource, Fetch, LinkFault, LinkReport, Loaded, RemoteTable, Reply, SignIn, TableDiff,
     TableFormat, check_address, fetch_file, is_public_ip, join_address, load_table,

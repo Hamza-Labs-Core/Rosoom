@@ -541,6 +541,31 @@ impl DataSource {
     }
 }
 
+/// The table that a page was linked to in this session, with a number that no
+/// other link has. A file may only say that there was a link, so this is what
+/// tells two such links apart. It follows undo and redo with the page and is not
+/// part of what the page holds, so any two of them are equal.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LiveSource(Option<std::sync::Arc<(u64, RemoteTable)>>);
+
+impl LiveSource {
+    fn new(table: &RemoteTable) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self(Some(std::sync::Arc::new((id, table.clone()))))
+    }
+
+    fn id(&self) -> Option<u64> {
+        self.0.as_deref().map(|(id, _)| *id)
+    }
+}
+
+impl PartialEq for LiveSource {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// Bytes that are already here, as the one answer to a request.
 struct One<'a>(&'a [u8]);
 
@@ -1038,9 +1063,39 @@ fn has_column(table: &SheetTable, name: &str) -> bool {
     titles.any(|title| same_name(title, name))
 }
 
+impl DiagramPage {
+    /// What the file says about a live link.
+    fn live_link(&self) -> Option<Value> {
+        let text = self.data.as_deref()?.value(LINK_KEY)?;
+        let saved: Value = serde_json::from_str(text).ok()?;
+        (saved.get("from").and_then(Value::as_str) == Some("web")).then_some(saved)
+    }
+
+    fn is_linked_to(&self, table: &RemoteTable) -> bool {
+        if self.live_link().is_none() {
+            return false;
+        }
+        let text = self.data.as_deref().and_then(|data| data.value(LINK_KEY));
+        let saved = match text.and_then(DataSource::load) {
+            Some(DataSource::Remote(saved)) => Some(saved == *table),
+            _ => None,
+        };
+        let here = self.live.0.as_deref().map(|(_, live)| live == table);
+        match (saved, here) {
+            (None, None) => false,
+            (saved, here) => saved != Some(false) && here != Some(false),
+        }
+    }
+}
+
 /// Put `source` in a page's data, or take the old one out. An address that may
 /// hold a key is not written.
 pub(super) fn store_source(page: &mut DiagramPage, source: Option<&DataSource>, titles: &[String]) {
+    match source {
+        Some(DataSource::Remote(table)) if page.is_linked_to(table) => {}
+        Some(DataSource::Remote(table)) => page.live = LiveSource::new(table),
+        _ => page.live = LiveSource::default(),
+    }
     let mut data = page.data.as_deref().cloned().unwrap_or_default();
     data.entries.retain(|(name, _)| name != LINK_KEY);
     if let Some(text) = source.and_then(|source| source.save(titles)) {
@@ -1064,13 +1119,22 @@ impl DiagramSession {
 
     /// Whether `page` has a live link, also one whose address is not in the file.
     pub fn has_live_link(&self, page: usize) -> bool {
-        self.live_link(page).is_some()
+        let page = self.pages.get(page);
+        page.is_some_and(|page| page.live_link().is_some())
     }
 
-    fn live_link(&self, page: usize) -> Option<Value> {
-        let data = self.pages.get(page)?.data.as_deref()?;
-        let saved: Value = serde_json::from_str(data.value(LINK_KEY)?).ok()?;
-        (saved.get("from").and_then(Value::as_str) == Some("web")).then_some(saved)
+    /// Whether `page` has a live link to this table. An address that is not in
+    /// the file is only known in the session that made the link.
+    pub fn is_linked_to(&self, page: usize, table: &RemoteTable) -> bool {
+        let page = self.pages.get(page);
+        page.is_some_and(|page| page.is_linked_to(table))
+    }
+
+    /// A number for the link that was made on `page` in this session. It stays
+    /// for each refresh, and undo brings back the one of the link before. A link
+    /// that came with the file has none.
+    pub fn live_source_id(&self, page: usize) -> Option<u64> {
+        self.pages.get(page)?.live.id()
     }
 
     /// Whether `table` lacks a column that the page needs: one that the link
@@ -1092,7 +1156,7 @@ impl DiagramSession {
         }
         let link = match before {
             Some(_) => None,
-            None => self.live_link(page),
+            None => self.pages.get(page).and_then(DiagramPage::live_link),
         };
         let titles = link
             .as_ref()
@@ -1122,7 +1186,8 @@ impl DiagramSession {
         ensure!(page < self.pages.len(), "page");
         let mut trial = self.without_history();
         store_source(&mut trial.pages[page], source, &[]);
-        if trial.pages[page].data == self.pages[page].data {
+        let same_link = trial.live_source_id(page) == self.live_source_id(page);
+        if same_link && trial.pages[page].data == self.pages[page].data {
             return Ok(false);
         }
         crate::write::write_drawio(&trial)?;

@@ -5,7 +5,7 @@ use super::*;
 use rosoom_core::{MAX_STENCIL_MASTERS, VisioStencil, edit::LinkFault, packs::PackFault};
 use rosoom_sets::packs::{Installed, Package, Store, Update};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::mpsc::{Receiver, Sender, channel},
     time::{Duration, Instant},
 };
@@ -36,10 +36,19 @@ fn store() -> Option<Store> {
         .map(Store::new)
 }
 
+/// A pack to read.
+#[derive(Clone)]
+struct Load {
+    id: String,
+    /// The shapes that its manifest promises.
+    masters: usize,
+    /// The turn it was asked for in.
+    turn: u64,
+}
+
 /// What a thread was asked to do, with its answer.
 enum Done {
-    /// With the shapes that its manifest promised.
-    Loaded(String, usize, Answer<Vec<VisioStencil>>),
+    Loaded(Load, Answer<Vec<VisioStencil>>),
     Installed(Answer<(Installed, Vec<VisioStencil>)>),
     Checked(String, Answer<Option<Update>>),
 }
@@ -59,15 +68,19 @@ struct Packs {
     store: Option<Store>,
     shelf: shape_window::SharedShapes,
     list: Vec<Installed>,
-    /// The packs that are on the shelf or on their way to it.
-    asked: std::collections::HashSet<String>,
-    /// The packs that wait for a thread, with the shapes that they promise.
-    pending: VecDeque<(String, usize)>,
+    /// The packs that are on the shelf or on their way to it, each with the turn
+    /// that put it there. What an older turn brings is not used.
+    asked: HashMap<String, u64>,
+    turns: u64,
+    /// The packs that wait for a thread.
+    pending: VecDeque<Load>,
     /// How many packs are being read.
     loading: usize,
     /// The shapes promised by the packs that wait or are being read.
     in_flight_masters: usize,
     problems: HashMap<String, PackFault>,
+    /// Those with a problem only because the others take all the room.
+    crowded: HashSet<String>,
     newer: HashMap<String, String>,
     said: Said,
     page: usize,
@@ -132,11 +145,13 @@ impl Packs {
             store,
             shelf,
             list: vec![],
-            asked: Default::default(),
+            asked: HashMap::new(),
+            turns: 0,
             pending: VecDeque::new(),
             loading: 0,
             in_flight_masters: 0,
             problems: HashMap::new(),
+            crowded: HashSet::new(),
             newer: HashMap::new(),
             said: Said::Nothing,
             page: 0,
@@ -149,36 +164,50 @@ impl Packs {
     }
 
     /// Put each pack that is on and not on the shelf yet in the queue. One that
-    /// cannot fit in memory with the others is not even read.
+    /// cannot fit in memory with the others is not even read. It gets another
+    /// chance each time this is called, as there may be room by then.
     fn queue_loads(&mut self) {
         let mut on_shelf = self.shelf.borrow().masters();
         on_shelf += self.in_flight_masters;
         for pack in self.list.iter().filter(|pack| pack.enabled) {
             let id = &pack.manifest.id;
-            if self.asked.contains(id) || self.problems.contains_key(id) {
+            let failed = self.problems.contains_key(id) && !self.crowded.contains(id);
+            if self.asked.contains_key(id) || failed {
                 continue;
             }
             let masters = pack.manifest.masters();
             if on_shelf + masters > MAX_LOADED {
                 let fault = PackFault::TooLarge;
-                tracing::warn!(
-                    reason = fault.reason(),
-                    masters,
-                    loaded = on_shelf,
-                    "did not load a stencil pack"
-                );
                 self.problems.insert(id.clone(), fault);
+                // One that is too large by itself never fits.
+                let is_new = masters > MAX_LOADED || self.crowded.insert(id.clone());
+                if is_new {
+                    tracing::warn!(
+                        reason = fault.reason(),
+                        masters,
+                        loaded = on_shelf,
+                        "did not load a stencil pack"
+                    );
+                }
                 continue;
+            }
+            if self.crowded.remove(id) {
+                self.problems.remove(id);
             }
             on_shelf += masters;
             self.in_flight_masters += masters;
-            self.asked.insert(id.clone());
-            self.pending.push_back((id.clone(), masters));
+            self.turns += 1;
+            self.asked.insert(id.clone(), self.turns);
+            self.pending.push_back(Load {
+                id: id.clone(),
+                masters,
+                turn: self.turns,
+            });
         }
     }
 
     /// The next pack to read, if a thread is free for it.
-    fn next_load(&mut self) -> Option<(String, usize)> {
+    fn next_load(&mut self) -> Option<Load> {
         if self.loading >= MAX_LOAD_WORKERS {
             return None;
         }
@@ -193,21 +222,22 @@ impl Packs {
         self.in_flight_masters = self.in_flight_masters.saturating_sub(masters);
     }
 
-    /// Take a pack out of the queue and off the shelf. That makes room for packs
-    /// that did not fit.
+    /// Take a pack out of the queue and off the shelf, and do not use what is
+    /// being read of it. That makes room for packs that did not fit.
     fn put_away(&mut self, id: &str) {
         self.unqueue(id);
         self.asked.remove(id);
         self.shelf.borrow_mut().drop_pack(id);
         self.problems
             .retain(|_, fault| *fault != PackFault::TooLarge);
+        self.crowded.clear();
     }
 
     fn unqueue(&mut self, id: &str) {
         let mut freed = 0;
-        self.pending.retain(|(waiting, masters)| {
-            let keep = waiting != id;
-            freed += if keep { 0 } else { *masters };
+        self.pending.retain(|load| {
+            let keep = load.id != id;
+            freed += if keep { 0 } else { load.masters };
             keep
         });
         self.in_flight_masters = self.in_flight_masters.saturating_sub(freed);
@@ -320,8 +350,13 @@ impl Packs {
             );
         };
         match done {
-            Done::Loaded(id, promised, answer) => {
-                self.end_load(promised);
+            Done::Loaded(load, answer) => {
+                self.end_load(load.masters);
+                let id = load.id;
+                // It was updated, removed or turned off since then.
+                if self.asked.get(&id) != Some(&load.turn) {
+                    return;
+                }
                 // It was turned off or removed meanwhile.
                 if !self.is_on(&id) {
                     self.asked.remove(&id);
@@ -359,10 +394,12 @@ impl Packs {
                         self.said = Said::Installed(masters);
                         self.put_away(&id);
                         if self.is_on(&id) {
-                            self.asked.insert(id.clone());
-                            if let Err(fault) = self.put_on_shelf(&id, stencils) {
+                            self.turns += 1;
+                            self.asked.insert(id.clone(), self.turns);
+                            // Without room for it now, it waits for its turn like
+                            // the others.
+                            if self.put_on_shelf(&id, stencils).is_err() {
                                 self.asked.remove(&id);
-                                self.problems.insert(id, fault);
                             }
                         }
                     }
@@ -477,17 +514,17 @@ fn load(ui: &EditorWindow, packs: &Shared) {
     loop {
         // Not in the loop's head, where the window would stay borrowed.
         let next = packs.borrow_mut().next_load();
-        let Some((id, masters)) = next else { return };
-        let (store, name) = (store.clone(), id.clone());
+        let Some(next) = next else { return };
+        let (store, load) = (store.clone(), next.clone());
         let started = work(ui, packs, false, move || {
-            let answer = store.load(&name);
-            Done::Loaded(name, masters, answer)
+            let answer = store.load(&load.id);
+            Done::Loaded(load, answer)
         });
         if !started {
             let mut p = packs.borrow_mut();
-            p.end_load(masters);
-            p.asked.remove(&id);
-            p.problems.insert(id, PackFault::Disk);
+            p.end_load(next.masters);
+            p.asked.remove(&next.id);
+            p.problems.insert(next.id, PackFault::Disk);
         }
     }
 }
