@@ -133,26 +133,45 @@ pub(super) fn read(path: &Path) -> Result<(DiagramSession, usize)> {
     Ok((session, doc.unshown.len()))
 }
 
+/// A PDF shows the diagram and holds it. The editor makes one in its print
+/// window, and never saves over it, so it is no [`Format`].
+fn is_pdf(file: &Path) -> bool {
+    output_extension(file) == "pdf"
+}
+
 /// Whether [`convert`] can write a file with this ending.
 pub fn converts_to(file: &Path) -> bool {
-    Format::of(&output_extension(file)).is_some()
+    is_pdf(file) || Format::of(&output_extension(file)).is_some()
 }
 
 /// Write the diagram of one file as another, whose ending says the format. A
 /// file that is already there is not replaced. It tells how many kinds of
 /// parts are not in the new file, as Rosoom does not know them.
 pub fn convert(from: &Path, to: &Path) -> Result<usize> {
-    let Some(format) = Format::of(&output_extension(to)) else {
-        bail!("Rosoom cannot write a diagram in this format");
+    // A PDF is read back in the way of a draw.io file.
+    let (format, name) = match Format::of(&output_extension(to)) {
+        Some(format) => (format, format.name()),
+        None if is_pdf(to) => (Format::Drawio, "pdf"),
+        None => bail!("Rosoom cannot write a diagram in this format"),
     };
     let (session, left_out) = read(from)?;
-    let bytes = write(&session, format, 0)?;
+    let bytes = if is_pdf(to) {
+        let title = to.file_stem().unwrap_or_default().to_string_lossy();
+        let bytes = crate::print::editable_pdf(&session, title)?;
+        ensure!(
+            crate::print::page_count(&bytes)? >= session.pages().len(),
+            "the new file would not show every page"
+        );
+        bytes
+    } else {
+        write(&session, format, 0)?
+    };
     ensure!(
         reads_back(&bytes, format, session.pages().len()),
         "the new file would not open again"
     );
     rosoom_core::write::create_atomic(&bytes, to)?;
-    tracing::info!(to = format.name(), left_out, "converted a diagram");
+    tracing::info!(to = name, left_out, "converted a diagram");
     Ok(left_out)
 }
 

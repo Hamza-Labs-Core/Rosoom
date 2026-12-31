@@ -28,11 +28,13 @@ pub enum Refusal {
     Large,
     /// Something is damaged or left out.
     Broken,
+    /// A PDF that is only pages to read.
+    NoDiagram,
 }
 
 impl Refusal {
     /// Every one, for the tests of those who show them.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Hidden,
         Self::OnConnector,
         Self::Relative,
@@ -46,6 +48,7 @@ impl Refusal {
         Self::Unusual,
         Self::Large,
         Self::Broken,
+        Self::NoDiagram,
     ];
 
     /// The reason in this error, if the file is a draw.io drawing.
@@ -115,6 +118,10 @@ impl Refusal {
             Self::Broken => (
                 "A part of the file is damaged or missing.",
                 "في الملف جزء تالف أو ناقص.",
+            ),
+            Self::NoDiagram => (
+                "This PDF has no editable diagram in it.",
+                "لا يحتوي ملف PDF هذا على مخطط قابل للتعديل.",
             ),
         };
         if arabic { in_arabic } else { english }

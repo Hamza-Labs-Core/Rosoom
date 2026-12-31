@@ -309,11 +309,12 @@ impl PictureOptions {
                 n.stroke = legible(n.stroke, bg);
             }
         }
+        let walls = crate::edit::Walls::of(page);
         for e in &mut p.edges {
             if e.hidden(&hidden) || page.layers[e.layer].hidden {
                 continue;
             }
-            let pts = crate::edit::compute_edge_points(page, e);
+            let pts = crate::edit::edge_points_past(page, e, walls.as_ref());
             if pts.len() < 2 {
                 continue;
             }

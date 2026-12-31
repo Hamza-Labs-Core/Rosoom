@@ -13,6 +13,7 @@ const COMPARE_TYPES: &[&str] = &[
     "drawio",
     "dio",
     "xml",
+    "pdf",
     "vsdx",
     "vsdm",
     "vsd",

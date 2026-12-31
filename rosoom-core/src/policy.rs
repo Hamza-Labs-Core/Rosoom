@@ -88,6 +88,12 @@ impl ScriptNotice {
             };
             extracted = xml;
             extracted.as_str()
+        } else if crate::formats::pdf::is(bytes) {
+            let Ok(xml) = crate::formats::pdf::diagram(bytes) else {
+                return out;
+            };
+            extracted = xml;
+            extracted.as_str()
         } else if let Ok(s) = std::str::from_utf8(bytes) {
             s
         } else {

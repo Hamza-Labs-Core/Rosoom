@@ -29,6 +29,8 @@ const POINTS: f32 = 0.72;
 const EDGE: f32 = 28.35;
 /// Width of each step in the glue overlap selector, in points.
 const FIVE_MM: f32 = 5. * 72. / 25.4;
+/// The switch for a PDF that can be edited.
+const EDITABLE: &str = "diagram";
 /// More sheets than this are a mistake, not a poster.
 const SHEETS: usize = 2000;
 
@@ -80,6 +82,8 @@ pub struct Paper {
     current: usize,
     title: String,
     paper: Sized,
+    /// The whole diagram as a PDF holds it, for the PDF that can be edited.
+    diagram: Option<Vec<u8>>,
 }
 
 impl Paper {
@@ -130,6 +134,52 @@ impl Paper {
         Self { unshown, ..self }
     }
 
+    /// Offers to put the whole diagram into the PDF, so that Rosoom and draw.io
+    /// can open it and edit it again. It has all pages and hidden layers.
+    #[must_use]
+    pub fn with_diagram(self, session: &DiagramSession) -> Self {
+        let diagram = match rosoom_core::write::drawio_for_pdf(session) {
+            Ok(diagram) => Some(diagram),
+            Err(_) => {
+                // The error can have words of the diagram.
+                tracing::warn!("this diagram cannot be put into a PDF");
+                None
+            }
+        };
+        Self { diagram, ..self }
+    }
+
+    /// All pages and the diagram, for when there is no window. That one says
+    /// which pages it leaves out, so here it is an error to leave out any.
+    pub fn editable_pdf(&self) -> anyhow::Result<Vec<u8>> {
+        anyhow::ensure!(self.diagram.is_some(), "the diagram cannot be in a PDF");
+        let pages = self.drawings.len();
+        let mut setup = self.config(false).setup;
+        setup.options.insert("what", 1);
+        setup.options.insert(EDITABLE, 1);
+        let job = self
+            .build(&setup, &Cancel::default())
+            .map_err(|_| anyhow::anyhow!("the pages could not be laid out"))?;
+        let sheets = job.sheets.len();
+        // A page can also fail while it is drawn, and then its sheets are gone.
+        let wanted = self.drawings.iter().enumerate().map(|(index, drawing)| {
+            let drawing = drawing.as_ref()?;
+            Some(cut(drawing.area, index, &setup).len())
+        });
+        if wanted.sum::<Option<usize>>() != Some(sheets) || sheets < pages {
+            tracing::warn!(pages, sheets, "an editable PDF would not have all pages");
+            anyhow::bail!("a page cannot be drawn, so the PDF would leave it out");
+        }
+        tracing::info!(
+            pages,
+            sheets,
+            partial = job.partial,
+            bytes = job.pdf.len(),
+            "wrote an editable PDF"
+        );
+        Ok(job.pdf)
+    }
+
     fn of(
         mut drawings: Vec<Option<Drawing>>,
         names: Vec<String>,
@@ -159,6 +209,7 @@ impl Paper {
             current,
             title: title.into(),
             paper: paper.unwrap_or(Sized::A4),
+            diagram: None,
         })
     }
 
@@ -209,6 +260,16 @@ impl Paper {
             label: ("Cut marks", "علامات القص"),
             choices: Vec::new(),
         });
+        if self.diagram.is_some() {
+            config.extras.push(Extra {
+                id: EDITABLE,
+                label: (
+                    "Include the editable diagram",
+                    "تضمين المخطط القابل للتعديل",
+                ),
+                choices: Vec::new(),
+            });
+        }
         config
     }
 
@@ -740,6 +801,17 @@ impl Source for Paper {
             pages.add_destinations(&mut printout.pdf).map_err(|_| {
                 Error::Document("could not write PDF descriptions and links".into())
             })?;
+            if let Some(diagram) = &self.diagram
+                && setup.option(EDITABLE) == 1
+            {
+                attach(&mut printout.pdf, diagram)
+                    .map_err(|_| Error::Document("could not put the diagram in the PDF".into()))?;
+                printout.notes.push((
+                    "The PDF also holds the editable diagram, with all pages and hidden layers."
+                        .into(),
+                    "يتضمن ملف PDF أيضًا المخطط القابل للتعديل بكل صفحاته وطبقاته المخفية.".into(),
+                ));
+            }
             printout.partial |= pages.partial.get() || !missing.is_empty();
             printout.notes.extend(self.left_out(&missing));
             let shown: BTreeSet<usize> = leaves.iter().map(|leaf| leaf.drawing).collect();
@@ -946,6 +1018,70 @@ impl Surface for OnCanvas<'_, '_> {
     fn pixels(&mut self, rgba: &Arc<[u8]>, size: (u32, u32), b: Box2) {
         self.0.pixels(rgba, size, true, b.x, b.y, b.w, b.h);
     }
+}
+
+/// Puts the diagram into a finished PDF as an attached file, the way draw.io
+/// does. Both programs look for these words in the file and not for its
+/// objects, so the stream comes first, and its dictionary keeps this order.
+fn attach(bytes: &mut Vec<u8>, diagram: &[u8]) -> anyhow::Result<()> {
+    use lopdf::{Dictionary, Document, Object, Stream, dictionary};
+    let mut pdf = Document::load_mem(bytes)?;
+    // draw.io reads no other version.
+    pdf.version = "1.7".into();
+    let kind = b"application/vnd.jgraph.mxfile".to_vec();
+    let file = pdf.add_object(Stream::new(
+        dictionary! {
+            "Type" => "EmbeddedFile",
+            "Subtype" => Object::Name(kind),
+            "Filter" => "FlateDecode",
+        },
+        diagram.to_vec(),
+    ));
+    let name = || Object::string_literal("diagram.drawio");
+    let spec = pdf.add_object(dictionary! {
+        "Type" => "Filespec",
+        "F" => name(),
+        "UF" => name(),
+        "AFRelationship" => "Source",
+        "EF" => dictionary! { "F" => file, "UF" => file },
+    });
+    // The names of other things in the file stay.
+    let mut names = match pdf.catalog()?.get(b"Names") {
+        Ok(Object::Reference(id)) => pdf.get_dictionary(*id)?.clone(),
+        Ok(Object::Dictionary(names)) => names.clone(),
+        _ => Dictionary::new(),
+    };
+    names.set(
+        "EmbeddedFiles",
+        dictionary! { "Names" => vec![name(), spec.into()] },
+    );
+    let names = pdf.add_object(names);
+    let catalog = pdf.catalog_mut()?;
+    catalog.set("Names", names);
+    catalog.set("AF", vec![spec.into()]);
+    bytes.clear();
+    pdf.save_to(bytes)?;
+    anyhow::ensure!(
+        bytes.len() <= rosoom_core::MAX_DOCUMENT_BYTES,
+        "too large to open again"
+    );
+    tracing::debug!(
+        attached = diagram.len(),
+        bytes = bytes.len(),
+        "put the diagram in the PDF"
+    );
+    Ok(())
+}
+
+/// A PDF of all pages that Rosoom and draw.io can edit, without a window.
+pub fn editable_pdf(session: &DiagramSession, title: impl Into<String>) -> anyhow::Result<Vec<u8>> {
+    let paper = Paper::new(session, 0, title)?.with_diagram(session);
+    paper.editable_pdf()
+}
+
+/// How many pages people see in a PDF.
+pub(crate) fn page_count(pdf: &[u8]) -> anyhow::Result<usize> {
+    Ok(lopdf::Document::load_mem(pdf)?.page_iter().count())
 }
 
 /// Opens the print window over the drawing.

@@ -4403,6 +4403,7 @@ fn resolve_as_seen(
         })
         .collect();
     let resolved = crate::arrow::resolve_shared_endpoints(&multi_inputs);
+    let walls = Walls::past(dp, visible.iter().map(|(_, edge)| *edge));
 
     let mut staged = Vec::with_capacity(visible.len());
     for ((vis_idx, &(own, edge)), (met, mut bends)) in visible.iter().enumerate().zip(met) {
@@ -4498,19 +4499,28 @@ fn resolve_as_seen(
         } else if edge.curved {
             if let Some(points) = crate::formats::visio::spline_points(edge, start_pt, end_pt) {
                 points
-            } else if edge.waypoints.is_empty() {
+            } else {
                 let ways = [start_node, end_node]
                     .map(|end| end.map_or(Way::default(), |(n, p, _)| way(p, n.rotation_deg)));
-                let [c1, c2] = curve_controls(start_pt, end_pt, ways);
-                stroke.curve = ConnectorCurve::SmoothCubic;
-                vec![start_pt, c1, c2, end_pt]
-            } else {
-                stroke.curve = ConnectorCurve::Curved;
-                let mut pts = Vec::with_capacity(bends.len() + 2);
-                pts.push(start_pt);
-                pts.extend(bends);
-                pts.push(end_pt);
-                pts
+                let ends = [start_pt, end_pt];
+                if let Some(detour) = walls
+                    .as_ref()
+                    .and_then(|walls| walls.around(edge, ends, ways, &bends))
+                {
+                    bends = detour.points;
+                }
+                if bends.is_empty() {
+                    let [c1, c2] = curve_controls(start_pt, end_pt, ways);
+                    stroke.curve = ConnectorCurve::SmoothCubic;
+                    vec![start_pt, c1, c2, end_pt]
+                } else {
+                    stroke.curve = ConnectorCurve::Curved;
+                    let mut pts = Vec::with_capacity(bends.len() + 2);
+                    pts.push(start_pt);
+                    pts.extend(bends);
+                    pts.push(end_pt);
+                    pts
+                }
             }
         } else if edge.orthogonal && bends.is_empty() {
             let start_dir = start_node.and_then(|(n, p, _)| {
@@ -4754,13 +4764,24 @@ pub(crate) fn drawio_elbow(
 }
 
 pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec<(f32, f32)> {
-    edge_points_with(edge, |id| page.nodes.iter().find(|n| n.id == id))
+    let walls = Walls::past(page, std::iter::once(edge));
+    edge_points_past(page, edge, walls.as_ref())
+}
+
+/// `compute_edge_points` for many connectors, with the walls of all of them.
+pub(crate) fn edge_points_past(
+    page: &DiagramPage,
+    edge: &DiagramEdge,
+    walls: Option<&Walls>,
+) -> Vec<(f32, f32)> {
+    edge_points_with(edge, |id| page.nodes.iter().find(|n| n.id == id), walls)
 }
 
 /// Batch exporters can reuse a node index for the entire page.
 pub(crate) fn edge_points_with<'a>(
     edge: &DiagramEdge,
     find: impl Fn(u64) -> Option<&'a DiagramNode>,
+    walls: Option<&Walls>,
 ) -> Vec<(f32, f32)> {
     let sites =
         [edge.from_node, edge.to_node].map(|t| t.and_then(|(id, _)| find(id)).map(Site::of));
@@ -4795,8 +4816,10 @@ pub(crate) fn edge_points_with<'a>(
     if edge.curved
         && let (Some(a), Some(b)) = (start, end)
     {
-        return crate::formats::visio::spline_points(edge, a, b)
-            .unwrap_or_else(|| curve(a, b, &bends, ways));
+        return crate::formats::visio::spline_points(edge, a, b).unwrap_or_else(|| {
+            let detour = walls.and_then(|walls| walls.around(edge, [a, b], ways, &bends));
+            curve(a, b, detour.as_ref().map_or(&bends, |d| &d.points), ways)
+        });
     }
     if edge.orthogonal && bends.is_empty() {
         if let (Some(s), Some(e)) = (start, end) {
@@ -4927,7 +4950,9 @@ pub(crate) fn curve(
     let mid = |a: (f32, f32), b: (f32, f32)| ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
     let mut out = vec![a];
     let mut start = a;
-    let steps = (48 / via.len()).max(1);
+    // The bows of a detour are short, and there are only a few of them.
+    let least = if via.len() <= 32 { 8 } else { 1 };
+    let steps = (48 / via.len()).max(least);
     for (i, &c) in via.iter().enumerate() {
         let end = via.get(i + 1).map_or(b, |&next| mid(c, next));
         for j in 1..=steps {
@@ -5589,6 +5614,7 @@ mod caption;
 pub mod comments;
 mod connect;
 mod data;
+mod detour;
 mod find;
 pub(crate) mod fit;
 mod hold;
@@ -5631,6 +5657,7 @@ pub(crate) use connect::{
 use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
 pub use data::{BadData, CellData, DataChange};
+pub(crate) use detour::{DETOUR_MARK, DETOUR_PINS, Walls, pins_of};
 pub use find::{Found, LabelHit, LabelQuery, ReplaceReport, SpellPassage, collect_skip_ranges};
 pub use hold::Held;
 pub use lane::{PoolPart, PoolText, new_pool_size};

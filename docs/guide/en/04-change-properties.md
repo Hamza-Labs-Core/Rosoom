@@ -210,4 +210,13 @@ Rosoom checks for:
 - **Start and end events** where a start shape has incoming connectors or an end shape has outgoing connectors.
 - **Unlabelled shapes** on process steps and decisions that have no text.
 
+In a BPMN diagram it also checks for:
+
+- **Sequence flows between pools**, also to a closed pool, which is drawn empty. Use a message flow, which is dashed, to go from one pool to another.
+- **Message flows inside one pool.** Use a sequence flow there.
+- **Event-based gateways** that lead to anything but a catching event or a receive task, or to a message event and a receive task together. No other sequence flow may lead to those shapes, and the task may have no boundary event.
+- **Boundary events** that a sequence flow leads to.
+- **Compensation events** with a sequence flow to their task. It needs an association, which is dotted.
+- **Empty pools and sub-processes.** A pool that only sends or receives messages may be empty, and so may a sub-process that is drawn closed.
+
 Use <kbd>↑</kbd> and <kbd>↓</kbd> or click any finding to select and pan to the offending shape or connector on the canvas. Press <kbd>Enter</kbd> or choose **Go to item** to close the checker with that item selected ready for editing. Choose **Ignore item** (<kbd>Delete</kbd>) to silence one finding on that cell, **Ignore rule** (<kbd>Shift+Delete</kbd>) to silence that rule on the page, or **Restore ignored** to re-enable ignored page rules. Ignored items are saved cleanly in `.drawio` attributes without affecting draw.io compatibility.

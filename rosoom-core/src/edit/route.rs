@@ -2404,6 +2404,7 @@ impl DiagramPage {
         let on = |id: &u64| moving.contains(id);
         self.edges.iter().any(|e| {
             e.auto_route
+                || super::detour::seeks(e)
                 || e.group_id.as_ref().is_some_and(on)
                 || [e.from_node, e.to_node]
                     .iter()
@@ -2589,9 +2590,28 @@ impl DiagramPage {
         let moved: HashSet<u64> = next
             .nodes
             .iter()
-            .filter(|n| before.get(&n.id).is_none_or(|b| b.bounds != n.bounds))
+            .filter(|n| {
+                before
+                    .get(&n.id)
+                    .is_none_or(|b| b.bounds != n.bounds || b.rotation_deg != n.rotation_deg)
+            })
             .map(|n| n.id)
             .collect();
+        // A curve goes another way when something else is in it now, or when
+        // what was in it is gone.
+        let differs = !moved.is_empty() || next.nodes.len() != now.nodes.len();
+        let walls = [now, next].map(|page| Walls::of(page).filter(|_| differs));
+        let after: HashMap<u64, &DiagramNode> = if walls[1].is_some() {
+            next.nodes.iter().map(|n| (n.id, n)).collect()
+        } else {
+            HashMap::new()
+        };
+        let goes_around = |e: &DiagramEdge| {
+            super::detour::seeks(e)
+                && walls[1].is_some()
+                && edge_points_with(e, |id| before.get(&id).copied(), walls[0].as_ref())
+                    != edge_points_with(e, |id| after.get(&id).copied(), walls[1].as_ref())
+        };
         let changed: HashSet<u64> = next
             .edges
             .iter()
@@ -2602,6 +2622,7 @@ impl DiagramPage {
                         .iter()
                         .flatten()
                         .any(|(id, _)| moved.contains(id))
+                    || goes_around(e)
             })
             .map(|(e, _)| e.id)
             .collect();

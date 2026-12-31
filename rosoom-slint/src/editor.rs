@@ -3116,6 +3116,7 @@ const OPEN_TYPES: &[&str] = &[
     "xml",
     "svg",
     "png",
+    "pdf",
     "vsdx",
     "vsdm",
     "vsd",
@@ -3349,7 +3350,9 @@ fn wire_print(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &Arc<A
                 }
                 None => {
                     let copy = s.output_copy(&w);
-                    print::Paper::new(copy.as_ref().unwrap_or(&s.session), s.page, title)
+                    let shown = copy.as_ref().unwrap_or(&s.session);
+                    let paper = print::Paper::new(shown, s.page, title);
+                    paper.map(|paper| paper.with_diagram(&s.session))
                 }
             };
             (paper, suggested)

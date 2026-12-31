@@ -10,6 +10,7 @@ pub(crate) mod cfb;
 pub(crate) mod drawio;
 pub(crate) mod odg;
 pub(crate) mod office;
+pub(crate) mod pdf;
 pub(crate) mod svg;
 pub(crate) mod visio;
 pub(crate) mod vsd;
@@ -328,17 +329,21 @@ pub(crate) fn parse_cached(
                 push_page(&mut d, p.lower()?)?;
             }
         } else if !trimmed.starts_with(b"<")
+            && !pdf::is(bytes)
             && let Some(imported) = crate::import::import_text(stripped, None)?
         {
             push_session(&mut d, &imported.session)?;
         } else {
-            let png;
+            let held;
             let web = drawio::web_xml(bytes)?;
             let s = if let Some(xml) = web.as_deref() {
                 xml
             } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-                png = drawio::png(bytes)?;
-                &png
+                held = drawio::png(bytes)?;
+                &held
+            } else if pdf::is(bytes) {
+                held = pdf::diagram(bytes)?;
+                &held
             } else {
                 std::str::from_utf8(stripped)?
             };
